@@ -22,7 +22,8 @@ export function accountsForSupplierPaymentMethod(
         if (m === 'CASH') {
             return tag === 'CASH' || tag === 'PETTY_CASH' || code === '1010' || code === '1012';
         }
-        if (m === 'MOBILE_MONEY') {
+        // MTN MoMo and Airtel both credit Mobile Money liquidity books (104x) — never bank 103x.
+        if (m === 'MOBILE_MONEY' || m === 'AIRTEL_MONEY') {
             return tag === 'MOBILE_MONEY' || code === '1040' || code.startsWith('104');
         }
         if (m === 'CARD') {
@@ -39,7 +40,14 @@ export function accountsForSupplierPaymentMethod(
 
 export function methodNeedsPayFromAccount(method: string): boolean {
     const m = String(method || '').toUpperCase();
-    return m === 'BANK_TRANSFER' || m === 'CHECK';
+    // MoMo / Airtel must pick a mobile-money book when any exist — otherwise a stale
+    // bankAccountId (e.g. Centenary 1031) silently credits the wrong GL.
+    return (
+        m === 'BANK_TRANSFER' ||
+        m === 'CHECK' ||
+        m === 'MOBILE_MONEY' ||
+        m === 'AIRTEL_MONEY'
+    );
 }
 
 export function pickDefaultPayFromAccount(

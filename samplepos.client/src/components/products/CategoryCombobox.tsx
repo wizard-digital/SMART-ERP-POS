@@ -5,6 +5,7 @@ import type { ProductCategory } from '../../types/pricing';
 import {
   normalizeProductCategoryName,
   productCategoryNamesEqual,
+  shouldOfferCreateProductCategory,
 } from '../../../../shared/utils/productCategoryName';
 
 interface CategoryComboboxProps {
@@ -40,7 +41,8 @@ export default function CategoryCombobox({ value, onChange, disabled = false }: 
 
   const { data: categoriesData, isLoading } = useQuery({
     queryKey: ['product-categories-search', debouncedSearch],
-    queryFn: () => pricingApi.listCategories({ search: debouncedSearch, isActive: true, limit: 20 }),
+    queryFn: () =>
+      pricingApi.listCategories({ search: debouncedSearch, isActive: true, limit: 50 }),
     enabled: isOpen,
     staleTime: 30_000,
   });
@@ -48,7 +50,11 @@ export default function CategoryCombobox({ value, onChange, disabled = false }: 
   const categories = categoriesData?.data ?? [];
 
   const exactMatch = categories.find((c) => productCategoryNamesEqual(c.name, search));
-  const showCreateOption = search.trim().length > 0 && !exactMatch && !isLoading;
+  const showCreateOption = shouldOfferCreateProductCategory({
+    search,
+    isLoading,
+    searchHitNames: categories.map((c) => c.name),
+  });
   const totalItems = categories.length + (showCreateOption ? 1 : 0);
 
   const selectCategory = useCallback(

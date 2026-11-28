@@ -19,12 +19,14 @@ describe('supplierPaymentPayFrom — pure helpers', () => {
     expect(defaultCreditAccountForMethod('CASH')).toBe('1010');
     expect(defaultCreditAccountForMethod('BANK_TRANSFER')).toBe('1030');
     expect(defaultCreditAccountForMethod('MOBILE_MONEY')).toBe('1040');
+    expect(defaultCreditAccountForMethod('AIRTEL_MONEY')).toBe('1040');
   });
 
   it('requires a bank book for bank transfer and check only', () => {
     expect(paymentMethodRequiresBankBook('BANK_TRANSFER')).toBe(true);
     expect(paymentMethodRequiresBankBook('CHECK')).toBe(true);
     expect(paymentMethodRequiresBankBook('MOBILE_MONEY')).toBe(false);
+    expect(paymentMethodRequiresBankBook('AIRTEL_MONEY')).toBe(false);
     expect(paymentMethodRequiresBankBook('CASH')).toBe(false);
   });
 
@@ -85,6 +87,38 @@ describe('resolveSupplierPaymentCreditAccount — behavioral', () => {
 
     expect(resolved.creditAccountCode).toBe('1040');
     expect(resolved.glAccountTag).toBe('MOBILE_MONEY');
+  });
+
+  it('rejects Airtel paying from Centenary bank book 1031 (stale bankAccountId bug)', async () => {
+    query.mockResolvedValueOnce(
+      qResult([
+        {
+          id: 'ba-centenary',
+          name: 'HENBER MAWANDA',
+          bank_name: 'CENTENARY BANK',
+          gl_account_code: '1031',
+          system_account_tag: 'BANK',
+        },
+      ]),
+    );
+
+    await expect(
+      resolveSupplierPaymentCreditAccount(client, {
+        paymentMethod: 'AIRTEL_MONEY',
+        bankAccountId: 'ba-centenary',
+      }),
+    ).rejects.toThrow(/Mobile Money account \(104x\)/);
+  });
+
+  it('requires selecting a MoMo book when AIRTEL_MONEY and bank_accounts exist', async () => {
+    query.mockResolvedValueOnce(qResult([{ n: '2' }]));
+
+    await expect(
+      resolveSupplierPaymentCreditAccount(client, {
+        paymentMethod: 'AIRTEL_MONEY',
+        bankAccountId: null,
+      }),
+    ).rejects.toThrow(/Mobile Money account/);
   });
 
   it('rejects pay-from when bank book is linked to AR 1200', async () => {

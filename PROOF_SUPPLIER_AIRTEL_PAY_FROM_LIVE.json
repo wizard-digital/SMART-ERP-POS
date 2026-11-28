@@ -1,0 +1,130 @@
+{
+  "proofId": "SUPPLIER_AIRTEL_PAY_FROM_LIVE",
+  "generatedAt": "2026-11-28T05:18:43.895Z",
+  "tenantLabel": "henber",
+  "database": "rehearsal_henber",
+  "connectionHost": "postgresql://postgres:***@localhost:5432/rehearsal_henber",
+  "measured": {
+    "airtelDefault": "1040",
+    "momoDefault": "1040",
+    "bankDefault": "1030",
+    "liveBookCount": 4,
+    "centenary": {
+      "id": "0ca18c45-b0cd-4593-a26e-cc4c9456d644",
+      "gl": "1031",
+      "name": "HENBER MAWANDA"
+    },
+    "momoBook": {
+      "id": "b68061a6-1e46-4018-80c9-96dccce98ff1",
+      "gl": "1040",
+      "name": "Mobile Money"
+    },
+    "airtelEligibleCodes": [
+      "1040"
+    ],
+    "airtelDefaultId": "b68061a6-1e46-4018-80c9-96dccce98ff1"
+  },
+  "gates": [
+    {
+      "id": "G1_SERVER_AIRTEL_DEFAULT_1040",
+      "pass": true,
+      "detail": "defaultCreditAccountForMethod(AIRTEL_MONEY)=1040"
+    },
+    {
+      "id": "G2_SERVER_MOMO_DEFAULT_1040",
+      "pass": true,
+      "detail": "defaultCreditAccountForMethod(MOBILE_MONEY)=1040"
+    },
+    {
+      "id": "G3_SERVER_BANK_DEFAULT_103x",
+      "pass": true,
+      "detail": "defaultCreditAccountForMethod(BANK_TRANSFER)=1030"
+    },
+    {
+      "id": "G4_AIRTEL_IS_MOBILE_MONEY_METHOD",
+      "pass": true,
+      "detail": "paymentMethodIsMobileMoney(AIRTEL_MONEY)=true"
+    },
+    {
+      "id": "G5_HENBER_HAS_MOMO_BOOK",
+      "pass": true,
+      "detail": "momo id=b68061a6-1e46-4018-80c9-96dccce98ff1 gl=1040 name=Mobile Money",
+      "evidence": {
+        "momoBook": {
+          "id": "b68061a6-1e46-4018-80c9-96dccce98ff1",
+          "name": "Mobile Money",
+          "bank_name": "Mobile Money",
+          "gl_account_code": "1040",
+          "system_account_tag": "MOBILE_MONEY",
+          "is_default": false
+        }
+      }
+    },
+    {
+      "id": "G6_HENBER_HAS_CENTENARY_OR_1031",
+      "pass": true,
+      "detail": "centenary id=0ca18c45-b0cd-4593-a26e-cc4c9456d644 gl=1031 name=HENBER MAWANDA",
+      "evidence": {
+        "centenary": {
+          "id": "0ca18c45-b0cd-4593-a26e-cc4c9456d644",
+          "name": "HENBER MAWANDA",
+          "bank_name": "CENTENARY BANK",
+          "gl_account_code": "1031",
+          "system_account_tag": "BANK",
+          "is_default": false
+        }
+      }
+    },
+    {
+      "id": "G7_CLIENT_AIRTEL_FILTER_EXCLUDES_1031",
+      "pass": true,
+      "detail": "airtelEligibleCodes=[\"1040\"] defaultId=b68061a6-1e46-4018-80c9-96dccce98ff1",
+      "evidence": {
+        "airtelEligible": [
+          {
+            "id": "b68061a6-1e46-4018-80c9-96dccce98ff1",
+            "code": "1040",
+            "name": "Mobile Money"
+          }
+        ]
+      }
+    },
+    {
+      "id": "G8_CLIENT_AIRTEL_DEFAULT_IS_MOMO_NOT_CENTENARY",
+      "pass": true,
+      "detail": "pickDefaultPayFromAccount(AIRTEL)=b68061a6-1e46-4018-80c9-96dccce98ff1; centenaryId=0ca18c45-b0cd-4593-a26e-cc4c9456d644"
+    },
+    {
+      "id": "G9_CLIENT_METHOD_NEEDS_PAY_FROM",
+      "pass": true,
+      "detail": "AIRTEL/MOMO require pay-from; CASH does not"
+    },
+    {
+      "id": "G10_SERVER_REJECTS_AIRTEL_PLUS_CENTENARY",
+      "pass": true,
+      "detail": "rejected as expected: Airtel/MTN Mobile Money cannot pay from \"HENBER MAWANDA\" (GL 1031). Select a Mobile Money account (104x), not a bank account.",
+      "evidence": {
+        "rejectMsg": "Airtel/MTN Mobile Money cannot pay from \"HENBER MAWANDA\" (GL 1031). Select a Mobile Money account (104x), not a bank account."
+      }
+    },
+    {
+      "id": "G11_SERVER_AIRTEL_PLUS_MOMO_CREDITS_104x",
+      "pass": true,
+      "detail": "credit=1040 book=Mobile Money",
+      "evidence": {
+        "creditAccountCode": "1040",
+        "bankAccountId": "b68061a6-1e46-4018-80c9-96dccce98ff1",
+        "bankAccountName": "Mobile Money",
+        "bankName": "Mobile Money",
+        "bankAccountNumber": null,
+        "glAccountTag": "MOBILE_MONEY"
+      }
+    }
+  ],
+  "verdict": "PASS",
+  "failedGateIds": [],
+  "ssot": {
+    "server": "SamplePOS.Server/src/modules/supplier-payments/supplierPaymentPayFrom.ts",
+    "client": "samplepos.client/src/utils/supplierPaymentPayFrom.ts"
+  }
+}

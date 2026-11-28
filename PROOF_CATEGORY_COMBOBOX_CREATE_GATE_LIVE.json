@@ -1,0 +1,82 @@
+{
+  "proofId": "CATEGORY_COMBOBOX_CREATE_GATE_LIVE",
+  "generatedAt": "2026-11-28T05:22:17.412Z",
+  "database": "pos_system",
+  "search": "medicine",
+  "measured": {
+    "listCategoriesTotal": 40,
+    "returned": 40,
+    "hitNamesSample": [
+      "MEDICINE",
+      "MEDICINE (INJ) ANALGESIC,ANAET",
+      "MEDICINE (INJ) ANALGESICS",
+      "MEDICINE (INJ) ANALGESICS, ANA",
+      "MEDICINE (INJ) ANALGESICS,ANAE",
+      "MEDICINE (INJ) ANALGESICS,NS",
+      "MEDICINE (INJ) ANTIBIOTICS",
+      "MEDICINE (INJ) GIT,RT,CVS",
+      "MEDICINE (INJ) GIT,RT,NS",
+      "MEDICINE (INJ) HAEMATINICS, NU",
+      "MEDICINE (INJ) HAEMATINICS,NS",
+      "MEDICINE (INJ) HAEMATINICS,NUT"
+    ],
+    "offerCreate": false,
+    "offerOnZero": true,
+    "repository": "pricingRepository.listCategories (executed)",
+    "predicate": "shouldOfferCreateProductCategory (executed)"
+  },
+  "gates": [
+    {
+      "id": "G1_MEDICINE_SEARCH_HAS_HITS",
+      "pass": true,
+      "detail": "search=\"medicine\" total=40 returned=40",
+      "evidence": {
+        "sample": [
+          "MEDICINE",
+          "MEDICINE (INJ) ANALGESIC,ANAET",
+          "MEDICINE (INJ) ANALGESICS",
+          "MEDICINE (INJ) ANALGESICS, ANA",
+          "MEDICINE (INJ) ANALGESICS,ANAE",
+          "MEDICINE (INJ) ANALGESICS,NS",
+          "MEDICINE (INJ) ANTIBIOTICS",
+          "MEDICINE (INJ) GIT,RT,CVS"
+        ]
+      }
+    },
+    {
+      "id": "G2_CREATE_HIDDEN_WHEN_HITS",
+      "pass": true,
+      "detail": "shouldOfferCreateProductCategory=false (must be false; hits=40)",
+      "evidence": {
+        "hitCount": 40,
+        "offerCreate": false
+      }
+    },
+    {
+      "id": "G3_PARTIAL_HITS_STILL_HIDE_CREATE",
+      "pass": true,
+      "detail": "hasPartialFamily=true; offerCreate=false",
+      "evidence": {
+        "hasExactRoot": true
+      }
+    },
+    {
+      "id": "G4_ZERO_HITS_OFFERS_CREATE",
+      "pass": true,
+      "detail": "nonsense=ZZZ_PROOF_NO_CAT_1795843337404 total=0 offerCreate=true"
+    },
+    {
+      "id": "G5_LOADING_HIDES_CREATE",
+      "pass": true,
+      "detail": "isLoading=true → Create hidden even with empty hits"
+    },
+    {
+      "id": "G6_UI_CALLS_SAME_SSOT",
+      "pass": true,
+      "detail": "CategoryCombobox showCreateOption=shouldOfferCreateProductCategory(…)=true"
+    }
+  ],
+  "verdict": "PASS",
+  "failedGateIds": [],
+  "ssot": "shared/utils/productCategoryName.ts → shouldOfferCreateProductCategory"
+}

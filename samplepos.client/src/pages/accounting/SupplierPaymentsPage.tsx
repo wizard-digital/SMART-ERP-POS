@@ -1885,7 +1885,13 @@ const SupplierPaymentsPage: React.FC = () => {
                                             onValueChange={(v) => {
                                                 setMassPaymentMethod(v);
                                                 const books = accountsForMethod(v);
-                                                setMassBankAccountId(books.length === 1 ? books[0].id : '');
+                                                setMassBankAccountId(
+                                                    methodNeedsPayFrom(v)
+                                                        ? books.length === 1
+                                                            ? books[0].id
+                                                            : pickDefaultPayFromAccount(payFromAccounts, v) || ''
+                                                        : '',
+                                                );
                                             }}
                                         >
                                             <SelectTrigger><SelectValue /></SelectTrigger>
@@ -2141,8 +2147,7 @@ const SupplierPaymentsPage: React.FC = () => {
                                         <Select
                                             value={paymentFormData.paymentMethod}
                                             onValueChange={(value: string) => {
-                                                const needsPayFrom =
-                                                    value === 'BANK_TRANSFER' || value === 'CHECK';
+                                                const needsPayFrom = methodNeedsPayFrom(value);
                                                 const books = needsPayFrom ? accountsForMethod(value) : [];
                                                 setPaymentFormData((prev) => ({
                                                     ...prev,
@@ -2152,7 +2157,7 @@ const SupplierPaymentsPage: React.FC = () => {
                                                             ? books[0].id
                                                             : books.some((b) => b.id === prev.bankAccountId)
                                                               ? prev.bankAccountId
-                                                              : undefined
+                                                              : pickDefaultPayFromAccount(payFromAccounts, value)
                                                         : undefined,
                                                 }));
                                             }}

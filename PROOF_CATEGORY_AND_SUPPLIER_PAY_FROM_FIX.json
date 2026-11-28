@@ -1,0 +1,63 @@
+{
+  "proof": "CATEGORY_AND_SUPPLIER_PAY_FROM_FIX",
+  "verdict": "PASS",
+  "generatedAt": "2026-11-28T05:20:30.000Z",
+  "evidenceKind": "measured_live_plus_executed_unit",
+  "issues": [
+    {
+      "id": "CATEGORY_CREATE_DESPITE_HITS",
+      "symptom": "Typing 'medicine' offered + Create even though MEDICINE* categories exist",
+      "rootCause": "Create shown whenever no exact CI match, including when ILIKE returned many partial hits",
+      "fixSsot": "shared/utils/productCategoryName.ts → shouldOfferCreateProductCategory (hits.length===0 only)",
+      "uiWiring": "CategoryCombobox.showCreateOption = shouldOfferCreateProductCategory(...)",
+      "liveProof": "PROOF_CATEGORY_COMBOBOX_CREATE_GATE_LIVE.json",
+      "liveMeasured": {
+        "database": "pos_system",
+        "search": "medicine",
+        "listCategoriesTotal": 40,
+        "offerCreate": false,
+        "verdict": "PASS"
+      }
+    },
+    {
+      "id": "AIRTEL_PAYS_CENTENARY_1031",
+      "symptom": "Airtel Money selected but pay-from hit CENTENARY / GL 1031",
+      "rootCause": "AIRTEL fell through to BANK books; pay-from UI hidden; stale bankAccountId posted",
+      "fixSsot": {
+        "client": "samplepos.client/src/utils/supplierPaymentPayFrom.ts",
+        "server": "SamplePOS.Server/src/modules/supplier-payments/supplierPaymentPayFrom.ts"
+      },
+      "liveProof": "PROOF_SUPPLIER_AIRTEL_PAY_FROM_LIVE.json",
+      "liveMeasured": {
+        "database": "rehearsal_henber",
+        "airtelDefaultGl": "1040",
+        "centenary": "1031 HENBER MAWANDA",
+        "airtelEligibleCodes": ["1040"],
+        "serverRejectsAirtelPlusCentenary": true,
+        "serverAcceptsAirtelPlusMomoCredits": "1040",
+        "verdict": "PASS"
+      }
+    }
+  ],
+  "executedTests": [
+    {
+      "cmd": "npx vitest run src/__tests__/productCategoryComboboxCreateGate.test.ts",
+      "cwd": "samplepos.client",
+      "result": "4 passed"
+    },
+    {
+      "cmd": "npx vitest run src/utils/supplierPaymentPayFrom.test.ts",
+      "cwd": "samplepos.client",
+      "result": "3 passed"
+    },
+    {
+      "cmd": "node --experimental-vm-modules ./node_modules/jest/bin/jest.js --testPathPatterns=supplierPaymentPayFrom --forceExit",
+      "cwd": "SamplePOS.Server",
+      "result": "12 passed"
+    }
+  ],
+  "liveScripts": [
+    "SamplePOS.Server/scripts/proof-category-combobox-create-gate-live.ts",
+    "SamplePOS.Server/scripts/proof-supplier-airtel-pay-from-live.ts"
+  ]
+}

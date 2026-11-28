@@ -13,8 +13,15 @@ const METHODS_REQUIRING_BANK_BOOK = new Set([
   'CHECK',
 ]);
 
+/** Methods that must credit a Mobile Money liquidity book (104x), never bank 103x. */
+const MOBILE_MONEY_METHODS = new Set(['MOBILE_MONEY', 'AIRTEL_MONEY']);
+
 export function paymentMethodRequiresBankBook(method: string): boolean {
   return METHODS_REQUIRING_BANK_BOOK.has(String(method || '').toUpperCase());
+}
+
+export function paymentMethodIsMobileMoney(method: string): boolean {
+  return MOBILE_MONEY_METHODS.has(String(method || '').toUpperCase());
 }
 
 /** Infer payment method from bank book GL tag when UI only picks the book. */
@@ -39,6 +46,7 @@ export function defaultCreditAccountForMethod(method: string): string {
     case 'CARD':
       return AccountCodes.CHECKING_ACCOUNT;
     case 'MOBILE_MONEY':
+    case 'AIRTEL_MONEY':
       return AccountCodes.MOBILE_MONEY;
     default:
       return AccountCodes.CASH;
@@ -92,6 +100,28 @@ export async function resolveSupplierPaymentCreditAccount(
           `Edit Banking → Accounts and link a liquidity GL (Create & use this GL).`,
       );
     }
+    const tag = String(row.system_account_tag || '').toUpperCase();
+    const code = String(row.gl_account_code || '');
+    if (paymentMethodIsMobileMoney(method)) {
+      const isMomo =
+        tag === 'MOBILE_MONEY' || code === '1040' || code.startsWith('104');
+      if (!isMomo) {
+        throw new ValidationError(
+          `Airtel/MTN Mobile Money cannot pay from "${row.name}" (GL ${row.gl_account_code}). ` +
+            `Select a Mobile Money account (104x), not a bank account.`,
+        );
+      }
+    }
+    if (paymentMethodRequiresBankBook(method)) {
+      const isBank =
+        tag === 'BANK' || code.startsWith('103') || code === '1020';
+      if (!isBank) {
+        throw new ValidationError(
+          `Bank transfer/check cannot pay from "${row.name}" (GL ${row.gl_account_code}). ` +
+            `Select a bank account (103x).`,
+        );
+      }
+    }
     return {
       creditAccountCode: row.gl_account_code,
       bankAccountId: row.id,
@@ -102,13 +132,15 @@ export async function resolveSupplierPaymentCreditAccount(
     };
   }
 
-  if (paymentMethodRequiresBankBook(method)) {
+  if (paymentMethodRequiresBankBook(method) || paymentMethodIsMobileMoney(method)) {
     const count = await client.query<{ n: string }>(
       `SELECT COUNT(*)::text AS n FROM bank_accounts WHERE is_active = TRUE`,
     );
     if (Number(count.rows[0]?.n || 0) > 0) {
       throw new ValidationError(
-        `Select which bank account to pay from for ${method}.`,
+        paymentMethodIsMobileMoney(method)
+          ? `Select which Mobile Money account to pay from for ${method}.`
+          : `Select which bank account to pay from for ${method}.`,
       );
     }
   }

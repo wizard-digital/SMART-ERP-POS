@@ -119,11 +119,22 @@ export async function listCategories(
         values,
     );
 
+    // When searching, put prefix matches first so "medicine" surfaces MEDICINE A
+    // before deep substring hits — Create is reserved for zero-hit searches in UI.
+    const orderBy = options.search
+        ? `ORDER BY (LOWER(TRIM(name)) = LOWER(TRIM($${idx}))) DESC,
+                    (LOWER(TRIM(name)) LIKE LOWER(TRIM($${idx})) || '%') DESC,
+                    name`
+        : `ORDER BY name`;
+    const orderParams = options.search
+        ? [...values, options.search, options.limit, options.offset]
+        : [...values, options.limit, options.offset];
+    const limitIdx = options.search ? idx + 1 : idx;
     const dataRes = await client.query(
         `SELECT * FROM product_categories ${whereClause}
-         ORDER BY name
-         LIMIT $${idx} OFFSET $${idx + 1}`,
-        [...values, options.limit, options.offset],
+         ${orderBy}
+         LIMIT $${limitIdx} OFFSET $${limitIdx + 1}`,
+        orderParams,
     );
 
     return {
