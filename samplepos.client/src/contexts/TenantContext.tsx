@@ -22,8 +22,9 @@ const DEFAULT_CONFIG: TenantConfig = {
   tenantId: 'default',
   slug: 'default',
   name: 'SMART ERP',
-  plan: 'ENTERPRISE',
-  planFeatures: ['pos', 'inventory', 'customers', 'basic_reports', 'reports', 'invoices', 'expenses', 'hr', 'accounting', 'purchase_orders', 'edge_sync', 'api_access', 'custom_domain', 'priority_support'],
+  // Fail-closed until /api/tenant/config resolves live planFeatures (planFeatureService SSOT).
+  plan: 'FREE',
+  planFeatures: ['pos', 'customers', 'basic_reports'],
   currency: {
     code: 'UGX',
     symbol: 'UGX',

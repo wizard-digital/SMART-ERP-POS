@@ -19,7 +19,9 @@ import { join } from 'path';
 import multer from 'multer';
 import type { TenantConfig } from '../../../../shared/types/tenantConfig.js';
 import type { Request, Response } from 'express';
-import { PLAN_LIMITS, type TenantPlan } from '../../../../shared/types/tenant.js';
+import type { TenantPlan } from '../../../../shared/types/tenant.js';
+import { PLAN_LIMITS } from '../../../../shared/types/tenant.js';
+import { getPlanFeatures, getPlanBaseTier } from '../platform/planFeatureService.js';
 import logger from '../../utils/logger.js';
 import { authenticate } from '../../middleware/auth.js';
 import { requirePermission } from '../../rbac/middleware.js';
@@ -78,13 +80,15 @@ function buildConfigFromTenant(tenant: {
   const fileConfig = loadFileConfig(tenant.slug) || loadFileConfig('default');
 
   const plan = (tenant.plan || 'FREE') as TenantPlan;
-  const planFeatures = PLAN_LIMITS[plan]?.features ?? PLAN_LIMITS.FREE.features;
+  const planFeatures = getPlanFeatures(plan);
+  const planBaseTier = getPlanBaseTier(plan);
 
   return {
     tenantId: tenant.id,
     slug: tenant.slug,
     name: tenant.name,
     plan,
+    planBaseTier,
     planFeatures,
     currency: fileConfig?.currency || {
       code: tenant.currency || 'UGX',

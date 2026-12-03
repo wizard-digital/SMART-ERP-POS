@@ -114,6 +114,38 @@ export interface PlatformHealthData {
   timestamp: string;
 }
 
+export interface PlanFeatureDef {
+  id: string;
+  label: string;
+  description: string;
+  group: string;
+}
+
+export interface PlanReportDef {
+  id: string;
+  label: string;
+  description: string;
+  path: string;
+  group: string;
+}
+
+export interface PlatformPlanMeta {
+  slug: string;
+  name: string;
+  description: string;
+  baseTier: string;
+  isSystem: boolean;
+  isActive: boolean;
+  sortOrder: number;
+}
+
+export interface PlanFeatureMatrix {
+  catalog: PlanFeatureDef[];
+  reportCatalog: PlanReportDef[];
+  plans: Record<string, string[]>;
+  planMeta: PlatformPlanMeta[];
+}
+
 export interface PlatformApiResponse<T = unknown> {
   success: boolean;
   data?: T;
@@ -235,5 +267,24 @@ export const platformApi = {
       platformClient.put<PlatformApiResponse<PlatformAdmin>>(`/admins/${id}`, data),
     delete: (id: string) =>
       platformClient.delete<PlatformApiResponse<void>>(`/admins/${id}`),
+  },
+
+  // Plan catalog + entitlements (modules + reports)
+  plans: {
+    get: () =>
+      platformClient.get<PlatformApiResponse<PlanFeatureMatrix>>('/plans'),
+    create: (data: {
+      slug: string;
+      name: string;
+      description?: string;
+      baseTier: string;
+      cloneFrom?: string;
+    }) =>
+      platformClient.post<PlatformApiResponse<PlatformPlanMeta>>('/plans', data),
+    updateFeatures: (plan: string, features: string[]) =>
+      platformClient.put<PlatformApiResponse<{ plan: string; features: string[] }>>(
+        `/plans/${plan}/features`,
+        { features },
+      ),
   },
 };

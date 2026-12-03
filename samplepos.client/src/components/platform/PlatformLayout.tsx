@@ -8,6 +8,7 @@ import {
     Building2,
     ShieldCheck,
     Activity,
+    Package,
     ChevronLeft,
     ChevronRight,
     LogOut,
@@ -20,6 +21,7 @@ import ServerClock from '../ServerClock';
 const navItems = [
     { to: '/platform', icon: LayoutDashboard, label: 'Dashboard', end: true },
     { to: '/platform/tenants', icon: Building2, label: 'Tenants', end: false },
+    { to: '/platform/plans', icon: Package, label: 'Plans', end: false },
     { to: '/platform/admins', icon: ShieldCheck, label: 'Admins', end: false },
     { to: '/platform/health', icon: Activity, label: 'Health', end: false },
 ];

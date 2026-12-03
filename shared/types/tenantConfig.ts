@@ -59,8 +59,12 @@ export interface TenantConfig {
   tenantId: string;
   slug: string;
   name: string;
-  plan: string;                // FREE | STARTER | PROFESSIONAL | ENTERPRISE
-  planFeatures: string[];      // Module-level features derived from PLAN_LIMITS
+  /** Plan catalog slug (system tier or custom). */
+  plan: string;
+  /** Edition used for quantity limits + report default packs. */
+  planBaseTier?: 'FREE' | 'STARTER' | 'PROFESSIONAL' | 'ENTERPRISE';
+  /** Entitlements: modules + report.* (from platform_plan_features). */
+  planFeatures: string[];
   currency: TenantCurrencyConfig;
   branding: TenantBrandingConfig;
   locale: TenantLocaleConfig;
