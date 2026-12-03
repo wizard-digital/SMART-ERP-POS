@@ -24,6 +24,14 @@ import {
     writeCachedRestaurantEnabled,
     writeCachedRestaurantAllowOversell,
 } from '../../../hooks/useRestaurantEnabled';
+import TenantCapabilitiesSettingsPanel from '../../../components/settings/TenantCapabilitiesSettingsPanel';
+import HistoryProfileSettingsPanel from '../../../components/settings/HistoryProfileSettingsPanel';
+import type { HistoryFamilyId, HistoryProfileId } from '@shared/inventory';
+import { DEFAULT_HISTORY_PROFILE } from '@shared/inventory';
+import {
+    buildCapabilityTogglePatch,
+    snapshotFlagsFromSettings,
+} from '@shared/capabilities';
 
 interface TaxRate {
     name: string;
@@ -91,6 +99,12 @@ interface SystemSettings {
     kitchenProductionEnabled?: boolean;
     /** ADR-006 Bad debt write-off (default off) */
     badDebtWriteoffEnabled?: boolean;
+    /** ADR-004 Loss & quarantine documents (default off) */
+    lossQuarantineDocumentEnabled?: boolean;
+    /** Phase C — Requisition engine (requires Multistore) */
+    requisitionEngineEnabled?: boolean;
+    /** Phase E — Internal disbursement / Store Issue (OR with Restaurant) */
+    internalIssueEngineEnabled?: boolean;
 }
 
 async function fetchSettings(): Promise<SystemSettings> {
@@ -186,6 +200,18 @@ export default function SystemSettingsTab() {
             }
             if (variables.salesTargetsEnabled !== undefined) {
                 void queryClient.invalidateQueries({ queryKey: ['sales-targets', 'enabled'] });
+            }
+            if (
+                variables.requisitionEngineEnabled !== undefined ||
+                variables.isMultistoreEnabled !== undefined
+            ) {
+                void queryClient.invalidateQueries({ queryKey: ['requisitions', 'enabled'] });
+            }
+            if (
+                variables.internalIssueEngineEnabled !== undefined ||
+                variables.restaurantModeEnabled !== undefined
+            ) {
+                void queryClient.invalidateQueries({ queryKey: ['store-issues', 'enabled'] });
             }
             if (variables.kitchenProductionEnabled !== undefined) {
                 void queryClient.invalidateQueries({ queryKey: ['kitchen-production', 'enabled'] });
@@ -721,195 +747,12 @@ function TaxSettings({
             </div>
         </form>
 
-        <div className="space-y-4" data-settings-optional-modules="true">
-            <div>
-                <h3 className="text-lg font-semibold text-gray-900">Optional modules</h3>
-                <p className="mt-1 text-sm text-gray-500">
-                    Each switch saves immediately. Tax fields above still use Save Tax Settings.
-                </p>
-            </div>
-
-            <div className="rounded-md border border-gray-200 bg-gray-50 px-3 py-3">
-                <div className="flex items-start">
-                    <input
-                        type="checkbox"
-                        id="treasuryDocumentEnabled"
-                        checked={Boolean(settings.treasuryDocumentEnabled)}
-                        disabled={isSaving}
-                        onChange={(e) => onSave({ treasuryDocumentEnabled: e.target.checked })}
-                        className="mt-0.5 h-4 w-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500 disabled:opacity-50"
-                    />
-                    <div className="ml-2">
-                        <label
-                            htmlFor="treasuryDocumentEnabled"
-                            className="block text-sm font-medium text-gray-900"
-                        >
-                            Enable Treasury Documents
-                        </label>
-                        <p className="mt-0.5 text-xs text-gray-600">
-                            Authorize cash and bank liquidity movements through treasury
-                            documents. Existing cash and banking workflows stay available
-                            until you switch over.
-                        </p>
-                    </div>
-                </div>
-            </div>
-
-            <div className="rounded-md border border-gray-200 bg-gray-50 px-3 py-3">
-                <div className="flex items-start">
-                    <input
-                        type="checkbox"
-                        id="restaurantModeEnabled"
-                        checked={Boolean(settings.restaurantModeEnabled)}
-                        disabled={isSaving}
-                        onChange={(e) =>
-                            onSave({
-                                restaurantModeEnabled: e.target.checked,
-                                kitchenProductionEnabled: e.target.checked
-                                    ? Boolean(settings.kitchenProductionEnabled)
-                                    : false,
-                            })
-                        }
-                        className="mt-0.5 h-4 w-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500 disabled:opacity-50"
-                    />
-                    <div className="ml-2">
-                        <label
-                            htmlFor="restaurantModeEnabled"
-                            className="block text-sm font-medium text-gray-900"
-                        >
-                            Enable Restaurant Module
-                        </label>
-                        <p className="mt-0.5 text-xs text-gray-600">
-                            Tables, kitchen tickets (KOT), Kitchen Display, Kitchen Production,
-                            and SambaPOS-style restaurant POS. Pure retail tenants leave this
-                            off — no restaurant UI or kitchen modules.
-                        </p>
-                    </div>
-                </div>
-            </div>
-
-            <div className="rounded-md border border-gray-200 bg-gray-50 px-3 py-3">
-                <div className="flex items-start">
-                    <input
-                        type="checkbox"
-                        id="salesTargetsEnabled"
-                        checked={Boolean(settings.salesTargetsEnabled)}
-                        disabled={isSaving}
-                        onChange={(e) => onSave({ salesTargetsEnabled: e.target.checked })}
-                        className="mt-0.5 h-4 w-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500 disabled:opacity-50"
-                        data-sales-targets-enabled-toggle="true"
-                    />
-                    <div className="ml-2">
-                        <label
-                            htmlFor="salesTargetsEnabled"
-                            className="block text-sm font-medium text-gray-900"
-                        >
-                            Enable Sales Targets
-                        </label>
-                        <p className="mt-0.5 text-xs text-gray-600">
-                            Individual cashier revenue targets with Target / Achieved /
-                            Remaining on Sales. Leave off if this tenant does not use sales
-                            targets — nav, KPI strip, and APIs stay hidden.
-                        </p>
-                    </div>
-                </div>
-            </div>
-
-            <div className="rounded-md border border-gray-200 bg-gray-50 px-3 py-3">
-                <div className="flex items-start">
-                    <input
-                        type="checkbox"
-                        id="restaurantAllowOversell"
-                        checked={
-                            Boolean(settings.restaurantModeEnabled) &&
-                            Boolean(settings.restaurantAllowOversell)
-                        }
-                        disabled={isSaving || !settings.restaurantModeEnabled}
-                        onChange={(e) => onSave({ restaurantAllowOversell: e.target.checked })}
-                        className="mt-0.5 h-4 w-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500 disabled:opacity-50"
-                        data-restaurant-allow-oversell-toggle="true"
-                    />
-                    <div className="ml-2">
-                        <label
-                            htmlFor="restaurantAllowOversell"
-                            className={`block text-sm font-medium ${
-                                settings.restaurantModeEnabled
-                                    ? 'text-gray-900'
-                                    : 'text-gray-400'
-                            }`}
-                        >
-                            Restaurant: allow order when stock is low
-                        </label>
-                        <p className="mt-0.5 text-xs text-gray-600">
-                            When off (default), stewards are warned before KOT if inventory items
-                            are short — payment still rejects insufficient stock. When on, FOH may
-                            order and print even when remaining is low. Service menu items never
-                            use stock. Requires Restaurant Module.
-                        </p>
-                    </div>
-                </div>
-            </div>
-
-            <div className="rounded-md border border-gray-200 bg-gray-50 px-3 py-3">
-                <div className="flex items-start">
-                    <input
-                        type="checkbox"
-                        id="kitchenProductionEnabled"
-                        checked={
-                            Boolean(settings.restaurantModeEnabled) &&
-                            Boolean(settings.kitchenProductionEnabled)
-                        }
-                        disabled={isSaving || !settings.restaurantModeEnabled}
-                        onChange={(e) => onSave({ kitchenProductionEnabled: e.target.checked })}
-                        className="mt-0.5 h-4 w-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500 disabled:opacity-50"
-                    />
-                    <div className="ml-2">
-                        <label
-                            htmlFor="kitchenProductionEnabled"
-                            className={`block text-sm font-medium ${
-                                settings.restaurantModeEnabled
-                                    ? 'text-gray-900'
-                                    : 'text-gray-400'
-                            }`}
-                        >
-                            Enable Kitchen Production
-                        </label>
-                        <p className="mt-0.5 text-xs text-gray-600">
-                            Cook-to-stock prep batches under Restaurant mode (issue ingredients,
-                            receive finished food). Requires Restaurant Module above. Does not
-                            replace cook-to-order recipe explosion at payment.
-                        </p>
-                    </div>
-                </div>
-            </div>
-
-            <div className="rounded-md border border-gray-200 bg-gray-50 px-3 py-3">
-                <div className="flex items-start">
-                    <input
-                        type="checkbox"
-                        id="badDebtWriteoffEnabled"
-                        checked={Boolean(settings.badDebtWriteoffEnabled)}
-                        disabled={isSaving}
-                        onChange={(e) => onSave({ badDebtWriteoffEnabled: e.target.checked })}
-                        className="mt-0.5 h-4 w-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500 disabled:opacity-50"
-                        data-bad-debt-writeoff-enabled-toggle="true"
-                    />
-                    <div className="ml-2">
-                        <label
-                            htmlFor="badDebtWriteoffEnabled"
-                            className="block text-sm font-medium text-gray-900"
-                        >
-                            Enable Bad Debt Write-off
-                        </label>
-                        <p className="mt-0.5 text-xs text-gray-600">
-                            Saves immediately. Uncollectible AR posts as Bad Debt Expense (5210)
-                            and clears AR (1200). Leave off until you are ready to write off
-                            debtors. Use Accounting → Bad Debt Write-off after enabling.
-                        </p>
-                    </div>
-                </div>
-            </div>
-        </div>
+        {/* Catalog SSOT — live flags still write the same system_settings columns (no duplicate engines). */}
+        <TenantCapabilitiesSettingsPanel
+            settings={settings}
+            onSave={onSave}
+            isSaving={isSaving}
+        />
         </div>
     );
 }
@@ -1155,6 +998,8 @@ function InventorySettings({
         transferPolicySpecialStoresRequireApproval:
             settings.transferPolicySpecialStoresRequireApproval ?? true,
         transferAssortmentExpansionPolicy: settings.transferAssortmentExpansionPolicy ?? 'PROMPT',
+        historyProfile: (settings.historyProfile ?? DEFAULT_HISTORY_PROFILE) as HistoryProfileId,
+        historyFamilies: (settings.historyFamilies ?? null) as HistoryFamilyId[] | null,
     });
 
     useEffect(() => {
@@ -1167,6 +1012,8 @@ function InventorySettings({
             transferPolicySpecialStoresRequireApproval:
                 settings.transferPolicySpecialStoresRequireApproval ?? true,
             transferAssortmentExpansionPolicy: settings.transferAssortmentExpansionPolicy ?? 'PROMPT',
+            historyProfile: (settings.historyProfile ?? DEFAULT_HISTORY_PROFILE) as HistoryProfileId,
+            historyFamilies: (settings.historyFamilies ?? null) as HistoryFamilyId[] | null,
         });
     }, [settings]);
 
@@ -1201,7 +1048,13 @@ function InventorySettings({
                             const isMultistoreEnabled = e.target.checked;
                             setFormData((prev) => ({ ...prev, isMultistoreEnabled }));
                             setMultistoreEnabledOptimistic(queryClient, isMultistoreEnabled);
-                            onSave({ isMultistoreEnabled });
+                            const patch =
+                                buildCapabilityTogglePatch(
+                                    'multistore',
+                                    isMultistoreEnabled,
+                                    snapshotFlagsFromSettings(settings),
+                                ) ?? { isMultistoreEnabled };
+                            onSave(patch);
                         }}
                         className="h-4 w-4 text-blue-600 border-gray-300 rounded"
                     />
@@ -1221,6 +1074,23 @@ function InventorySettings({
                 assortmentExpansionPolicy={formData.transferAssortmentExpansionPolicy}
                 onChange={patchPolicy}
                 isSaving={isSaving}
+            />
+
+            <HistoryProfileSettingsPanel
+                historyProfile={formData.historyProfile}
+                historyFamilies={formData.historyFamilies}
+                isSaving={isSaving}
+                onSave={(updates) => {
+                    setFormData((prev) => ({
+                        ...prev,
+                        historyProfile: updates.historyProfile ?? prev.historyProfile,
+                        historyFamilies:
+                            updates.historyFamilies !== undefined
+                                ? updates.historyFamilies
+                                : prev.historyFamilies,
+                    }));
+                    onSave(updates);
+                }}
             />
 
             <div className="border-t border-gray-200 pt-6">

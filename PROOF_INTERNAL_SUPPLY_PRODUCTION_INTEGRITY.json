@@ -1,0 +1,47 @@
+{
+  "suite": "INTERNAL_SUPPLY_PRODUCTION_INTEGRITY",
+  "passed": true,
+  "gates": [
+    {
+      "id": "STATUS_SSOT",
+      "ok": true,
+      "detail": "Timeline + labels use storeTransferStatusSsot"
+    },
+    {
+      "id": "OPEN_INCLUDES_PARTIAL",
+      "ok": true,
+      "detail": "Pending KPIs include PARTIAL* open statuses"
+    },
+    {
+      "id": "WORKBENCH_GATE",
+      "ok": true,
+      "detail": "Workbench active when Multistore ∧ requisition"
+    },
+    {
+      "id": "TRANSFERS_DIRECT_ONLY",
+      "ok": true,
+      "detail": "Transfers page hides REQUEST rows/create when workbench owns requests"
+    },
+    {
+      "id": "APPROVE_UX",
+      "ok": true,
+      "detail": "Bulk qty helpers only; Generate transfer is footer primary; seed by line ids"
+    },
+    {
+      "id": "PDF_HUMANIZE",
+      "ok": true,
+      "detail": "PDF prints human status/mode and audit detail"
+    },
+    {
+      "id": "LIST_ACTORS",
+      "ok": true,
+      "detail": "listTransfers joins actor names and raises default limit"
+    },
+    {
+      "id": "ISSUE_REDIRECT",
+      "ok": true,
+      "detail": "Kitchen Store Issue redirects into Internal Supply Issue when live"
+    }
+  ],
+  "generatedAt": "2026-12-03T05:00:00.497Z"
+}

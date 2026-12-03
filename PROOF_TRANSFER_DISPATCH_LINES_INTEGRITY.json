@@ -1,0 +1,32 @@
+{
+  "feature": "TRANSFER_DISPATCH_LINES_INTEGRITY",
+  "provenAt": "2026-12-02T03:47:51.117Z",
+  "contract": "Dispatch workspace never confirms blank lines; getById LEFT JOINs lots; server rejects empty dispatch; UI blocks Confirm + shows integrity banner",
+  "gates": [
+    {
+      "id": "LEFT_JOIN_LOTS",
+      "ok": true,
+      "detail": "getById uses LEFT JOIN product_lots so lines are not dropped"
+    },
+    {
+      "id": "SERVER_NO_EMPTY_DISPATCH",
+      "ok": true,
+      "detail": "dispatchTransfer rejects empty / fully dispatched lines"
+    },
+    {
+      "id": "UI_BLOCK_CONFIRM",
+      "ok": true,
+      "detail": "Confirm dispatch disabled + toast when lines missing"
+    },
+    {
+      "id": "ACTIONABLE_SSOT",
+      "ok": true,
+      "detail": "hasActionableFulfillQty + nextActionableFulfillStages SSOT"
+    }
+  ],
+  "summary": {
+    "total": 4,
+    "passed": 4,
+    "failed": 0
+  }
+}

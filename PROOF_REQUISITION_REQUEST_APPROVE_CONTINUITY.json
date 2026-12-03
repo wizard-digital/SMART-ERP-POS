@@ -1,0 +1,47 @@
+{
+  "feature": "REQUISITION_REQUEST_APPROVE_CONTINUITY",
+  "provenAt": "2026-12-03T04:59:58.628Z",
+  "contract": "After requisition submit, approvers land on Fulfill with transfer focused; Requests rows + detail drawer expose Review request via shared nextFulfillStages SSOT",
+  "gates": [
+    {
+      "id": "DRAFT_TO_APPROVE",
+      "ok": true,
+      "detail": "DRAFT next step is Review request"
+    },
+    {
+      "id": "FOCUS_PATH",
+      "ok": true,
+      "detail": "Fulfill deep-link carries transferId"
+    },
+    {
+      "id": "REQUESTS_ROW_FULFILL",
+      "ok": true,
+      "detail": "Requests rows wire fulfill stages + negotiation workspace"
+    },
+    {
+      "id": "POST_SUBMIT_NAV",
+      "ok": true,
+      "detail": "After submit, approvers navigate to Fulfill; guidance points to Fulfill"
+    },
+    {
+      "id": "DRAWER_CONTINUE",
+      "ok": true,
+      "detail": "Detail drawer continues into approve/dispatch/receive"
+    },
+    {
+      "id": "FULFILL_FOCUS_EFFECT",
+      "ok": true,
+      "detail": "Fulfill opens negotiation from ?transferId="
+    },
+    {
+      "id": "SHARED_STAGES",
+      "ok": true,
+      "detail": "Requests and Fulfill share transferFulfillStages SSOT"
+    }
+  ],
+  "summary": {
+    "total": 7,
+    "passed": 7,
+    "failed": 0
+  }
+}

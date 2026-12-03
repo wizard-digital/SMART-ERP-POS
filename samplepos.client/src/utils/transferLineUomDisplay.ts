@@ -1,13 +1,17 @@
+/**
+ * Transfer / Internal Supply UoM display — re-exports shared SSOT.
+ * Stock columns stay BASE; entry UoM is display-only (BOX/CARTON/PACK/PCS).
+ */
 import { poLineBaseQuantity } from '../../../shared/utils/po-line-uom';
 
-/** Base inventory qty → display qty in selected order UoM. */
-export function displayQtyFromBase(baseQty: number, conversionFactor: number | string): string {
-  const f = Number(conversionFactor) || 1;
-  if (f <= 0) return String(baseQty);
-  const display = baseQty / f;
-  const rounded = Math.round(display * 1e6) / 1e6;
-  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(6).replace(/\.?0+$/, '');
-}
+export {
+  convertPoLineQuantityForUomChange,
+  displayQtyFromBase,
+  formatBaseQtyInEntryUom,
+  formatQtyWithUom,
+  normalizeConversionFactor,
+  poLineBaseQuantity,
+} from '../../../shared/utils/po-line-uom';
 
 /** Display qty in order UoM → base qty for API / inventory engine. */
 export function baseQtyFromDisplay(

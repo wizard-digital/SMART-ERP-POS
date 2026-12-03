@@ -42,9 +42,11 @@ import {
 describe('store issue plan (pure)', () => {
   it('shows Store Issue when restaurant is on — no second issues/enabled AND', () => {
     expect(storeIssueUiGate(true)).toBe('ok');
-    expect(storeIssueUiGate(false)).toBe('restaurant-off');
-    expect(storeIssueUiGate(undefined)).toBe('restaurant-off');
-    expect(storeIssueUiGate(null)).toBe('restaurant-off');
+    expect(storeIssueUiGate(false)).toBe('access-off');
+    expect(storeIssueUiGate(undefined)).toBe('access-off');
+    expect(storeIssueUiGate(null)).toBe('access-off');
+    expect(storeIssueUiGate(false, true)).toBe('ok');
+    expect(storeIssueUiGate(true, false)).toBe('ok');
   });
 
   it('status gates draft only', () => {

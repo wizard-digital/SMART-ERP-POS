@@ -26,6 +26,8 @@ import {
   INVENTORY_COL_FILL_CLASS,
   INVENTORY_COL_FIT_CLASS,
 } from '../../lib/adaptiveDashboard';
+import { useHistoryProfile } from '../../hooks/useHistoryProfile';
+import { filterMovementTypesByProfile } from '@shared/inventory';
 
 type MovementSortField =
   | 'dateTime'
@@ -66,6 +68,13 @@ const MOVEMENT_TYPES = {
   DAMAGE: { label: 'Damage', color: 'bg-red-100 text-red-800', icon: '⚠️', sign: '-' },
   EXPIRY: { label: 'Expiry', color: 'bg-gray-100 text-gray-800', icon: '⏰', sign: '-' },
   OPENING_BALANCE: { label: 'Opening Balance', color: 'bg-cyan-100 text-cyan-800', icon: '📋', sign: '+' },
+  GOODS_ISSUE: { label: 'Disbursement', color: 'bg-rose-100 text-rose-800', icon: '📤', sign: '-' },
+  GOODS_ISSUE_REVERSAL: {
+    label: 'Disburse reverse',
+    color: 'bg-rose-50 text-rose-900',
+    icon: '📥',
+    sign: '+',
+  },
 } as const;
 
 type MovementType = keyof typeof MOVEMENT_TYPES;
@@ -89,6 +98,7 @@ interface StockMovementRow {
   createdAt: string;
   saleNumber?: string;
   grNumber?: string;
+  transferNumber?: string;
   supplierName?: string | null;
   userName?: string;
 }
@@ -178,6 +188,16 @@ export default function StockMovementsPage() {
   const navigate = useNavigate();
   const columnPrefs = useInventoryColumnPrefs('stock-movements');
   const { show: showCol } = columnPrefs;
+  const { resolved: historyProfile } = useHistoryProfile();
+  const visibleMovementTypes = useMemo(
+    () =>
+      filterMovementTypesByProfile(
+        Object.keys(MOVEMENT_TYPES) as MovementType[],
+        historyProfile,
+      ),
+    [historyProfile],
+  );
+  const visibleTypeSet = useMemo(() => new Set(visibleMovementTypes), [visibleMovementTypes]);
 
   // Filters
   const [searchTerm, setSearchTerm] = useState('');
@@ -215,6 +235,12 @@ export default function StockMovementsPage() {
     setPage(1);
   }, [debouncedSearch, selectedType, startDate, endDate]);
 
+  useEffect(() => {
+    if (selectedType !== 'ALL' && !visibleTypeSet.has(selectedType)) {
+      setSelectedType('ALL');
+    }
+  }, [selectedType, visibleTypeSet]);
+
   // API queries
   const { data: movementsData, isLoading, isFetching, error, refetch } = useStockMovements({
     page,
@@ -228,15 +254,18 @@ export default function StockMovementsPage() {
 
   const { data: productsData } = useProducts();
 
-  // Extract movements from API response
+  // Extract movements from API response; mask by history profile when type=ALL
   const movements = useMemo(() => {
-    if (!movementsData) return [];
-    if (movementsData.data && Array.isArray(movementsData.data)) {
-      return movementsData.data;
+    let rows: StockMovementRow[] = [];
+    if (!movementsData) rows = [];
+    else if (movementsData.data && Array.isArray(movementsData.data)) {
+      rows = movementsData.data;
+    } else if (Array.isArray(movementsData)) {
+      rows = movementsData;
     }
-    if (Array.isArray(movementsData)) return movementsData;
-    return [];
-  }, [movementsData]);
+    if (selectedType !== 'ALL') return rows;
+    return rows.filter((m) => visibleTypeSet.has(m.movementType as MovementType));
+  }, [movementsData, selectedType, visibleTypeSet]);
 
   // Total count from API pagination (for accurate "showing X of Y" display)
   const totalCount: number = useMemo(() => {
@@ -498,11 +527,14 @@ export default function StockMovementsPage() {
                         className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent min-h-[var(--layout-touch-target)]"
                       >
                         <option value="ALL">All Types</option>
-                        {Object.entries(MOVEMENT_TYPES).map(([key, { label, icon }]) => (
-                          <option key={key} value={key}>
-                            {icon} {label}
-                          </option>
-                        ))}
+                        {visibleMovementTypes.map((key) => {
+                          const { label, icon } = MOVEMENT_TYPES[key];
+                          return (
+                            <option key={key} value={key}>
+                              {icon} {label}
+                            </option>
+                          );
+                        })}
                       </select>
                     </div>
                     <div>
@@ -670,12 +702,13 @@ export default function StockMovementsPage() {
             </span>
           </h3>
           <div className="flex flex-wrap gap-3">
-            {Object.entries(MOVEMENT_TYPES).map(([key, { label, color, icon }]) => {
+            {visibleMovementTypes.map((key) => {
+              const { label, color, icon } = MOVEMENT_TYPES[key];
               const count = allMovementsByType[key] || 0;
               const filteredCount = stats.byType[key] || 0;
               const isFiltered = selectedType !== 'ALL' || searchTerm;
 
-              // Show all types that have data in the date range
+              // Show types that have data in the date range (profile-masked)
               if (count === 0) return null;
 
               return (
@@ -891,9 +924,11 @@ export default function StockMovementsPage() {
                               ? movement.saleNumber
                               : movement.referenceType === 'GOODS_RECEIPT' && movement.grNumber
                                 ? movement.grNumber
-                                : movement.referenceType
-                                  ? movement.referenceType.replace(/_/g, ' ')
-                                  : '-'}
+                                : movement.referenceType === 'STORE_TRANSFER' && movement.transferNumber
+                                  ? movement.transferNumber
+                                  : movement.referenceType
+                                    ? movement.referenceType.replace(/_/g, ' ')
+                                    : '-'}
                           </div>
                         ) : (
                           <div className="text-sm text-gray-400">-</div>

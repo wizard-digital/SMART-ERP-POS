@@ -1,5 +1,6 @@
 import { TransferStatusTimeline } from './TransferStatusTimeline';
 import type { StoreTransfer } from '../../../../shared/types/storeTransfer';
+import { storeTransferStatusLabel } from '../../../../shared/utils/storeTransferStatusSsot';
 
 interface TransferApprovalWorkspaceHeaderProps {
   transfer: StoreTransfer;
@@ -42,7 +43,7 @@ export function TransferApprovalWorkspaceHeader({
           <HeaderField label="Priority" value={priority} />
           <HeaderField label="Requested by" value={requestedBy} />
           <HeaderField label="Requested date" value={requestedDate} />
-          <HeaderField label="Status" value={transfer.status.replace(/_/g, ' ')} />
+          <HeaderField label="Status" value={storeTransferStatusLabel(transfer.status)} />
         </dl>
       </div>
       {transfer.notes && (

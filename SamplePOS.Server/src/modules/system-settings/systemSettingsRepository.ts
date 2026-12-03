@@ -198,6 +198,26 @@ export const systemSettingsRepository = {
             setClauses.push(`sales_targets_enabled = $${paramIndex++}`);
             values.push(updates.salesTargetsEnabled);
         }
+        if (updates.requisitionEngineEnabled !== undefined) {
+            setClauses.push(`requisition_engine_enabled = $${paramIndex++}`);
+            values.push(updates.requisitionEngineEnabled);
+        }
+        if (updates.internalIssueEngineEnabled !== undefined) {
+            setClauses.push(`internal_issue_engine_enabled = $${paramIndex++}`);
+            values.push(updates.internalIssueEngineEnabled);
+        }
+        if (updates.historyProfile !== undefined) {
+            setClauses.push(`history_profile = $${paramIndex++}`);
+            values.push(updates.historyProfile);
+        }
+        if (updates.historyFamilies !== undefined) {
+            setClauses.push(`history_families = $${paramIndex++}`);
+            values.push(updates.historyFamilies);
+        }
+        if (updates.businessPack !== undefined) {
+            setClauses.push(`business_pack = $${paramIndex++}`);
+            values.push(updates.businessPack);
+        }
         if (updates.kitchenProductionEnabled !== undefined) {
             setClauses.push(`kitchen_production_enabled = $${paramIndex++}`);
             values.push(updates.kitchenProductionEnabled);

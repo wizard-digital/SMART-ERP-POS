@@ -1,0 +1,82 @@
+{
+  "feature": "REQUISITION_ENGINE_PHASE_C",
+  "provenAt": "2026-12-03T04:59:56.866Z",
+  "contract": "requisition_engine_enabled DEFAULT FALSE; requires Multistore; catalog live; API /enabled+/status gated; fulfillment = store_transfers; no duplicate mover",
+  "gates": [
+    {
+      "id": "SQL_DEFAULT_OFF",
+      "ok": true,
+      "detail": "648 column default FALSE"
+    },
+    {
+      "id": "SCHEMA_VERSION_648",
+      "ok": true,
+      "detail": "CURRENT_SCHEMA_VERSION >= 648 (requisition engine landed)"
+    },
+    {
+      "id": "POSTCONDITION",
+      "ok": true,
+      "detail": "migration postcondition registered"
+    },
+    {
+      "id": "TYPES",
+      "ok": true,
+      "detail": "SystemSettings DTO + db row"
+    },
+    {
+      "id": "REPO_PATCH",
+      "ok": true,
+      "detail": "PATCH writes column"
+    },
+    {
+      "id": "SERVICE_REQUIRES_MULTISTORE",
+      "ok": true,
+      "detail": "server rejects requisition ON without multistore; multistore OFF clears requisition"
+    },
+    {
+      "id": "HELPER",
+      "ok": true,
+      "detail": "effective enabled = flag ∧ multistore"
+    },
+    {
+      "id": "ROUTES",
+      "ok": true,
+      "detail": "enabled + status flag API; writes documented as store-transfers SSOT"
+    },
+    {
+      "id": "SERVER_MOUNT",
+      "ok": true,
+      "detail": "mounted under inventory plan feature"
+    },
+    {
+      "id": "NO_DUPLICATE_MOVER",
+      "ok": true,
+      "detail": "SSOT: no parallel stock engine"
+    },
+    {
+      "id": "CATALOG_LIVE",
+      "ok": true,
+      "detail": "catalog live + requires multistore"
+    },
+    {
+      "id": "UI_TOGGLE",
+      "ok": true,
+      "detail": "settings panel toggle hook"
+    },
+    {
+      "id": "RESOLVE_DEP",
+      "ok": true,
+      "detail": "resolve: flag alone insufficient without multistore"
+    },
+    {
+      "id": "PATCH_CASCADE",
+      "ok": true,
+      "detail": "multistore OFF cascades requisition OFF"
+    }
+  ],
+  "summary": {
+    "total": 14,
+    "passed": 14,
+    "failed": 0
+  }
+}

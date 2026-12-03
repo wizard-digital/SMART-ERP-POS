@@ -6,6 +6,7 @@ import { UnitOfWork } from '../../db/unitOfWork.js';
 import { storeLocationRepository } from '../inventory/warehouse/storeLocationRepository.js';
 import { clearMultistoreSettingsCache } from '../inventory/warehouse/multistoreSettings.js';
 import { multistoreSellableBackfillService } from '../inventory/warehouse/multistoreSellableBackfillService.js';
+import { ValidationError } from '../../middleware/errorHandler.js';
 
 export interface MultistoreToggleResult {
     settings: SystemSettings;
@@ -55,7 +56,7 @@ export const systemSettingsService = {
 
         return UnitOfWork.run(pool, async (client) => {
             // Restaurant-domain SSOT: kitchen production + FOH oversell cannot stay on when restaurant is off
-            const gateUpdates =
+            let gateUpdates: UpdateSystemSettingsDto & { updatedById?: string } =
                 updates.restaurantModeEnabled === false
                     ? {
                         ...updatesWithUser,
@@ -63,6 +64,40 @@ export const systemSettingsService = {
                         restaurantAllowOversell: false,
                       }
                     : updatesWithUser;
+
+            // Multistore OFF forces requisition OFF (catalog disablesWhenOff + server SSOT)
+            if (gateUpdates.isMultistoreEnabled === false) {
+                gateUpdates = { ...gateUpdates, requisitionEngineEnabled: false };
+            }
+
+            // Requisition ON requires Multistore (effective after this patch)
+            if (gateUpdates.requisitionEngineEnabled === true) {
+                const current = await systemSettingsRepository.getSettings(client);
+                const multistoreWillBeOn =
+                    gateUpdates.isMultistoreEnabled === true ||
+                    (gateUpdates.isMultistoreEnabled !== false &&
+                        Boolean(current?.isMultistoreEnabled));
+                if (!multistoreWillBeOn) {
+                    throw new ValidationError(
+                        'Requisition engine requires Multistore. Enable Multistore warehouse network first.',
+                    );
+                }
+            }
+
+            if (gateUpdates.historyProfile !== undefined) {
+                const { isHistoryProfileId } = await import(
+                    '../../../../shared/inventory/historyProfileSsot.js'
+                );
+                if (!isHistoryProfileId(gateUpdates.historyProfile)) {
+                    throw new ValidationError(
+                        'Invalid history profile. Use RETAIL, DISTRIBUTION, RESTAURANT, or CUSTOM.',
+                    );
+                }
+                if (gateUpdates.historyProfile !== 'CUSTOM') {
+                    // Preset owns families — clear overrides for consistency
+                    gateUpdates = { ...gateUpdates, historyFamilies: null };
+                }
+            }
 
             const updated = await systemSettingsRepository.updateSettings(
                 client,

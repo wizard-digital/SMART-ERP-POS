@@ -1,0 +1,52 @@
+{
+  "suite": "TRANSFER_UOM_NEVER_BASE",
+  "passed": true,
+  "gates": [
+    {
+      "id": "SSOT_HELPER",
+      "ok": true,
+      "detail": "Shared entryUomSsot rejects vague Base labels"
+    },
+    {
+      "id": "MIG_653",
+      "ok": true,
+      "detail": "Migration 653 backfills + NOT NULL + check constraint"
+    },
+    {
+      "id": "SCHEMA_653",
+      "ok": true,
+      "detail": "CURRENT_SCHEMA_VERSION >= 653"
+    },
+    {
+      "id": "POSTCOND",
+      "ok": true,
+      "detail": "Postcondition verifies UoM integrity constraint"
+    },
+    {
+      "id": "REPO_RESOLVE",
+      "ok": true,
+      "detail": "Repository resolves + persists real UoM; SELECT never returns blank"
+    },
+    {
+      "id": "PDF_CANON",
+      "ok": true,
+      "detail": "PDF uses canonical UoM column"
+    },
+    {
+      "id": "SELECTOR_NO_BASE_EMIT",
+      "ok": true,
+      "detail": "UomSelector never emits Base UoM string"
+    },
+    {
+      "id": "PICKER_CANON",
+      "ok": true,
+      "detail": "Picker canonicalizes UoM on select and emit"
+    },
+    {
+      "id": "RUNTIME",
+      "ok": true,
+      "detail": "Runtime canonicalize maps Base→PCS, keeps BOX"
+    }
+  ],
+  "generatedAt": "2026-12-03T04:59:56.588Z"
+}

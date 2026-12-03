@@ -1,0 +1,96 @@
+{
+  "feature": "REQUISITION_ENGINE_INTEGRITY_LOCK",
+  "provenAt": "2026-12-03T04:59:57.262Z",
+  "contract": "Phases A/C–H locked: schema 651; Distribution pack engines; one REQUEST store_transfers spine; Internal Supply desk OR perms; AdaptiveRowActions fulfill; nav absorption without dead Store Issue hide; Command Center Pending → Fulfill; DISTRIBUTION history mask",
+  "phases": [
+    "A",
+    "C",
+    "D",
+    "E",
+    "F",
+    "G",
+    "H"
+  ],
+  "gates": [
+    {
+      "id": "SCHEMA_651",
+      "ok": true,
+      "detail": "CURRENT_SCHEMA_VERSION >= 651"
+    },
+    {
+      "id": "DIST_PACK_ENGINES",
+      "ok": true,
+      "detail": "Distribution pack = Multistore + requisition + internal issue + DISTRIBUTION history"
+    },
+    {
+      "id": "DIST_PACK_PLAN_GATE",
+      "ok": true,
+      "detail": "Distribution blocked on FREE (needs inventory)"
+    },
+    {
+      "id": "PROVISION_APPLY",
+      "ok": true,
+      "detail": "provision applies pack + Multistore bootstrap"
+    },
+    {
+      "id": "ONE_ENGINE",
+      "ok": true,
+      "detail": "requisitions = REQUEST store_transfers only"
+    },
+    {
+      "id": "STATUS_PHASE_H",
+      "ok": true,
+      "detail": "API status reflects Internal Supply phase H"
+    },
+    {
+      "id": "WORKBENCH_PERMS",
+      "ok": true,
+      "detail": "desk OR transfer + Store Issue permissions"
+    },
+    {
+      "id": "FULFILL_ACTIONS",
+      "ok": true,
+      "detail": "Fulfill uses one Actions control"
+    },
+    {
+      "id": "ISSUE_REDIRECT",
+      "ok": true,
+      "detail": "Issue redirects when Store Issue access off"
+    },
+    {
+      "id": "COMMAND_PENDING",
+      "ok": true,
+      "detail": "Command Center Pending deep-links Fulfill when engine on"
+    },
+    {
+      "id": "NETWORK_ONE_DESK",
+      "ok": true,
+      "detail": "Store Network: Internal supply only (no Requisitions/Approvals)"
+    },
+    {
+      "id": "MORE_ISSUE_ABSORBED",
+      "ok": true,
+      "detail": "More Store Issue absorbed only when Issue section live"
+    },
+    {
+      "id": "KEEP_MORE_IF_NO_ISSUE",
+      "ok": true,
+      "detail": "never hide Store Issue without replacement surface"
+    },
+    {
+      "id": "ABSORBED_SSOT",
+      "ok": true,
+      "detail": "absorbed nav ids include store-issue; routes stable"
+    },
+    {
+      "id": "HISTORY_DISTRIBUTION",
+      "ok": true,
+      "detail": "DISTRIBUTION history hides Sale; shows disbursement"
+    }
+  ],
+  "summary": {
+    "total": 15,
+    "passed": 15,
+    "failed": 0
+  }
+}

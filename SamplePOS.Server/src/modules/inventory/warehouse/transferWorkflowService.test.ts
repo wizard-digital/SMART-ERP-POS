@@ -137,6 +137,23 @@ describe('transferWorkflowService', () => {
                 resolveCreateWorkflowMode(ctx({ permissions: new Set() })),
             ).toThrow(/Insufficient permissions/);
         });
+
+        it('forceWorkflowMode REQUEST blocks DIRECT even when caller can direct', () => {
+            expect(
+                resolveCreateWorkflowMode(
+                    ctx({
+                        dto: {
+                            lines: [{ productLotId: 'lot-1', quantity: 1 }],
+                            forceWorkflowMode: 'REQUEST',
+                        },
+                        permissions: new Set([
+                            TRANSFER_PERMISSION_KEYS.DIRECT,
+                            TRANSFER_PERMISSION_KEYS.REQUEST,
+                        ]),
+                    }),
+                ),
+            ).toBe('REQUEST');
+        });
     });
 
     describe('buildWorkflowCapabilities', () => {

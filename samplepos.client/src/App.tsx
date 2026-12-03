@@ -108,6 +108,8 @@ const PurchaseOrdersPage = lazyWithRetry(() => import('./pages/inventory/Purchas
 const GoodsReceiptsPage = lazyWithRetry(() => import('./pages/inventory/GoodsReceiptsPage'));
 const SupplierReturnsPage = lazyWithRetry(() => import('./pages/inventory/SupplierReturnsPage'));
 const ReceivingWorkbench = lazyWithRetry(() => import('./pages/inventory/ReceivingWorkbench'));
+const InternalSupplyWorkbench = lazyWithRetry(() => import('./pages/inventory/InternalSupplyWorkbench'));
+const InternalSupplyIssuePage = lazyWithRetry(() => import('./pages/inventory/InternalSupplyIssuePage'));
 const UomManagementPage = lazyWithRetry(() => import('./pages/inventory/UomManagementPage'));
 const BatchManagementPage = lazyWithRetry(() => import('./pages/inventory/BatchManagementPage'));
 const InventoryAdjustmentsPage = lazyWithRetry(() => import('./pages/inventory/InventoryAdjustmentsPage'));
@@ -206,6 +208,7 @@ const StoreAssortmentMatrixPage = lazyWithRetry(() => import('./pages/inventory/
 const StockCountsPage = lazyWithRetry(() => import('./pages/inventory/StockCountsPage'));
 const StoreDashboardPage = lazyWithRetry(() => import('./pages/inventory/StoreDashboardPage'));
 const StoreTransfersPage = lazyWithRetry(() => import('./pages/inventory/StoreTransfersPage'));
+const RequisitionsPage = lazyWithRetry(() => import('./pages/inventory/RequisitionsPage'));
 const TransferApprovalsPage = lazyWithRetry(() => import('./pages/inventory/TransferApprovalsPage'));
 const CRMPage = lazyWithRetry(() => import('./pages/crm/CRMPage'));
 const HRPage = lazyWithRetry(() => import('./pages/hr/HRPage'));
@@ -1777,10 +1780,45 @@ function App() {
                     }
                   />
                   <Route
+                    path="/inventory/internal-supply"
+                    element={
+                      <ProtectedRoute
+                        requiredPermissions={[
+                          'inventory.read',
+                          'inventory.transfer.request',
+                          'inventory.transfer.approve',
+                          'inventory.transfer.dispatch',
+                          'inventory.transfer.receive',
+                          'inventory.approve',
+                          'kitchen.production.read',
+                          'kitchen.production.create',
+                          'kitchen.production.post',
+                          'inventory.adjust',
+                        ]}
+                        requiredFeature="inventory"
+                      >
+                        <InventoryLayout>
+                          <StoreNetworkSection>
+                            <InternalSupplyWorkbench />
+                          </StoreNetworkSection>
+                        </InventoryLayout>
+                      </ProtectedRoute>
+                    }
+                  >
+                    <Route index element={<Navigate to="requests" replace />} />
+                    <Route path="requests" element={<RequisitionsPage />} />
+                    <Route path="fulfill" element={<TransferApprovalsPage />} />
+                    <Route path="issue" element={<InternalSupplyIssuePage />} />
+                  </Route>
+                  {/* Legacy bookmark → Internal Supply Requests (SSOT desk). */}
+                  <Route
+                    path="/inventory/requisitions"
+                    element={<Navigate to="/inventory/internal-supply/requests" replace />}
+                  />
+                  <Route
                     path="/inventory/transfer-approvals"
                     element={
                       <ProtectedRoute
-                       
                         requiredPermissions={[
                           'inventory.read',
                           'inventory.transfer.approve',

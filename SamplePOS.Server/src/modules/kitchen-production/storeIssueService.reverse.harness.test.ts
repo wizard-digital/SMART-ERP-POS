@@ -32,6 +32,7 @@ const mockRepo = {
 const mockReturnLot = jest.fn<MockFn>().mockResolvedValue(undefined);
 const mockReverseTransaction = jest.fn<MockFn>().mockResolvedValue({ transactionId: 'rev-jnl-1' });
 const mockIsRestaurant = jest.fn<MockFn>().mockResolvedValue(true);
+const mockStoreIssueAccess = jest.fn<MockFn>().mockResolvedValue(true);
 const mockIsMultistore = jest.fn<MockFn>().mockResolvedValue(false);
 const mockAllocate = jest.fn<MockFn>().mockResolvedValue('MOV-2026-00099');
 const mockSyncQty = jest.fn<MockFn>().mockResolvedValue(undefined);
@@ -55,6 +56,11 @@ jest.unstable_mockModule('./storeIssueRepository.js', () => ({
 
 jest.unstable_mockModule('../restaurant/restaurantSettings.js', () => ({
   isRestaurantModeEnabled: mockIsRestaurant,
+}));
+
+jest.unstable_mockModule('./internalIssueSettings.js', () => ({
+  isStoreIssueTenantAccessEnabled: mockStoreIssueAccess,
+  isInternalIssueEngineFlagOn: jest.fn<MockFn>().mockResolvedValue(false),
 }));
 
 jest.unstable_mockModule('../inventory/warehouse/multistoreSettings.js', () => ({
@@ -132,6 +138,7 @@ describe('storeIssueService.reverse handler (executed)', () => {
     jest.clearAllMocks();
     inserts.length = 0;
     mockIsRestaurant.mockResolvedValue(true);
+    mockStoreIssueAccess.mockResolvedValue(true);
     mockRepo.tableExists.mockResolvedValue(true);
     mockRepo.markReversed.mockResolvedValue(true);
     mockIsMultistore.mockResolvedValue(false);
@@ -150,7 +157,7 @@ describe('storeIssueService.reverse handler (executed)', () => {
   });
 
   it('refuses reverse when restaurant mode is off', async () => {
-    mockIsRestaurant.mockResolvedValue(false);
+    mockStoreIssueAccess.mockResolvedValue(false);
     mockRepo.getById.mockResolvedValue(postedDoc());
     await expect(
       storeIssueService.reverse(mockPool, DOC_ID, REVERSER, {
@@ -159,7 +166,7 @@ describe('storeIssueService.reverse handler (executed)', () => {
       }),
     ).rejects.toMatchObject({
       statusCode: 403,
-      message: expect.stringMatching(/restaurant mode/i),
+      message: expect.stringMatching(/restaurant mode or internal disbursement/i),
     });
     expect(mockReturnLot).not.toHaveBeenCalled();
     expect(mockReverseTransaction).not.toHaveBeenCalled();

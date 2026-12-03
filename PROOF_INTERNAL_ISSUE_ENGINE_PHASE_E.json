@@ -1,0 +1,67 @@
+{
+  "feature": "INTERNAL_ISSUE_ENGINE_PHASE_E",
+  "provenAt": "2026-12-03T04:59:57.009Z",
+  "contract": "internal_issue_engine_enabled DEFAULT FALSE; Store Issue access = restaurant OR flag; /api/store-issues under inventory; same 5150 store_issue service; restaurant tenants unchanged",
+  "gates": [
+    {
+      "id": "SQL_DEFAULT_OFF",
+      "ok": true,
+      "detail": "649 column default FALSE"
+    },
+    {
+      "id": "SCHEMA_VERSION_649",
+      "ok": true,
+      "detail": "CURRENT_SCHEMA_VERSION >= 649 (internal issue landed)"
+    },
+    {
+      "id": "POSTCONDITION",
+      "ok": true,
+      "detail": "migration postcondition registered"
+    },
+    {
+      "id": "CATALOG_LIVE",
+      "ok": true,
+      "detail": "catalog live, no restaurant dependency"
+    },
+    {
+      "id": "TYPES_REPO",
+      "ok": true,
+      "detail": "DTO + PATCH column"
+    },
+    {
+      "id": "RESTAURANT_OFF_KEEPS_INTERNAL",
+      "ok": true,
+      "detail": "restaurant OFF does not force internal_issue OFF"
+    },
+    {
+      "id": "RESOLVE_INDEPENDENT",
+      "ok": true,
+      "detail": "internal_issue effective without restaurant"
+    },
+    {
+      "id": "ACCESS_OR",
+      "ok": true,
+      "detail": "restaurant OR internal_issue"
+    },
+    {
+      "id": "SERVICE_GATE",
+      "ok": true,
+      "detail": "service assert uses OR helper"
+    },
+    {
+      "id": "INVENTORY_MOUNT",
+      "ok": true,
+      "detail": "inventory mount + kitchen legacy alias; client uses store-issues"
+    },
+    {
+      "id": "NO_DUPLICATE_MOVER",
+      "ok": true,
+      "detail": "SSOT: same store_issue documents; settings toggle live"
+    }
+  ],
+  "summary": {
+    "total": 11,
+    "passed": 11,
+    "failed": 0
+  }
+}

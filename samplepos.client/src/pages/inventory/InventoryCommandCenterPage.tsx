@@ -4,9 +4,11 @@
 import { Link, useNavigate } from 'react-router-dom';
 import { useInventoryCommandCenter } from '../../hooks/useInventoryCommandCenter';
 import { useMultistoreEnabled } from '../../hooks/useMultistore';
+import { useRequisitionEngineEnabled } from '../../hooks/useRequisitionEngineEnabled';
 import { MultistoreGate } from '../../components/inventory/MultistoreGate';
 import { formatTimestamp } from '../../utils/businessDate';
 import { Button } from '../../components/ui/button';
+import { resolvePendingFulfillPath } from '@shared/domain/internalSupplyWorkbenchSsot';
 
 const MOVEMENT_LABELS: Record<string, string> = {
   GOODS_RECEIPT: 'Goods receipt',
@@ -81,6 +83,8 @@ function QuickAction({
 export default function InventoryCommandCenterPage() {
   const navigate = useNavigate();
   const { isMultistoreEnabled } = useMultistoreEnabled();
+  const { data: requisitionEngineEnabled = false } = useRequisitionEngineEnabled();
+  const pendingFulfillPath = resolvePendingFulfillPath(requisitionEngineEnabled);
   const { metrics, recentActivity, activityLoading } = useInventoryCommandCenter();
 
   return (
@@ -117,7 +121,7 @@ export default function InventoryCommandCenterPage() {
               value={metrics.pendingTransfers}
               accent="text-amber-700"
               loading={metrics.isLoading}
-              to="/inventory/transfer-approvals"
+              to={pendingFulfillPath}
             />
           </MultistoreGate>
           <TodayMetric

@@ -32,6 +32,8 @@ const CreateTransferSchema = z.object({
 
     overrideComments: z.string().optional().nullable(),
 
+    forceWorkflowMode: z.literal('REQUEST').optional(),
+
     assortmentExpansions: z
 
         .array(
@@ -56,7 +58,14 @@ const CreateTransferSchema = z.object({
 
                 productLotId: z.string().uuid(),
 
+                /** Base inventory qty (SSOT). */
                 quantity: z.number().positive(),
+
+                uomId: z.string().uuid().optional().nullable(),
+
+                uomName: z.string().max(64).optional().nullable(),
+
+                conversionFactor: z.union([z.number().positive(), z.string()]).optional().nullable(),
 
             }),
 

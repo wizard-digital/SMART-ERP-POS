@@ -1,0 +1,42 @@
+{
+  "suite": "STORE_TRANSFER_AUDIT_PDF",
+  "passed": true,
+  "gates": [
+    {
+      "id": "HEADER_ACTOR_NAMES",
+      "ok": true,
+      "detail": "Transfer header exposes request/approve/dispatch/receive actor names"
+    },
+    {
+      "id": "AUDIT_USER_JOIN",
+      "ok": true,
+      "detail": "Audit events join users.full_name"
+    },
+    {
+      "id": "OVERRIDE_COLLAPSE",
+      "ok": true,
+      "detail": "Same-second override cascade collapses to override row"
+    },
+    {
+      "id": "DRAWER_ACTORS_AUDIT",
+      "ok": true,
+      "detail": "Detail drawer shows actors + presented audit"
+    },
+    {
+      "id": "WORKSPACE_AUDIT",
+      "ok": true,
+      "detail": "Negotiation workspace uses presented audit with actors"
+    },
+    {
+      "id": "PDF_ROUTE_POLICY",
+      "ok": true,
+      "detail": "STORE_TRANSFER allowed, permitted, and rendered with actors + audit"
+    },
+    {
+      "id": "DRAWER_PDF_BUTTON",
+      "ok": true,
+      "detail": "Detail drawer PDF button hits DocumentRenderer path"
+    }
+  ],
+  "generatedAt": "2026-12-02T03:47:33.734Z"
+}

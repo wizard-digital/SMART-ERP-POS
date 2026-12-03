@@ -1,0 +1,77 @@
+{
+  "suite": "TRANSFER_MUOM_SSOT",
+  "passed": true,
+  "gates": [
+    {
+      "id": "MIG_652",
+      "ok": true,
+      "detail": "Migration 652 adds transfer line UoM snapshot columns"
+    },
+    {
+      "id": "SCHEMA_VER",
+      "ok": true,
+      "detail": "CURRENT_SCHEMA_VERSION >= 652 (UoM columns)"
+    },
+    {
+      "id": "TYPE_SSOT",
+      "ok": true,
+      "detail": "StoreTransferLine documents base qty + entry UoM"
+    },
+    {
+      "id": "REPO_INSERT",
+      "ok": true,
+      "detail": "Repository persists UoM snapshot on insert"
+    },
+    {
+      "id": "ROUTE_DTO",
+      "ok": true,
+      "detail": "Create route accepts UoM snapshot; quantity is base"
+    },
+    {
+      "id": "PICKER_BASE",
+      "ok": true,
+      "detail": "Picker converts entry→base before emit and snapshots UoM"
+    },
+    {
+      "id": "CREATE_PAYLOAD",
+      "ok": true,
+      "detail": "Create payload forwards UoM snapshot"
+    },
+    {
+      "id": "APPROVE_FREEZE",
+      "ok": true,
+      "detail": "Approve seeds from line snapshot; Requested columns ignore Approved UoM edits"
+    },
+    {
+      "id": "DETAIL_ENTRY",
+      "ok": true,
+      "detail": "Detail drawer shows entry UoM quantities"
+    },
+    {
+      "id": "PDF_ENTRY",
+      "ok": true,
+      "detail": "PDF body has UoM column + entry qty display"
+    },
+    {
+      "id": "DECIMAL_SSOT",
+      "ok": true,
+      "detail": "Shared Decimal helpers are SSOT for base↔entry"
+    },
+    {
+      "id": "MATH_BASE",
+      "ok": true,
+      "detail": "2 BOX×24 = 48 base (got 48)"
+    },
+    {
+      "id": "MATH_DISPLAY",
+      "ok": true,
+      "detail": "48 base ÷ 24 = 2 BOX"
+    },
+    {
+      "id": "MATH_LABEL",
+      "ok": true,
+      "detail": "formatBaseQtyInEntryUom labels BOX"
+    }
+  ],
+  "generatedAt": "2026-12-03T04:59:56.607Z"
+}

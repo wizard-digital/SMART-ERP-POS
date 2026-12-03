@@ -1,0 +1,42 @@
+{
+  "suite": "TRANSFER_APPROVAL_EDIT_TYPING",
+  "passed": true,
+  "gates": [
+    {
+      "id": "SEED_STABLE",
+      "ok": true,
+      "detail": "Identical seed keys do not reseed edits"
+    },
+    {
+      "id": "SEED_CHANGE",
+      "ok": true,
+      "detail": "UoM/default change reseeds once"
+    },
+    {
+      "id": "SEED_UTIL_WIRED",
+      "ok": true,
+      "detail": "Workspace gates setEdits behind seed key ref"
+    },
+    {
+      "id": "UOM_MAP_MEMO",
+      "ok": true,
+      "detail": "useTransferProductUomMap memoizes Map by data signature"
+    },
+    {
+      "id": "REASON_INPUT",
+      "ok": true,
+      "detail": "Reason, notes, and approved qty inputs are wired"
+    },
+    {
+      "id": "NO_STICKY_OVERLAY",
+      "ok": true,
+      "detail": "Approve toolbar/table sticky overlays removed so fields stay clickable"
+    },
+    {
+      "id": "GENERATE_STILL_PRESENT",
+      "ok": true,
+      "detail": "Generate transfer is footer-only primary (not duplicated in bulk toolbar)"
+    }
+  ],
+  "generatedAt": "2026-12-02T04:45:48.931Z"
+}

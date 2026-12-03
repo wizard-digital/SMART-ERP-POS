@@ -6,60 +6,78 @@ import { TransferStatusTimeline } from './TransferStatusTimeline';
 import { resolveStoreLabel } from './storeLocationUtils';
 import { getTransferHubLabels } from '../../utils/transferWorkflowUx';
 import type { StoreTransferLine } from '../../../../shared/types/storeTransfer';
+import { summarizeTransferLineStatus } from '../../../../shared/utils/transferNegotiation';
+import { presentStoreTransferAudit } from '../../../../shared/utils/storeTransferAuditSsot';
 import {
-  formatQtyRatio,
-  lineApprovalStatus,
-  lineDispatchStatus,
-  lineReceiveStatus,
-} from '../../../../shared/utils/transferNegotiation';
+  displayQtyFromBase,
+  formatBaseQtyInEntryUom,
+} from '../../../../shared/utils/po-line-uom';
+import { canonicalizeEntryUomLabel } from '../../../../shared/utils/entryUomSsot';
 import toast from 'react-hot-toast';
+import type { TransferNegotiationStage } from './TransferNegotiationWorkspace';
+import {
+  fulfillStageLabel,
+  nextFulfillStages,
+} from '../../utils/transferFulfillStages';
+import { downloadFile } from '../../utils/download';
+
+function entryFactor(line: StoreTransferLine): string {
+  const f = line.conversionFactor;
+  return f && Number(f) > 0 ? String(f) : '1';
+}
+
+function lineUom(line: StoreTransferLine): string {
+  return canonicalizeEntryUomLabel(line.uomName);
+}
+
+function requestedEntryDisplay(line: StoreTransferLine): string {
+  return formatBaseQtyInEntryUom(line.quantity, entryFactor(line), lineUom(line));
+}
+
+function approvedEntryDisplay(line: StoreTransferLine): string {
+  if (line.quantityApproved == null) return '—';
+  const f = entryFactor(line);
+  const u = lineUom(line);
+  return `${displayQtyFromBase(line.quantityApproved, f)} / ${displayQtyFromBase(line.quantity, f)} ${u}`;
+}
+
+function dispatchedEntryDisplay(line: StoreTransferLine): string {
+  if (line.quantityApproved == null && line.quantityDispatched === 0) return '—';
+  const target = line.quantityApproved ?? line.quantity;
+  const f = entryFactor(line);
+  const u = lineUom(line);
+  return `${displayQtyFromBase(line.quantityDispatched, f)} / ${displayQtyFromBase(target, f)} ${u}`;
+}
+
+function receivedEntryDisplay(line: StoreTransferLine): string {
+  if (line.quantityDispatched === 0) return '—';
+  const f = entryFactor(line);
+  const u = lineUom(line);
+  return `${displayQtyFromBase(line.quantityReceived, f)} / ${displayQtyFromBase(line.quantityDispatched, f)} ${u}`;
+}
 
 interface TransferRequestDetailDrawerProps {
   transferId: string | null;
   storeLabelMap: ReadonlyMap<string, string>;
   open: boolean;
   onClose: () => void;
+  /** When set, show continue-to-approve/dispatch/receive from detail (Internal Supply). */
+  onContinueFulfill?: (transferId: string, stage: TransferNegotiationStage) => void;
 }
 
-function fulfillmentBadge(
-  kind: 'approval' | 'dispatch' | 'receive',
-  line: StoreTransferLine,
-) {
-  const status =
-    kind === 'approval'
-      ? lineApprovalStatus(line)
-      : kind === 'dispatch'
-        ? lineDispatchStatus(line)
-        : lineReceiveStatus(line);
+function lineStatusBadge(line: StoreTransferLine) {
+  const { tone, label } = summarizeTransferLineStatus(line);
   const styles = {
     FULL: 'bg-green-100 text-green-800',
     PARTIAL: 'bg-amber-100 text-amber-800',
     NONE: 'bg-red-100 text-red-800',
     PENDING: 'bg-slate-100 text-slate-600',
   } as const;
-  const labels = {
-    FULL: 'Full',
-    PARTIAL: 'Partial',
-    NONE: 'None',
-    PENDING: 'Pending',
-  } as const;
-  return <Badge className={styles[status]}>{labels[status]}</Badge>;
-}
-
-function approvedDisplay(line: StoreTransferLine): string {
-  if (line.quantityApproved == null) return '—';
-  return formatQtyRatio(line.quantityApproved, line.quantity);
-}
-
-function dispatchedDisplay(line: StoreTransferLine): string {
-  if (line.quantityApproved == null && line.quantityDispatched === 0) return '—';
-  const target = line.quantityApproved ?? line.quantity;
-  return formatQtyRatio(line.quantityDispatched, target);
-}
-
-function receivedDisplay(line: StoreTransferLine): string {
-  if (line.quantityDispatched === 0) return '—';
-  return formatQtyRatio(line.quantityReceived, line.quantityDispatched);
+  return (
+    <Badge className={styles[tone]} data-line-status={tone}>
+      {label}
+    </Badge>
+  );
 }
 
 export function TransferRequestDetailDrawer({
@@ -67,15 +85,30 @@ export function TransferRequestDetailDrawer({
   storeLabelMap,
   open,
   onClose,
+  onContinueFulfill,
 }: TransferRequestDetailDrawerProps) {
   const { data: transfer, isLoading } = useStoreTransfer(transferId ?? '');
   const { data: capabilities } = useTransferWorkflowCapabilities(open);
   const labels = getTransferHubLabels(capabilities);
   const cancelTransfer = useCancelStoreTransfer();
 
+  const canAct = (stage: TransferNegotiationStage): boolean => {
+    if (stage === 'approve') return !!capabilities?.canApprove;
+    if (stage === 'dispatch') return !!capabilities?.canDispatch;
+    return !!capabilities?.canReceive;
+  };
+
+  const nextStages =
+    transfer && onContinueFulfill
+      ? nextFulfillStages(transfer.status).filter((s) => canAct(s))
+      : [];
+  const primaryStage = nextStages[0];
+
   const route =
     transfer &&
     `${resolveStoreLabel(storeLabelMap, transfer.sourceStoreId)} → ${resolveStoreLabel(storeLabelMap, transfer.destinationStoreId)}`;
+
+  const auditRows = presentStoreTransferAudit(transfer?.auditEvents);
 
   const handleCancel = async () => {
     if (!transfer) return;
@@ -89,6 +122,16 @@ export function TransferRequestDetailDrawer({
     } catch {
       toast.error('Could not cancel transfer');
     }
+  };
+
+  const handlePdf = () => {
+    if (!transfer) return;
+    void downloadFile(
+      `/documents/STORE_TRANSFER/${transfer.id}`,
+      `${transfer.transferNumber}.pdf`,
+    ).catch((err: unknown) => {
+      toast.error(err instanceof Error ? err.message : 'PDF export failed');
+    });
   };
 
   return (
@@ -111,6 +154,28 @@ export function TransferRequestDetailDrawer({
             <span className="text-sm text-gray-500">
               Created {new Date(transfer.createdAt).toLocaleString()}
             </span>
+          </div>
+
+          <div
+            className="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm border rounded-lg p-3 bg-slate-50"
+            data-transfer-actors="true"
+          >
+            <div>
+              <div className="text-[11px] uppercase text-gray-500">Requested by</div>
+              <div className="font-medium text-gray-900">{transfer.createdByName || '—'}</div>
+            </div>
+            <div>
+              <div className="text-[11px] uppercase text-gray-500">Approved by</div>
+              <div className="font-medium text-gray-900">{transfer.approvedByName || '—'}</div>
+            </div>
+            <div>
+              <div className="text-[11px] uppercase text-gray-500">Dispatched by</div>
+              <div className="font-medium text-gray-900">{transfer.dispatchedByName || '—'}</div>
+            </div>
+            <div>
+              <div className="text-[11px] uppercase text-gray-500">Received by</div>
+              <div className="font-medium text-gray-900">{transfer.receivedByName || '—'}</div>
+            </div>
           </div>
 
           {transfer.notes && (
@@ -153,17 +218,17 @@ export function TransferRequestDetailDrawer({
                         <p className="text-xs text-gray-500 mt-1">{line.receiveComment}</p>
                       )}
                     </td>
-                    <td className="px-3 py-3 text-right font-mono">{line.quantity}</td>
-                    <td className="px-3 py-3 text-right font-mono font-semibold text-indigo-700">
-                      {approvedDisplay(line)}
+                    <td className="px-3 py-3 text-right font-mono" data-requested-entry>
+                      {requestedEntryDisplay(line)}
                     </td>
-                    <td className="px-3 py-3 text-right font-mono">{dispatchedDisplay(line)}</td>
-                    <td className="px-3 py-3 text-right font-mono">{receivedDisplay(line)}</td>
-                    <td className="px-3 py-3">
-                      <div className="flex flex-col gap-1">
-                        {fulfillmentBadge('approval', line)}
-                        {line.quantityApproved != null && fulfillmentBadge('dispatch', line)}
-                        {line.quantityDispatched > 0 && fulfillmentBadge('receive', line)}
+                    <td className="px-3 py-3 text-right font-mono font-semibold text-indigo-700">
+                      {approvedEntryDisplay(line)}
+                    </td>
+                    <td className="px-3 py-3 text-right font-mono">{dispatchedEntryDisplay(line)}</td>
+                    <td className="px-3 py-3 text-right font-mono">{receivedEntryDisplay(line)}</td>
+                    <td className="px-3 py-3 align-middle">
+                      <div className="flex flex-col gap-1 items-start">
+                        {lineStatusBadge(line)}
                         {line.quantityShortage > 0 && (
                           <span className="text-[10px] text-amber-700">
                             Shortage {line.quantityShortage}
@@ -177,23 +242,48 @@ export function TransferRequestDetailDrawer({
             </table>
           </div>
 
-          {(transfer.auditEvents ?? []).length > 0 && (
-            <div>
+          {auditRows.length > 0 && (
+            <div data-transfer-audit="true">
               <h4 className="text-xs font-medium text-gray-500 uppercase mb-2">Audit history</h4>
-              <ul className="text-xs text-gray-600 space-y-1 border rounded-md p-3 bg-slate-50 max-h-40 overflow-y-auto">
-                {(transfer.auditEvents ?? []).map((ev) => (
-                  <li key={ev.id}>
-                    <span className="font-medium">{ev.eventType}</span>
-                    {' · '}
-                    {new Date(ev.createdAt).toLocaleString()}
+              <ul className="text-xs text-gray-700 space-y-2 border rounded-md p-3 bg-slate-50 max-h-48 overflow-y-auto">
+                {auditRows.map((ev) => (
+                  <li key={ev.id} className="flex flex-col sm:flex-row sm:items-baseline sm:gap-2">
+                    <span className="font-semibold text-gray-900">{ev.label}</span>
+                    <span className="text-gray-600">
+                      {ev.userName || 'Unknown user'}
+                      {ev.userRole ? ` (${ev.userRole})` : ''}
+                    </span>
+                    <span className="text-gray-500 sm:ml-auto">
+                      {new Date(ev.createdAt).toLocaleString()}
+                    </span>
+                    {ev.detail && (
+                      <span className="text-amber-800 w-full sm:w-auto">{ev.detail}</span>
+                    )}
                   </li>
                 ))}
               </ul>
             </div>
           )}
 
-          {transfer.status === 'DRAFT' && transfer.workflowMode === 'REQUEST' && (
-            <div className="flex justify-end pt-2 border-t">
+          <div className="flex flex-wrap justify-end gap-2 pt-2 border-t">
+            <Button
+              type="button"
+              variant="outline"
+              data-transfer-pdf="true"
+              onClick={handlePdf}
+            >
+              PDF
+            </Button>
+            {primaryStage && onContinueFulfill && transfer && (
+              <Button
+                type="button"
+                data-continue-fulfill={primaryStage}
+                onClick={() => onContinueFulfill(transfer.id, primaryStage)}
+              >
+                {fulfillStageLabel(primaryStage, transfer.status)}
+              </Button>
+            )}
+            {transfer.status === 'DRAFT' && transfer.workflowMode === 'REQUEST' && (
               <Button
                 type="button"
                 variant="outline"
@@ -203,8 +293,8 @@ export function TransferRequestDetailDrawer({
               >
                 {cancelTransfer.isPending ? 'Cancelling…' : 'Withdraw request'}
               </Button>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       )}
     </SlideDrawer>

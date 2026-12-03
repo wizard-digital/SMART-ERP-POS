@@ -4,6 +4,11 @@ import {
     parsePosSessionPolicy,
     type PosSessionPolicy,
 } from '../pos/posSessionPolicySsot.js';
+import {
+    normalizeHistoryFamilies,
+    normalizeHistoryProfileId,
+} from '../inventory/historyProfileSsot.js';
+import { normalizeTenantBusinessPackId } from '../capabilities/tenantBusinessPackSsot.js';
 
 export interface TaxRate {
     name: string;
@@ -87,6 +92,36 @@ export interface SystemSettings {
     /** Sales Targets module (default false — tenants opt in) */
     salesTargetsEnabled: boolean;
 
+    /**
+     * Requisition & approval engine (default false).
+     * Requires Multistore; fulfill via existing transfers — not a second stock engine.
+     */
+    requisitionEngineEnabled: boolean;
+
+    /**
+     * Internal disbursement / Store Issue engine (default false).
+     * Effective Store Issue access = restaurantModeEnabled OR this flag.
+     * Same store_issue documents (5150) — not a second stock engine.
+     */
+    internalIssueEngineEnabled: boolean;
+
+    /**
+     * Inventory history visibility preset (default RETAIL).
+     * Masks Movement History / Product History families — one ledger.
+     */
+    historyProfile: import('../inventory/historyProfileSsot.js').HistoryProfileId;
+
+    /**
+     * Optional family list when historyProfile = CUSTOM.
+     * Null = preset defaults (CUSTOM → all families).
+     */
+    historyFamilies: import('../inventory/historyProfileSsot.js').HistoryFamilyId[] | null;
+
+    /**
+     * Platform pack stamp from provision (audit). Live engines are individual columns.
+     */
+    businessPack: import('../capabilities/tenantBusinessPackSsot.js').TenantBusinessPackId;
+
     /** ADR-005 Kitchen Production Batch cook-to-stock (default false) */
     kitchenProductionEnabled: boolean;
 
@@ -162,6 +197,11 @@ export interface SystemSettingsDbRow {
     restaurant_mode_enabled?: boolean;
     restaurant_allow_oversell?: boolean;
     sales_targets_enabled?: boolean;
+    requisition_engine_enabled?: boolean;
+    internal_issue_engine_enabled?: boolean;
+    history_profile?: string;
+    history_families?: string[] | null;
+    business_pack?: string;
     kitchen_production_enabled?: boolean;
     bad_debt_writeoff_enabled?: boolean;
     loss_quarantine_document_enabled?: boolean;
@@ -220,6 +260,11 @@ export interface UpdateSystemSettingsDto {
     restaurantModeEnabled?: boolean;
     restaurantAllowOversell?: boolean;
     salesTargetsEnabled?: boolean;
+    requisitionEngineEnabled?: boolean;
+    internalIssueEngineEnabled?: boolean;
+    historyProfile?: import('../inventory/historyProfileSsot.js').HistoryProfileId;
+    historyFamilies?: import('../inventory/historyProfileSsot.js').HistoryFamilyId[] | null;
+    businessPack?: import('../capabilities/tenantBusinessPackSsot.js').TenantBusinessPackId;
     kitchenProductionEnabled?: boolean;
     badDebtWriteoffEnabled?: boolean;
     lossQuarantineDocumentEnabled?: boolean;
@@ -279,6 +324,11 @@ export function normalizeSystemSettings(dbRow: SystemSettingsDbRow): SystemSetti
         restaurantModeEnabled: dbRow.restaurant_mode_enabled ?? false,
         restaurantAllowOversell: dbRow.restaurant_allow_oversell ?? false,
         salesTargetsEnabled: dbRow.sales_targets_enabled ?? false,
+        requisitionEngineEnabled: dbRow.requisition_engine_enabled ?? false,
+        internalIssueEngineEnabled: dbRow.internal_issue_engine_enabled ?? false,
+        historyProfile: normalizeHistoryProfileId(dbRow.history_profile),
+        historyFamilies: normalizeHistoryFamilies(dbRow.history_families),
+        businessPack: normalizeTenantBusinessPackId(dbRow.business_pack),
         kitchenProductionEnabled: dbRow.kitchen_production_enabled ?? false,
         badDebtWriteoffEnabled: dbRow.bad_debt_writeoff_enabled ?? false,
         lossQuarantineDocumentEnabled: dbRow.loss_quarantine_document_enabled ?? false,

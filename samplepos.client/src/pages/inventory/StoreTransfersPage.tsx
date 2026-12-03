@@ -3,6 +3,7 @@
  * Multi-step wizard + timeline tracking Draft → Approved → Dispatched → Transit → Received.
  */
 import { useMemo, useState, useRef, useEffect, useCallback } from 'react';
+import { Navigate, useNavigate } from 'react-router-dom';
 import { useMultistoreEnabled } from '../../hooks/useMultistore';
 import {
   useStoreLocations,
@@ -22,9 +23,14 @@ import {
 } from '../../components/inventory/storeLocationUtils';
 import { TransferStatusTimeline } from '../../components/inventory/TransferStatusTimeline';
 import { TransferRequestDetailDrawer } from '../../components/inventory/TransferRequestDetailDrawer';
+import {
+  TransferNegotiationWorkspace,
+  type TransferNegotiationStage,
+} from '../../components/inventory/TransferNegotiationWorkspace';
 import { TransferCreateWorkspace } from '../../components/inventory/TransferCreateWorkspace';
 import { DataTable } from '../../components/shared/DataTable';
 import type { DataTableColumn } from '../../components/shared/DataTable';
+import { AdaptiveRowActions, type AdaptiveRowAction } from '../../components/adaptive/AdaptiveRowActions';
 import { Button } from '@/components/ui/button';
 import type { StoreTransfer, StoreTransferStatus } from '../../../../shared/types/storeTransfer';
 import type { TransferWorkflowMode } from '../../../../shared/types/transferWorkflow';
@@ -36,6 +42,19 @@ import type {
 import { AlertTriangle } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { getTransferHubLabels } from '../../utils/transferWorkflowUx';
+import {
+  buildFulfillFocusPath,
+  fulfillStageLabel,
+  fulfillStageTone,
+  nextFulfillStages,
+} from '../../utils/transferFulfillStages';
+import {
+  INTERNAL_SUPPLY_FULFILL_ROUTE,
+  INTERNAL_SUPPLY_REQUESTS_ROUTE,
+  isInternalSupplyWorkbenchActive,
+} from '@shared/domain/internalSupplyWorkbenchSsot';
+import { useRequisitionEngineEnabled } from '../../hooks/useRequisitionEngineEnabled';
+import { isRequestOnlyOutletUser } from '../../utils/transferWorkflowUx';
 
 interface DraftLine {
   productLotId: string;
@@ -43,6 +62,9 @@ interface DraftLine {
   label: string;
   quantity: number;
   maxQty: number;
+  uomId?: string | null;
+  uomName?: string | null;
+  conversionFactor?: string;
 }
 
 interface TransferTableRow {
@@ -55,13 +77,42 @@ interface TransferTableRow {
   createdDisplay: string;
 }
 
-export default function StoreTransfersPage() {
+export type StoreTransfersPageProps = {
+  /** Phase D — requisition hub: REQUEST-only labels; filter list to REQUEST transfers */
+  requisitionHub?: boolean;
+  /** Phase H — nested under Internal Supply; workbench owns the title */
+  embedded?: boolean;
+};
+
+export default function StoreTransfersPage({
+  requisitionHub = false,
+  embedded = false,
+}: StoreTransfersPageProps) {
+  const navigate = useNavigate();
   const { isMultistoreEnabled, isLoading: flagLoading } = useMultistoreEnabled();
+  const { data: requisitionEngineEnabled = false } = useRequisitionEngineEnabled();
+  const workbenchActive = isInternalSupplyWorkbenchActive({
+    isMultistoreEnabled,
+    requisitionEngineEnabled,
+  });
   const { data: stores = [] } = useStoreLocations(isMultistoreEnabled);
   const { data: transfers = [], isLoading } = useStoreTransfers(isMultistoreEnabled);
   const { data: capabilities } = useTransferWorkflowCapabilities(isMultistoreEnabled);
   const createTransfer = useCreateStoreTransfer();
   const previewAssortment = usePreviewTransferAssortment();
+  const [negotiate, setNegotiate] = useState<{
+    id: string;
+    stage: TransferNegotiationStage;
+  } | null>(null);
+
+  const canActFulfill = useCallback(
+    (stage: TransferNegotiationStage): boolean => {
+      if (stage === 'approve') return !!capabilities?.canApprove;
+      if (stage === 'dispatch') return !!capabilities?.canDispatch;
+      return !!capabilities?.canReceive;
+    },
+    [capabilities],
+  );
 
   const mainStore = useMemo(
     () => stores.find((s) => s.storeType === 'MAIN') ?? stores.find((s) => s.isDefaultReceiving),
@@ -70,11 +121,18 @@ export default function StoreTransfersPage() {
 
   const fetchTransferProductLots = useFetchTransferProductLots(mainStore?.id ?? null);
 
-  const canCreate =
-    capabilities?.canRequest || capabilities?.canDirect || capabilities?.canOverride;
-  const labels = getTransferHubLabels(capabilities);
+  /** When Internal Supply owns REQUEST, Transfers page is DIRECT/emergency only. */
+  const requestOwnedByWorkbench = workbenchActive && !requisitionHub;
+  const canCreate = requisitionHub
+    ? Boolean(capabilities?.canRequest || capabilities?.canApprove)
+    : requestOwnedByWorkbench
+      ? Boolean(capabilities?.canDirect || capabilities?.canOverride)
+      : Boolean(capabilities?.canRequest || capabilities?.canDirect || capabilities?.canOverride);
+  const labels = getTransferHubLabels(capabilities, { requisitionHub });
   const { isDirectMode, pageTitle, pageDescription, createLabel, submitLabel, listNumberHeader, workflowHint } =
     labels;
+  const directOnlyCreateLabel =
+    requestOwnedByWorkbench && !isDirectMode ? 'Transfer Stock' : createLabel;
 
   const [showCreatePanel, setShowCreatePanel] = useState(false);
   const [transferMode, setTransferMode] = useState<'standard' | 'emergency' | null>(null);
@@ -93,8 +151,17 @@ export default function StoreTransfersPage() {
   const sellingStores = stores.filter((s) => s.storeType === 'SELLING' && s.isActive);
   const storeLabelMap = useMemo(() => buildStoreLabelMap(stores), [stores]);
 
+  const visibleTransfers = useMemo(() => {
+    const rows = transfers as StoreTransfer[];
+    if (requisitionHub) return rows.filter((t) => t.workflowMode === 'REQUEST');
+    if (requestOwnedByWorkbench) {
+      return rows.filter((t) => t.workflowMode !== 'REQUEST');
+    }
+    return rows;
+  }, [transfers, requisitionHub, requestOwnedByWorkbench]);
+
   const transferTableRows = useMemo((): TransferTableRow[] => {
-    return (transfers as StoreTransfer[]).map((t) => ({
+    return visibleTransfers.map((t) => ({
       id: t.id,
       transferNumber: t.transferNumber,
       routePrimary: `${resolveStoreLabel(storeLabelMap, t.sourceStoreId)} → ${resolveStoreLabel(storeLabelMap, t.destinationStoreId)}`,
@@ -103,7 +170,7 @@ export default function StoreTransfersPage() {
       workflowMode: t.workflowMode ?? 'REQUEST',
       createdDisplay: new Date(t.createdAt).toLocaleDateString(),
     }));
-  }, [transfers, storeLabelMap]);
+  }, [visibleTransfers, storeLabelMap, listNumberHeader]);
 
   const transferColumns = useMemo((): DataTableColumn<TransferTableRow>[] => [
     {
@@ -139,22 +206,34 @@ export default function StoreTransfersPage() {
       cell: (row) => row.createdDisplay,
     },
     {
-      id: 'view',
+      id: 'actions',
       header: '',
       align: 'right',
-      cell: (row) => (
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="text-indigo-600 hover:text-indigo-800"
-          onClick={() => setDetailTransferId(row.id)}
-        >
-          View
-        </Button>
-      ),
+      cell: (row) => {
+        const actions: AdaptiveRowAction[] = [
+          {
+            id: 'view',
+            label: 'View',
+            appearance: 'link',
+            onClick: () => setDetailTransferId(row.id),
+          },
+        ];
+        if (requisitionHub) {
+          const stages = nextFulfillStages(row.status).filter((s) => canActFulfill(s));
+          for (const [idx, stage] of stages.entries()) {
+            actions.unshift({
+              id: stage,
+              label: fulfillStageLabel(stage, row.status),
+              tone: fulfillStageTone(stage),
+              keepVisible: idx === 0,
+              onClick: () => setNegotiate({ id: row.id, stage }),
+            });
+          }
+        }
+        return <AdaptiveRowActions actions={actions} />;
+      },
     },
-  ], [listNumberHeader]);
+  ], [listNumberHeader, requisitionHub, canActFulfill]);
 
   const resetCreateForm = () => {
     setDestinationId('');
@@ -186,6 +265,9 @@ export default function StoreTransfersPage() {
         label: l.label,
         quantity: l.quantity,
         maxQty: l.maxQty,
+        uomId: l.uomId ?? null,
+        uomName: l.uomName ?? null,
+        conversionFactor: l.conversionFactor ?? '1',
       }));
       if (
         prev.length === next.length &&
@@ -193,7 +275,9 @@ export default function StoreTransfersPage() {
           (p, i) =>
             p.productLotId === next[i].productLotId &&
             p.quantity === next[i].quantity &&
-            p.productId === next[i].productId,
+            p.productId === next[i].productId &&
+            (p.uomId ?? null) === (next[i].uomId ?? null) &&
+            (p.conversionFactor ?? '1') === (next[i].conversionFactor ?? '1'),
         )
       ) {
         return prev;
@@ -218,14 +302,39 @@ export default function StoreTransfersPage() {
     const result = await createTransfer.mutateAsync({
       destinationStoreId: destinationId,
       notes: notes.trim() || null,
-      overrideReason: emergency ? auditText : null,
-      overrideComments: emergency ? auditText : null,
+      overrideReason: emergency && !requisitionHub ? auditText : null,
+      overrideComments: emergency && !requisitionHub ? auditText : null,
+      forceWorkflowMode: requisitionHub ? 'REQUEST' : undefined,
       assortmentExpansions: expansions,
-      lines: draftLines.map((l) => ({ productLotId: l.productLotId, quantity: l.quantity })),
+      lines: draftLines.map((l) => ({
+        productLotId: l.productLotId,
+        quantity: l.quantity,
+        uomId: l.uomId ?? null,
+        uomName: l.uomName ?? null,
+        conversionFactor: l.conversionFactor ?? '1',
+      })),
     });
-    const mode = (result?.data?.data as StoreTransfer | undefined)?.workflowMode;
+    const created = result?.data?.data as StoreTransfer | undefined;
+    const mode = created?.workflowMode;
     if (mode === 'DIRECT' || mode === 'EMERGENCY_OVERRIDE') {
       toast.success('Transfer completed — stock moved to destination');
+    } else if (requisitionHub) {
+      const id = created?.id;
+      if (id && capabilities?.canApprove) {
+        toast.success('Requisition submitted — opening approval (stock not moved yet)');
+        setShowAssortmentStep(false);
+        setTransferMode(null);
+        setShowCreatePanel(false);
+        resetCreateForm();
+        navigate(buildFulfillFocusPath(id));
+        return;
+      }
+      toast.success(
+        'Requisition submitted — pending approval on Fulfill (stock not moved yet)',
+      );
+      if (embedded) {
+        // Keep requester on Requests; Fulfill badge counts open DRAFTs.
+      }
     } else {
       toast.success('Transfer request submitted — pending approval');
     }
@@ -349,17 +458,37 @@ export default function StoreTransfersPage() {
     );
   }
 
+  if (
+    requestOwnedByWorkbench &&
+    isRequestOnlyOutletUser(capabilities) &&
+    !embedded
+  ) {
+    return <Navigate to={INTERNAL_SUPPLY_REQUESTS_ROUTE} replace />;
+  }
+
   const destLabel = resolveStoreLabel(storeLabelMap, destinationId);
   const sourceLabel = mainStore?.name ?? 'MAIN';
+  const transfersPageTitle = requestOwnedByWorkbench
+    ? 'Inter-Store Transfers'
+    : pageTitle;
+  const transfersPageDescription = requestOwnedByWorkbench
+    ? 'Direct and emergency moves between stores. Stock requests live under Internal Supply → Requests.'
+    : pageDescription;
 
   return (
-    <div className="p-6">
+    <div
+      className={embedded ? 'p-3 sm:p-4 md:p-6' : 'p-6'}
+      data-internal-supply-requests={embedded || undefined}
+      data-transfers-direct-only={requestOwnedByWorkbench || undefined}
+    >
       <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-4 mb-6">
-        <div>
-          <h2 className="text-2xl font-bold text-gray-900">{pageTitle}</h2>
-          <p className="text-gray-600 mt-1">{pageDescription}</p>
-        </div>
-        <div className="flex flex-wrap gap-2">
+        {!embedded && (
+          <div>
+            <h2 className="text-2xl font-bold text-gray-900">{transfersPageTitle}</h2>
+            <p className="text-gray-600 mt-1">{transfersPageDescription}</p>
+          </div>
+        )}
+        <div className={`flex flex-wrap gap-2 ${embedded ? 'w-full sm:w-auto sm:ml-auto' : ''}`}>
           {canCreate && (
             <Button
               type="button"
@@ -374,10 +503,10 @@ export default function StoreTransfersPage() {
                 }
               }}
             >
-              {transferMode === 'standard' ? 'Cancel' : `+ ${createLabel}`}
+              {transferMode === 'standard' ? 'Cancel' : `+ ${directOnlyCreateLabel}`}
             </Button>
           )}
-          {capabilities?.canOverride && (
+          {!requisitionHub && capabilities?.canOverride && (
             <Button
               type="button"
               variant="outline"
@@ -400,7 +529,22 @@ export default function StoreTransfersPage() {
         </div>
       </div>
 
-      {transferMode === 'emergency' && capabilities?.canOverride && (
+      {requisitionHub && embedded && (
+        <p className="text-sm text-slate-600 mb-4" data-requests-guidance="true">
+          After you submit, open{' '}
+          <button
+            type="button"
+            className="text-indigo-700 font-medium hover:underline"
+            onClick={() => navigate(INTERNAL_SUPPLY_FULFILL_ROUTE)}
+          >
+            Fulfill
+          </button>{' '}
+          to review and approve — or use <span className="font-medium">Review request</span> on a
+          row when you have approval rights.
+        </p>
+      )}
+
+      {!requisitionHub && transferMode === 'emergency' && capabilities?.canOverride && (
         <EmergencyTransferPanel
           key={pickerSessionKey}
           sourceLabel={sourceLabel}
@@ -429,7 +573,7 @@ export default function StoreTransfersPage() {
             setTransferMode(null);
             resetCreateForm();
           }}
-          title={createLabel}
+          title={directOnlyCreateLabel}
           submitLabel={submitLabel}
           workflowMode={capabilities?.primaryCreateMode ?? 'REQUEST'}
           sourceLabel={sourceLabel}
@@ -472,7 +616,11 @@ export default function StoreTransfersPage() {
         data={transferTableRows}
         getRowKey={(row) => row.id}
         isLoading={isLoading}
-        emptyMessage="No transfers yet. Start a new transfer to dispatch stock."
+        emptyMessage={
+          requisitionHub
+            ? 'No requisitions yet. Create a requisition to request stock from Main.'
+            : 'No transfers yet. Start a new transfer to dispatch stock.'
+        }
       />
 
       <TransferRequestDetailDrawer
@@ -480,7 +628,24 @@ export default function StoreTransfersPage() {
         storeLabelMap={storeLabelMap}
         open={!!detailTransferId}
         onClose={() => setDetailTransferId(null)}
+        onContinueFulfill={
+          requisitionHub
+            ? (id, stage) => {
+                setDetailTransferId(null);
+                setNegotiate({ id, stage });
+              }
+            : undefined
+        }
       />
+
+      {requisitionHub && (
+        <TransferNegotiationWorkspace
+          transferId={negotiate?.id ?? null}
+          stage={negotiate?.stage ?? 'approve'}
+          open={!!negotiate}
+          onClose={() => setNegotiate(null)}
+        />
+      )}
     </div>
   );
 }

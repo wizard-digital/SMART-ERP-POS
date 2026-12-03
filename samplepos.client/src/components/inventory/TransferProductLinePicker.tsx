@@ -11,9 +11,10 @@ import {
 import type { TransferLotSearchResult } from './TransferLotSearch';
 import type { ProductUomDetail } from '../../hooks/useProductWithUoms';
 import {
-  poLineBaseQuantity,
   convertPoLineQuantityForUomChange,
+  poLineBaseQuantity,
 } from '../../../../shared/utils/po-line-uom';
+import { canonicalizeEntryUomLabel, pickEntryUomLabel } from '../../../../shared/utils/entryUomSsot';
 import {
   formatMultiUomQuantity,
   productFromApiUoms,
@@ -24,9 +25,14 @@ import { DataTable, type DataTableColumn } from '@/components/shared/DataTable';
 export interface TransferDraftLineInput {
   productLotId: string;
   label: string;
+  /** Base inventory quantity (SSOT) */
   quantity: number;
   maxQty: number;
   productId: string;
+  /** Unit of entry snapshot (how operator typed qty) */
+  uomId?: string | null;
+  uomName?: string | null;
+  conversionFactor?: string;
 }
 
 interface ProductTransferLine {
@@ -83,7 +89,13 @@ function freeQuantity(product: WarehouseSearchProduct): number {
 
 function linesSignature(lines: TransferDraftLineInput[]): string {
   return JSON.stringify(
-    lines.map((l) => ({ id: l.productLotId, q: l.quantity, p: l.productId })),
+    lines.map((l) => ({
+      id: l.productLotId,
+      q: l.quantity,
+      p: l.productId,
+      u: l.uomId ?? null,
+      f: l.conversionFactor ?? '1',
+    })),
   );
 }
 
@@ -150,6 +162,9 @@ export function TransferProductLinePicker({
             maxQty: lot.availableQuantity,
             productId: line.product.productId,
             label: buildTransferLineLabel(line.product, lot, lotQty),
+            uomId: line.selectedUomId,
+            uomName: canonicalizeEntryUomLabel(line.uomName),
+            conversionFactor: line.conversionFactor || '1',
           });
         }
       }
@@ -183,7 +198,7 @@ export function TransferProductLinePicker({
         quantity: '1',
         selectedUomId: defaultUom?.uomId ?? null,
         conversionFactor: defaultUom?.conversionFactor ?? '1',
-        uomName: defaultUom?.uomSymbol || defaultUom?.uomName || 'Base UoM',
+        uomName: pickEntryUomLabel(defaultUom?.uomSymbol, defaultUom?.uomName),
       };
       setTimeout(() => qtyRefs.current.get(key)?.focus(), 0);
       return [...prev, next];
@@ -302,7 +317,7 @@ export function TransferProductLinePicker({
                   ),
                   selectedUomId: uomId,
                   conversionFactor: cf,
-                  uomName,
+                  uomName: canonicalizeEntryUomLabel(uomName),
                 });
               }}
               className="w-full min-w-[7rem] px-2 py-1.5 text-xs border border-gray-300 rounded-md bg-white h-9"

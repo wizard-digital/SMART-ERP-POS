@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import SlideDrawer from '@/components/ui/SlideDrawer';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -27,19 +27,26 @@ import type { StoreTransfer, StoreTransferLine } from '../../../../shared/types/
 import {
   effectiveApprovedQty,
   formatQtyRatio,
+  hasActionableFulfillQty,
   lineApprovalStatus,
   lineDispatchStatus,
   lineReceiveStatus,
   remainingToDispatch,
   remainingToReceive,
 } from '../../../../shared/utils/transferNegotiation';
+import { presentStoreTransferAudit } from '../../../../shared/utils/storeTransferAuditSsot';
 import { convertPoLineQuantityForUomChange } from '../../../../shared/utils/po-line-uom';
+import { canonicalizeEntryUomLabel, pickEntryUomLabel } from '../../../../shared/utils/entryUomSsot';
 import {
   baseQtyFromDisplay,
   combineApprovalLineComment,
   displayQtyFromBase,
   splitApprovalLineComment,
 } from '../../utils/transferLineUomDisplay';
+import {
+  buildTransferApprovalEditSeedKey,
+  shouldReseedTransferEdits,
+} from '../../utils/transferApprovalEditSeed';
 import toast from 'react-hot-toast';
 
 export type TransferNegotiationStage = 'approve' | 'dispatch' | 'receive';
@@ -49,9 +56,12 @@ interface LineEdit {
   reason: string;
   warehouseNotes: string;
   selectedUomId: string | null;
+  /** Approved UoM factor (input conversion only) */
   conversionFactor: string;
   uomName: string;
+  /** Frozen request UoM — never rewritten when Approved UoM changes */
   requestedUomName: string;
+  requestedConversionFactor: string;
 }
 
 interface TransferNegotiationWorkspaceProps {
@@ -73,14 +83,14 @@ const STAGE_META: Record<
 function fulfillmentBadge(
   stage: TransferNegotiationStage,
   line: StoreTransferLine,
-  editBaseQty?: number,
+  opts?: { editBaseQty?: number; transferStatus?: StoreTransfer['status'] },
 ) {
   const status =
     stage === 'approve'
       ? lineApprovalStatus({
           ...line,
           quantityApproved:
-            editBaseQty != null ? editBaseQty : line.quantityApproved,
+            opts?.editBaseQty != null ? opts.editBaseQty : line.quantityApproved,
         })
       : stage === 'dispatch'
         ? lineDispatchStatus(line)
@@ -93,14 +103,23 @@ function fulfillmentBadge(
     PENDING: 'bg-slate-100 text-slate-600',
   } as const;
 
+  /** While still DRAFT, qty edits are a proposal — do not label the line "Approved". */
+  const approvalStillDraft = stage === 'approve' && opts?.transferStatus === 'DRAFT';
   const label =
     stage === 'approve'
-      ? {
-          FULL: 'Approved',
-          PARTIAL: 'Partial',
-          NONE: 'Rejected',
-          PENDING: 'Pending',
-        }[status]
+      ? (approvalStillDraft
+          ? {
+              FULL: 'Full qty',
+              PARTIAL: 'Partial',
+              NONE: 'Reject',
+              PENDING: 'Pending',
+            }
+          : {
+              FULL: 'Approved',
+              PARTIAL: 'Partial',
+              NONE: 'Rejected',
+              PENDING: 'Pending',
+            })[status]
       : {
           FULL: 'Full',
           PARTIAL: 'Partial',
@@ -120,6 +139,37 @@ function defaultBaseQty(stage: TransferNegotiationStage, line: StoreTransferLine
   return remainingToReceive(line);
 }
 
+function lineEntryFactor(edit: LineEdit | undefined, line: StoreTransferLine): string {
+  const f =
+    edit?.conversionFactor ??
+    edit?.requestedConversionFactor ??
+    line.conversionFactor ??
+    '1';
+  return f && Number(f) > 0 ? String(f) : '1';
+}
+
+/** Entry-UoM display qty → base inventory qty (all stages). */
+function actionQtyToBase(
+  displayQty: number,
+  edit: LineEdit | undefined,
+  line: StoreTransferLine,
+): number {
+  return baseQtyFromDisplay(displayQty, lineEntryFactor(edit, line));
+}
+
+function editedActionQtyPositive(
+  edits: Record<string, LineEdit>,
+  stage: TransferNegotiationStage,
+  transfer: StoreTransfer,
+): boolean {
+  for (const line of transfer.lines ?? []) {
+    const edit = edits[line.id];
+    const displayQty = parseFloat(edit?.quantity ?? '0') || 0;
+    if (actionQtyToBase(displayQty, edit, line) > 0) return true;
+  }
+  return false;
+}
+
 export function TransferNegotiationWorkspace({
   transferId,
   stage,
@@ -136,10 +186,19 @@ export function TransferNegotiationWorkspace({
   const completeTransfer = useCompleteStoreTransfer();
   const { data: capabilities } = useTransferWorkflowCapabilities(open);
   const [edits, setEdits] = useState<Record<string, LineEdit>>({});
+  /** Prevents remounting seed from wiping reason/qty mid-typing. */
+  const editSeedKeyRef = useRef<string>('');
 
+  const lineIdsKey = useMemo(
+    () => (transfer?.lines ?? []).map((l) => l.id).join('|'),
+    // line object identity churns on refetch; ids are the seed boundary
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [transfer?.id, (transfer?.lines ?? []).map((l) => `${l.id}:${l.productId}`).join('|')],
+  );
   const productIds = useMemo(
     () => (transfer?.lines ?? []).map((l) => l.productId),
-    [transfer?.lines],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [lineIdsKey],
   );
   const { map: uomMap, isLoading: uomsLoading } = useTransferProductUomMap(
     productIds,
@@ -148,16 +207,58 @@ export function TransferNegotiationWorkspace({
 
   const storeLabelMap = useMemo(() => buildStoreLabelMap(stores), [stores]);
 
+  /** Ids only — never reseed mid-typing when server echoes qty/comments. */
+  const lineSeedKey = useMemo(() => {
+    const lines = transfer?.lines ?? [];
+    return lines.map((l) => l.id).join('|');
+  }, [transfer?.lines]);
+
+  const uomSeedKey = useMemo(() => {
+    if (stage !== 'approve') return 'n/a';
+    if (uomsLoading) return 'loading';
+    return productIds
+      .map((productId) => {
+        const def = getDefaultUom(uomMap.get(productId));
+        return `${productId}:${def?.uomId ?? ''}:${def?.conversionFactor ?? '1'}`;
+      })
+      .join('|');
+  }, [stage, uomsLoading, productIds, uomMap]);
+
   useEffect(() => {
+    if (!open) {
+      editSeedKeyRef.current = '';
+      return;
+    }
     if (!transfer?.lines) return;
     if (stage === 'approve' && uomsLoading) return;
+
+    const seedKey = buildTransferApprovalEditSeedKey({
+      transferId: transfer.id,
+      stage,
+      lineSeedKey,
+      uomSeedKey,
+    });
+    if (!shouldReseedTransferEdits(editSeedKeyRef.current, seedKey)) return;
+    editSeedKeyRef.current = seedKey;
 
     const next: Record<string, LineEdit> = {};
     for (const line of transfer.lines) {
       const defaultUom = getDefaultUom(uomMap.get(line.productId));
-      const factor = defaultUom?.conversionFactor ?? '1';
-      const uomName = defaultUom?.uomSymbol || defaultUom?.uomName || 'Base';
-      const uomId = defaultUom?.uomId ?? null;
+      const snapFactor =
+        line.conversionFactor && Number(line.conversionFactor) > 0
+          ? String(line.conversionFactor)
+          : null;
+      const snapNameRaw = line.uomName?.trim() || null;
+      const snapName =
+        snapNameRaw && !/^base(\s*uom)?$/i.test(snapNameRaw) ? snapNameRaw : null;
+      const snapId = line.uomId ?? null;
+
+      // Prefer persisted request UoM; fall back to product default only when missing.
+      const factor = snapFactor ?? defaultUom?.conversionFactor ?? '1';
+      const uomName = canonicalizeEntryUomLabel(
+        pickEntryUomLabel(snapName, defaultUom?.uomSymbol, defaultUom?.uomName),
+      );
+      const uomId = snapId ?? defaultUom?.uomId ?? null;
 
       const baseQty = defaultBaseQty(stage, line);
       const existingComment =
@@ -179,10 +280,20 @@ export function TransferNegotiationWorkspace({
         conversionFactor: factor,
         uomName,
         requestedUomName: uomName,
+        requestedConversionFactor: factor,
       };
     }
     setEdits(next);
-  }, [transfer?.id, transfer?.lines, stage, uomsLoading, uomMap]);
+  }, [
+    open,
+    transfer?.id,
+    transfer?.lines,
+    stage,
+    uomsLoading,
+    uomMap,
+    lineSeedKey,
+    uomSeedKey,
+  ]);
 
   const meta = STAGE_META[stage];
   const isPending =
@@ -213,7 +324,7 @@ export function TransferNegotiationWorkspace({
     applyLinePatches((line, edit) => ({
       quantity: displayQtyFromBase(line.quantity, edit.conversionFactor),
     }));
-    toast.success('All lines set to full requested quantity');
+    toast.success('Quantities set to full request — use Generate transfer to finalize');
   }, [applyLinePatches]);
 
   const handleApproveAvailable = useCallback(() => {
@@ -227,7 +338,7 @@ export function TransferNegotiationWorkspace({
             : edit.reason,
       };
     });
-    toast.success('Lines set to available warehouse quantity');
+    toast.success('Quantities set to available stock — use Generate transfer to finalize');
   }, [applyLinePatches]);
 
   const handleRejectAll = useCallback(async () => {
@@ -294,14 +405,23 @@ export function TransferNegotiationWorkspace({
     return { items: transfer.lines.length, actionQty };
   }, [transfer?.lines, edits, stage]);
 
+  const lineCount = summary.items;
+  const linesMissing = Boolean(transfer && !isLoading && lineCount === 0);
+  const canSubmitStage = Boolean(
+    transfer &&
+      !linesMissing &&
+      (stage === 'approve'
+        ? lineCount > 0 && editedActionQtyPositive(edits, stage, transfer)
+        : hasActionableFulfillQty(stage, transfer.lines) &&
+          editedActionQtyPositive(edits, stage, transfer)),
+  );
+
   const buildPayload = (t: StoreTransfer) => {
     const lines = (t.lines ?? []).map((line) => {
       const edit = edits[line.id];
       const displayQty = parseFloat(edit?.quantity ?? '0') || 0;
-      const quantity =
-        stage === 'approve'
-          ? baseQtyFromDisplay(displayQty, edit?.conversionFactor ?? '1')
-          : displayQty;
+      // SSOT: UI is always entry UoM (PKT/BOX/…); API always base inventory qty.
+      const quantity = actionQtyToBase(displayQty, edit, line);
       const comment =
         stage === 'approve'
           ? combineApprovalLineComment(edit?.reason ?? '', edit?.warehouseNotes ?? '')
@@ -313,7 +433,24 @@ export function TransferNegotiationWorkspace({
 
   const handleSubmit = async () => {
     if (!transfer) return;
+    if ((transfer.lines ?? []).length === 0) {
+      toast.error('Cannot continue — this request has no lines loaded');
+      return;
+    }
+    if (stage !== 'approve' && !hasActionableFulfillQty(stage, transfer.lines)) {
+      toast.error(
+        stage === 'dispatch'
+          ? 'Nothing left to dispatch on this request'
+          : 'Nothing left to receive on this request',
+      );
+      return;
+    }
     const payload = buildPayload(transfer);
+    const positive = payload.lines.some((l) => l.quantity > 0);
+    if (!positive) {
+      toast.error(`Enter a ${meta.qtyLabel.toLowerCase()} quantity greater than zero`);
+      return;
+    }
     try {
       if (stage === 'approve') {
         await approve.mutateAsync(payload);
@@ -363,9 +500,16 @@ export function TransferNegotiationWorkspace({
 
   const handleCompleteTransfer = async () => {
     if (!transfer) return;
+    const ok = window.confirm(
+      'Complete immediately?\n\n' +
+        'This emergency override approves, dispatches, and receives in one step — ' +
+        'skipping staged warehouse handoff.\n\n' +
+        'Use Generate transfer for the normal path (approve → dispatch → receive).',
+    );
+    if (!ok) return;
     try {
       await completeTransfer.mutateAsync(buildPayload(transfer));
-      toast.success('Transfer completed end-to-end');
+      toast.success('Transfer completed immediately (override)');
       onClose();
     } catch {
       toast.error('Failed to complete transfer');
@@ -395,9 +539,13 @@ export function TransferNegotiationWorkspace({
         align: 'right',
         cell: (line) => {
           const edit = edits[line.id];
+          const reqFactor =
+            edit?.requestedConversionFactor ??
+            line.conversionFactor ??
+            '1';
           return (
-            <span className="font-mono">
-              {displayQtyFromBase(line.quantity, edit?.conversionFactor ?? '1')}
+            <span className="font-mono" data-requested-qty={line.id}>
+              {displayQtyFromBase(line.quantity, reqFactor)}
             </span>
           );
         },
@@ -406,7 +554,9 @@ export function TransferNegotiationWorkspace({
         id: 'requestedUom',
         header: 'Requested UoM',
         cell: (line) => (
-          <span className="text-gray-700">{edits[line.id]?.requestedUomName ?? '—'}</span>
+          <span className="text-gray-700" data-requested-uom={line.id}>
+            {edits[line.id]?.requestedUomName || line.uomName || '—'}
+          </span>
         ),
       },
       {
@@ -416,9 +566,13 @@ export function TransferNegotiationWorkspace({
         cell: (line) => {
           const edit = edits[line.id];
           const available = line.availableAtSource ?? 0;
+          const reqFactor =
+            edit?.requestedConversionFactor ??
+            line.conversionFactor ??
+            '1';
           return (
             <span className="font-mono text-green-700">
-              {displayQtyFromBase(available, edit?.conversionFactor ?? '1')}
+              {displayQtyFromBase(available, reqFactor)}
             </span>
           );
         },
@@ -436,6 +590,8 @@ export function TransferNegotiationWorkspace({
             value={edits[line.id]?.quantity ?? ''}
             onChange={(e) => updateEdit(line.id, { quantity: e.target.value })}
             className="h-9 w-full min-w-[5rem] max-w-[7rem] ml-auto text-right font-mono"
+            data-approved-qty-input={line.id}
+            aria-label={`Approved quantity for ${line.productName ?? line.lineNumber}`}
           />
         ),
       },
@@ -462,7 +618,7 @@ export function TransferNegotiationWorkspace({
                 updateEdit(line.id, {
                   selectedUomId: uomId,
                   conversionFactor,
-                  uomName,
+                  uomName: canonicalizeEntryUomLabel(uomName),
                   quantity: newQty,
                 });
               }}
@@ -480,7 +636,10 @@ export function TransferNegotiationWorkspace({
             parseFloat(edit?.quantity ?? '0') || 0,
             edit?.conversionFactor ?? '1',
           );
-          return fulfillmentBadge('approve', line, baseApproved);
+          return fulfillmentBadge('approve', line, {
+            editBaseQty: baseApproved,
+            transferStatus: transfer?.status,
+          });
         },
       },
       {
@@ -494,6 +653,8 @@ export function TransferNegotiationWorkspace({
             onChange={(e) => updateEdit(line.id, { reason: e.target.value })}
             placeholder="e.g. Insufficient stock"
             className="text-xs min-h-[3rem] resize-y w-full"
+            data-approval-reason={line.id}
+            aria-label={`Approval reason for ${line.productName ?? line.lineNumber}`}
           />
         ),
       },
@@ -508,6 +669,8 @@ export function TransferNegotiationWorkspace({
             onChange={(e) => updateEdit(line.id, { warehouseNotes: e.target.value })}
             placeholder="Internal notes for warehouse team"
             className="text-xs min-h-[3rem] resize-y w-full"
+            data-approval-notes={line.id}
+            aria-label={`Warehouse notes for ${line.productName ?? line.lineNumber}`}
           />
         ),
       },
@@ -524,8 +687,9 @@ export function TransferNegotiationWorkspace({
               className="h-7 text-xs"
               disabled={isPending}
               onClick={() => setLineApproved(line)}
+              data-line-set-full="true"
             >
-              Approve
+              Set full
             </Button>
             <Button
               type="button"
@@ -534,6 +698,7 @@ export function TransferNegotiationWorkspace({
               className="h-7 text-xs text-red-700"
               disabled={isPending}
               onClick={() => setLineRejected(line)}
+              data-line-reject="true"
             >
               Reject
             </Button>
@@ -541,9 +706,20 @@ export function TransferNegotiationWorkspace({
         ),
       },
     ];
-  }, [edits, uomMap, updateEdit, isPending, setLineApproved, setLineRejected]);
+  }, [edits, uomMap, updateEdit, isPending, setLineApproved, setLineRejected, transfer?.status]);
 
   const operationalColumns = useMemo((): DataTableColumn<StoreTransferLine>[] => {
+    const entryFactorOf = (line: StoreTransferLine) => {
+      const edit = edits[line.id];
+      const f =
+        edit?.requestedConversionFactor ??
+        line.conversionFactor ??
+        '1';
+      return f && Number(f) > 0 ? String(f) : '1';
+    };
+    const entryUomOf = (line: StoreTransferLine) =>
+      edits[line.id]?.requestedUomName || line.uomName || '';
+
     const cols: DataTableColumn<StoreTransferLine>[] = [
       {
         id: 'product',
@@ -554,6 +730,7 @@ export function TransferNegotiationWorkspace({
             <div className="text-xs text-gray-500">
               {line.sku && <>SKU {line.sku} · </>}
               {line.lotNumber && <>Lot {line.lotNumber}</>}
+              {entryUomOf(line) && <> · {entryUomOf(line)}</>}
             </div>
           </div>
         ),
@@ -562,17 +739,27 @@ export function TransferNegotiationWorkspace({
         id: 'requested',
         header: 'Requested',
         align: 'right',
-        cell: (line) => <span className="font-mono">{line.quantity}</span>,
+        cell: (line) => (
+          <span className="font-mono">
+            {displayQtyFromBase(line.quantity, entryFactorOf(line))}
+          </span>
+        ),
       },
       {
         id: 'approved',
         header: 'Approved',
         align: 'right',
-        cell: (line) => (
-          <span className="font-mono">
-            {formatQtyRatio(effectiveApprovedQty(line), line.quantity)}
-          </span>
-        ),
+        cell: (line) => {
+          const f = entryFactorOf(line);
+          return (
+            <span className="font-mono">
+              {formatQtyRatio(
+                Number(displayQtyFromBase(effectiveApprovedQty(line), f)),
+                Number(displayQtyFromBase(line.quantity, f)),
+              )}
+            </span>
+          );
+        },
       },
     ];
 
@@ -581,13 +768,24 @@ export function TransferNegotiationWorkspace({
         id: 'inTransit',
         header: stage === 'dispatch' ? 'Dispatched' : 'In transit',
         align: 'right',
-        cell: (line) => (
-          <span className="font-mono">
-            {stage === 'dispatch'
-              ? formatQtyRatio(line.quantityDispatched, effectiveApprovedQty(line))
-              : remainingToReceive(line)}
-          </span>
-        ),
+        cell: (line) => {
+          const f = entryFactorOf(line);
+          if (stage === 'dispatch') {
+            return (
+              <span className="font-mono">
+                {formatQtyRatio(
+                  Number(displayQtyFromBase(line.quantityDispatched, f)),
+                  Number(displayQtyFromBase(effectiveApprovedQty(line), f)),
+                )}
+              </span>
+            );
+          }
+          return (
+            <span className="font-mono">
+              {displayQtyFromBase(remainingToReceive(line), f)}
+            </span>
+          );
+        },
       });
     }
 
@@ -596,11 +794,17 @@ export function TransferNegotiationWorkspace({
         id: 'received',
         header: 'Received',
         align: 'right',
-        cell: (line) => (
-          <span className="font-mono">
-            {formatQtyRatio(line.quantityReceived, line.quantityDispatched)}
-          </span>
-        ),
+        cell: (line) => {
+          const f = entryFactorOf(line);
+          return (
+            <span className="font-mono">
+              {formatQtyRatio(
+                Number(displayQtyFromBase(line.quantityReceived, f)),
+                Number(displayQtyFromBase(line.quantityDispatched, f)),
+              )}
+            </span>
+          );
+        },
       });
     }
 
@@ -617,24 +821,37 @@ export function TransferNegotiationWorkspace({
             warehouseNotes: '',
             selectedUomId: null,
             conversionFactor: '1',
-            uomName: 'Base',
-            requestedUomName: 'Base',
+            uomName: 'PCS',
+            requestedUomName: 'PCS',
+            requestedConversionFactor: '1',
           };
           const qtyNum = parseFloat(edit.quantity) || 0;
-          const inTransit = remainingToReceive(line);
-          const diff = stage === 'receive' ? Math.max(0, inTransit - qtyNum) : 0;
+          const factor = lineEntryFactor(edit, line);
+          const uom = edit.uomName || line.uomName || 'PCS';
+          const inTransitBase = remainingToReceive(line);
+          const receiveBase = actionQtyToBase(qtyNum, edit, line);
+          const remainAfter =
+            stage === 'receive' ? Math.max(0, inTransitBase - receiveBase) : 0;
+          const remainDisplay =
+            remainAfter > 0 ? displayQtyFromBase(remainAfter, factor) : null;
           return (
             <div>
-              <Input
-                type="number"
-                min={0}
-                step="any"
-                value={edit.quantity}
-                onChange={(e) => updateEdit(line.id, { quantity: e.target.value })}
-                className="h-9 w-full min-w-[5rem] max-w-[7rem] ml-auto text-right font-mono"
-              />
-              {stage === 'receive' && diff > 0 && (
-                <p className="text-[10px] text-amber-700 text-right mt-1">Short {diff}</p>
+              <div className="flex items-center justify-end gap-1">
+                <Input
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={edit.quantity}
+                  onChange={(e) => updateEdit(line.id, { quantity: e.target.value })}
+                  className="h-9 w-full min-w-[5rem] max-w-[7rem] text-right font-mono"
+                  aria-label={`${meta.qtyLabel} in ${uom}`}
+                />
+                <span className="text-[11px] text-gray-500 whitespace-nowrap">{uom}</span>
+              </div>
+              {stage === 'receive' && remainDisplay != null && (
+                <p className="text-[10px] text-amber-700 text-right mt-1">
+                  Leaves {remainDisplay} {uom} in transit
+                </p>
               )}
             </div>
           );
@@ -664,25 +881,76 @@ export function TransferNegotiationWorkspace({
     );
 
     return cols;
-  }, [edits, meta.qtyLabel, stage, updateEdit]);
+  }, [edits, meta.qtyLabel, meta, stage, updateEdit]);
 
   const footer = (
-    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-      <p className="text-sm text-gray-600">
-        {summary.items} line{summary.items !== 1 ? 's' : ''} · {meta.qtyLabel}{' '}
-        <span className="font-semibold text-gray-900">
-          {stage === 'approve'
-            ? summary.actionQty.toFixed(2).replace(/\.?0+$/, '')
-            : summary.actionQty}
-        </span>
-        {stage === 'approve' && <span className="text-gray-400"> base units</span>}
-      </p>
+    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+      <div className="min-w-0">
+        <p className="text-sm text-gray-600">
+          {summary.items} line{summary.items !== 1 ? 's' : ''} · {meta.qtyLabel}{' '}
+          <span className="font-semibold text-gray-900">
+            {stage === 'approve'
+              ? summary.actionQty.toFixed(2).replace(/\.?0+$/, '')
+              : summary.actionQty}
+          </span>
+          {stage === 'approve' && <span className="text-gray-400"> base units</span>}
+        </p>
+        {stage === 'approve' && capabilities?.canOverride && (
+          <p className="text-[11px] text-amber-800 mt-0.5">
+            Override available: Complete immediately skips dispatch/receive — normal path is
+            Generate transfer.
+          </p>
+        )}
+      </div>
       <div className="flex flex-wrap gap-2 justify-end">
         <Button type="button" variant="outline" onClick={onClose} disabled={isPending}>
           Close
         </Button>
-        {stage !== 'approve' && (
-          <Button type="button" onClick={() => void handleSubmit()} disabled={isPending || !transfer}>
+        {stage === 'approve' ? (
+          <>
+            {capabilities?.canOverride && (
+              <Button
+                type="button"
+                size="default"
+                variant="outline"
+                className="border-amber-300 text-amber-900 hover:bg-amber-50"
+                disabled={isPending || !transfer || !canSubmitStage}
+                onClick={() => void handleCompleteTransfer()}
+                data-complete-transfer-override="true"
+                title="Emergency override: approve + move stock in one step (skips staged dispatch/receive)"
+              >
+                Complete immediately
+              </Button>
+            )}
+            <Button
+              type="button"
+              onClick={() => void handleSubmit()}
+              disabled={isPending || !transfer || !canSubmitStage}
+              title={
+                !canSubmitStage
+                  ? 'Set at least one approved quantity greater than zero'
+                  : 'Finalize approval, then dispatch and receive in stages'
+              }
+              data-generate-transfer="true"
+              data-fulfill-confirm="approve"
+            >
+              {isPending ? 'Saving…' : 'Generate transfer'}
+            </Button>
+          </>
+        ) : (
+          <Button
+            type="button"
+            onClick={() => void handleSubmit()}
+            disabled={isPending || !transfer || !canSubmitStage}
+            title={
+              linesMissing
+                ? 'No lines loaded — cannot dispatch'
+                : !canSubmitStage
+                  ? 'Enter a quantity greater than zero'
+                  : undefined
+            }
+            data-fulfill-confirm={stage}
+          >
             {isPending ? 'Saving…' : meta.action}
           </Button>
         )}
@@ -719,16 +987,13 @@ export function TransferNegotiationWorkspace({
                 supplyingStoreLabel={supplyingLabel}
               />
               <TransferApprovalToolbar
-                capabilities={capabilities}
                 isPending={isPending}
                 canSaveDraft={transfer.status === 'DRAFT'}
                 onApproveAll={handleApproveAll}
                 onApproveAvailable={handleApproveAvailable}
-                onRejectAll={handleRejectAll}
+                onRejectAll={() => void handleRejectAll()}
                 onCancelRequest={() => void handleCancelRequest()}
                 onSaveDraft={() => void handleSaveDraft()}
-                onGenerateTransfer={() => void handleSubmit()}
-                onCompleteTransfer={() => void handleCompleteTransfer()}
               />
             </>
           ) : (
@@ -745,32 +1010,57 @@ export function TransferNegotiationWorkspace({
                 ? 'Line items — edit all quantities on this screen'
                 : 'Line items'}
             </Label>
-            <DataTable
-              columns={stage === 'approve' ? approvalColumns : operationalColumns}
-              data={transfer.lines ?? []}
-              getRowKey={(line) => line.id}
-              stickyHeader
-              emptyMessage="No lines on this request."
-              className="shadow-none border rounded-lg"
-            />
+            {linesMissing ? (
+              <div
+                className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-6 text-sm text-amber-950"
+                data-fulfill-lines-missing="true"
+              >
+                <p className="font-semibold">No lines loaded for this request</p>
+                <p className="mt-1 text-amber-900/90">
+                  Dispatch / receive is blocked until lines appear. Refresh the page or reopen this
+                  request. If it persists, the transfer lines may be missing product or lot links —
+                  contact support with {transfer.transferNumber}.
+                </p>
+              </div>
+            ) : (
+              <DataTable
+                columns={stage === 'approve' ? approvalColumns : operationalColumns}
+                data={transfer.lines ?? []}
+                getRowKey={(line) => line.id}
+                stickyHeader={stage !== 'approve'}
+                emptyMessage="No lines on this request."
+                className="shadow-none border rounded-lg"
+              />
+            )}
           </div>
 
-          <div>
-            <Label className="text-xs text-gray-500 uppercase">Audit trail</Label>
-            <ul className="mt-2 space-y-1 text-xs text-gray-600 max-h-32 overflow-y-auto border rounded-md p-3 bg-slate-50">
-              {(transfer.auditEvents ?? []).length === 0 ? (
-                <li>No events yet</li>
-              ) : (
-                (transfer.auditEvents ?? []).map((ev) => (
-                  <li key={ev.id}>
-                    <span className="font-medium">{ev.eventType}</span>
-                    {' · '}
-                    {new Date(ev.createdAt).toLocaleString()}
-                  </li>
-                ))
-              )}
-            </ul>
-          </div>
+          {(() => {
+            const auditRows = presentStoreTransferAudit(transfer.auditEvents);
+            return (
+              <div data-transfer-audit="true">
+                <Label className="text-xs text-gray-500 uppercase">Audit trail</Label>
+                <ul className="mt-2 space-y-1 text-xs text-gray-600 max-h-32 overflow-y-auto border rounded-md p-3 bg-slate-50">
+                  {auditRows.length === 0 ? (
+                    <li>No events yet</li>
+                  ) : (
+                    auditRows.map((ev) => (
+                      <li key={ev.id} className="flex flex-col gap-0.5">
+                        <span>
+                          <span className="font-medium text-gray-900">{ev.label}</span>
+                          {' · '}
+                          {ev.userName || 'Unknown user'}
+                          {ev.userRole ? ` (${ev.userRole})` : ''}
+                          {' · '}
+                          {new Date(ev.createdAt).toLocaleString()}
+                        </span>
+                        {ev.detail && <span className="text-amber-800">{ev.detail}</span>}
+                      </li>
+                    ))
+                  )}
+                </ul>
+              </div>
+            );
+          })()}
         </div>
       )}
     </SlideDrawer>

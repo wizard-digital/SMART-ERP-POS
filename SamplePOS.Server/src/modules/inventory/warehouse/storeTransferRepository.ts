@@ -10,9 +10,108 @@ import {
     type StoreTransferStatus,
 } from '../../../../../shared/types/storeTransfer.js';
 import type { TransferWorkflowMode } from '../../../../../shared/types/transferWorkflow.js';
+import { normalizeConversionFactor } from '../../../../../shared/utils/po-line-uom.js';
+import {
+    canonicalizeEntryUomLabel,
+    isVagueEntryUomLabel,
+    pickEntryUomLabel,
+} from '../../../../../shared/utils/entryUomSsot.js';
 import { productLotRepository } from './productLotRepository.js';
 
 export type DbConn = Pool | PoolClient;
+
+/** Line SELECT with entry UoM label resolved (snapshot → product base UoM → PCS). */
+const TRANSFER_LINE_SELECT_SQL = `
+            SELECT stl.id,
+                    stl.store_transfer_id,
+                    stl.line_number,
+                    stl.product_id,
+                    stl.product_lot_id,
+                    stl.quantity,
+                    stl.quantity_approved,
+                    stl.quantity_dispatched,
+                    stl.quantity_received,
+                    stl.quantity_shortage,
+                    COALESCE(stl.uom_id, p.base_uom_id) AS uom_id,
+                    COALESCE(
+                      NULLIF(TRIM(stl.uom_name), ''),
+                      NULLIF(TRIM(bu.symbol), ''),
+                      NULLIF(TRIM(bu.name), ''),
+                      'PCS'
+                    ) AS uom_name,
+                    COALESCE(NULLIF(stl.conversion_factor, 0), 1) AS conversion_factor,
+                    stl.approval_comment,
+                    stl.dispatch_comment,
+                    stl.receive_comment,
+                    stl.created_at,
+                    stl.updated_at,
+                    p.name AS product_name,
+                    p.sku,
+                    pl.lot_number,
+                    (
+                      SELECT GREATEST(
+                        ib.quantity_on_hand - ib.quantity_reserved - ib.quantity_committed,
+                        0
+                      )
+                      FROM inventory_balances ib
+                      WHERE ib.store_location_id = st.source_store_id
+                        AND ib.product_lot_id = stl.product_lot_id
+                        AND NOT ib.blocked
+                      LIMIT 1
+                    ) AS available_at_source
+             FROM store_transfer_lines stl
+             INNER JOIN store_transfers st ON st.id = stl.store_transfer_id
+             LEFT JOIN products p ON p.id = stl.product_id
+             LEFT JOIN uoms bu ON bu.id = COALESCE(stl.uom_id, p.base_uom_id)
+             LEFT JOIN product_lots pl ON pl.id = stl.product_lot_id
+`;
+
+/**
+ * Fail-closed entry UoM snapshot for transfer lines.
+ * Vague "Base"/"Base UoM" is treated as missing and resolved from product master.
+ */
+async function resolveEntryUomSnapshot(
+    conn: DbConn,
+    productId: string,
+    uomId: string | null | undefined,
+    uomName: string | null | undefined,
+): Promise<{ uomId: string | null; uomName: string }> {
+    const nameHint = isVagueEntryUomLabel(uomName) ? '' : String(uomName).trim();
+    if (uomId && nameHint) {
+        return { uomId, uomName: canonicalizeEntryUomLabel(nameHint) };
+    }
+    const result = await conn.query<{
+        uom_id: string | null;
+        uom_name: string | null;
+        uom_symbol: string | null;
+        product_exists: boolean;
+    }>(
+        `SELECT
+           COALESCE($2::uuid, p.base_uom_id) AS uom_id,
+           u.name AS uom_name,
+           u.symbol AS uom_symbol,
+           TRUE AS product_exists
+         FROM products p
+         LEFT JOIN uoms u ON u.id = COALESCE($2::uuid, p.base_uom_id)
+         WHERE p.id = $1`,
+        [productId, uomId ?? null],
+    );
+    const row = result.rows[0];
+    if (!row) {
+        throw new Error(`Product ${productId} not found for transfer UoM resolution`);
+    }
+    const resolvedName = pickEntryUomLabel(nameHint, row.uom_symbol, row.uom_name);
+    const resolvedId = row.uom_id ?? uomId ?? null;
+    if (!resolvedId && isVagueEntryUomLabel(resolvedName)) {
+        throw new Error(
+            `Product ${productId} has no base UoM configured — cannot create transfer line`,
+        );
+    }
+    return {
+        uomId: resolvedId,
+        uomName: canonicalizeEntryUomLabel(resolvedName),
+    };
+}
 
 export const storeTransferRepository = {
     async generateTransferNumber(conn: DbConn): Promise<string> {
@@ -85,7 +184,14 @@ export const storeTransferRepository = {
     async addLines(
         conn: DbConn,
         transferId: string,
-        lines: Array<{ productId: string; productLotId: string; quantity: number }>,
+        lines: Array<{
+            productId: string;
+            productLotId: string;
+            quantity: number;
+            uomId?: string | null;
+            uomName?: string | null;
+            conversionFactor?: number | string | null;
+        }>,
     ): Promise<StoreTransferLine[]> {
         const inserted: StoreTransferLine[] = [];
         let lineNumber = 1;
@@ -95,12 +201,34 @@ export const storeTransferRepository = {
                 throw new Error(`Invalid product lot ${line.productLotId} for product ${line.productId}`);
             }
 
+            const conversionFactor = Number(normalizeConversionFactor(line.conversionFactor));
+            if (!(line.quantity > 0) || !Number.isFinite(line.quantity)) {
+                throw new Error(`Invalid base quantity for lot ${line.productLotId}`);
+            }
+
+            const snap = await resolveEntryUomSnapshot(
+                conn,
+                line.productId,
+                line.uomId,
+                line.uomName,
+            );
+
             const result = await conn.query<StoreTransferLineDbRow>(
                 `INSERT INTO store_transfer_lines (
-                   store_transfer_id, line_number, product_id, product_lot_id, quantity
-                 ) VALUES ($1, $2, $3, $4, $5)
+                   store_transfer_id, line_number, product_id, product_lot_id, quantity,
+                   uom_id, uom_name, conversion_factor
+                 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
                  RETURNING *`,
-                [transferId, lineNumber++, line.productId, line.productLotId, line.quantity],
+                [
+                    transferId,
+                    lineNumber++,
+                    line.productId,
+                    line.productLotId,
+                    line.quantity,
+                    snap.uomId,
+                    snap.uomName,
+                    conversionFactor,
+                ],
             );
             inserted.push(normalizeStoreTransferLine(result.rows[0]));
         }
@@ -109,34 +237,24 @@ export const storeTransferRepository = {
 
     async getById(conn: DbConn, id: string): Promise<StoreTransfer | null> {
         const header = await conn.query<StoreTransferDbRow>(
-            `SELECT st.*, u.full_name AS created_by_name
+            `SELECT st.*,
+                    cu.full_name AS created_by_name,
+                    au.full_name AS approved_by_name,
+                    du.full_name AS dispatched_by_name,
+                    ru.full_name AS received_by_name
              FROM store_transfers st
-             LEFT JOIN users u ON u.id = st.created_by_id
+             LEFT JOIN users cu ON cu.id = st.created_by_id
+             LEFT JOIN users au ON au.id = st.approved_by_id
+             LEFT JOIN users du ON du.id = st.dispatched_by_id
+             LEFT JOIN users ru ON ru.id = st.received_by_id
              WHERE st.id = $1`,
             [id],
         );
         if (header.rows.length === 0) return null;
 
+        // LEFT JOIN products/lots — never drop lines from the negotiation UI if a lot row is missing.
         const lines = await conn.query<StoreTransferLineDbRow>(
-            `SELECT stl.*,
-                    p.name AS product_name,
-                    p.sku,
-                    pl.lot_number,
-                    (
-                      SELECT GREATEST(
-                        ib.quantity_on_hand - ib.quantity_reserved - ib.quantity_committed,
-                        0
-                      )
-                      FROM inventory_balances ib
-                      WHERE ib.store_location_id = st.source_store_id
-                        AND ib.product_lot_id = stl.product_lot_id
-                        AND NOT ib.blocked
-                      LIMIT 1
-                    ) AS available_at_source
-             FROM store_transfer_lines stl
-             INNER JOIN store_transfers st ON st.id = stl.store_transfer_id
-             INNER JOIN products p ON p.id = stl.product_id
-             INNER JOIN product_lots pl ON pl.id = stl.product_lot_id
+            `${TRANSFER_LINE_SELECT_SQL}
              WHERE stl.store_transfer_id = $1
              ORDER BY stl.line_number ASC`,
             [id],
@@ -151,7 +269,10 @@ export const storeTransferRepository = {
     async getByIdForUpdate(conn: PoolClient, id: string): Promise<StoreTransfer | null> {
         const header = await conn.query<StoreTransferDbRow>(
             `SELECT st.*,
-                    (SELECT u.full_name FROM users u WHERE u.id = st.created_by_id) AS created_by_name
+                    (SELECT u.full_name FROM users u WHERE u.id = st.created_by_id) AS created_by_name,
+                    (SELECT u.full_name FROM users u WHERE u.id = st.approved_by_id) AS approved_by_name,
+                    (SELECT u.full_name FROM users u WHERE u.id = st.dispatched_by_id) AS dispatched_by_name,
+                    (SELECT u.full_name FROM users u WHERE u.id = st.received_by_id) AS received_by_name
              FROM store_transfers st
              WHERE st.id = $1 FOR UPDATE`,
             [id],
@@ -159,25 +280,7 @@ export const storeTransferRepository = {
         if (header.rows.length === 0) return null;
 
         const lines = await conn.query<StoreTransferLineDbRow>(
-            `SELECT stl.*,
-                    p.name AS product_name,
-                    p.sku,
-                    pl.lot_number,
-                    (
-                      SELECT GREATEST(
-                        ib.quantity_on_hand - ib.quantity_reserved - ib.quantity_committed,
-                        0
-                      )
-                      FROM inventory_balances ib
-                      WHERE ib.store_location_id = st.source_store_id
-                        AND ib.product_lot_id = stl.product_lot_id
-                        AND NOT ib.blocked
-                      LIMIT 1
-                    ) AS available_at_source
-             FROM store_transfer_lines stl
-             INNER JOIN store_transfers st ON st.id = stl.store_transfer_id
-             INNER JOIN products p ON p.id = stl.product_id
-             INNER JOIN product_lots pl ON pl.id = stl.product_lot_id
+            `${TRANSFER_LINE_SELECT_SQL}
              WHERE stl.store_transfer_id = $1
              ORDER BY stl.line_number ASC`,
             [id],
@@ -269,13 +372,16 @@ export const storeTransferRepository = {
             workflow_mode: string;
             permission_used: string | null;
             user_id: string | null;
+            user_name: string | null;
             user_role: string | null;
             payload: Record<string, unknown>;
             created_at: string;
         }>(
-            `SELECT * FROM store_transfer_audit_events
-             WHERE store_transfer_id = $1
-             ORDER BY created_at ASC`,
+            `SELECT e.*, u.full_name AS user_name
+             FROM store_transfer_audit_events e
+             LEFT JOIN users u ON u.id = e.user_id
+             WHERE e.store_transfer_id = $1
+             ORDER BY e.created_at ASC, e.id ASC`,
             [transferId],
         );
         return result.rows.map((row) => ({
@@ -285,6 +391,7 @@ export const storeTransferRepository = {
             workflowMode: row.workflow_mode as TransferWorkflowMode,
             permissionUsed: row.permission_used,
             userId: row.user_id,
+            userName: row.user_name,
             userRole: row.user_role,
             payload: row.payload ?? {},
             createdAt: row.created_at,
@@ -353,12 +460,21 @@ export const storeTransferRepository = {
         );
     },
 
-    async listTransfers(conn: DbConn, limit = 50): Promise<StoreTransfer[]> {
+    async listTransfers(conn: DbConn, limit = 200): Promise<StoreTransfer[]> {
         const result = await conn.query<StoreTransferDbRow>(
-            `SELECT * FROM store_transfers
-             ORDER BY created_at DESC
+            `SELECT st.*,
+                    cu.full_name AS created_by_name,
+                    au.full_name AS approved_by_name,
+                    du.full_name AS dispatched_by_name,
+                    ru.full_name AS received_by_name
+             FROM store_transfers st
+             LEFT JOIN users cu ON cu.id = st.created_by_id
+             LEFT JOIN users au ON au.id = st.approved_by_id
+             LEFT JOIN users du ON du.id = st.dispatched_by_id
+             LEFT JOIN users ru ON ru.id = st.received_by_id
+             ORDER BY st.created_at DESC
              LIMIT $1`,
-            [limit],
+            [Math.min(Math.max(limit, 1), 500)],
         );
         return result.rows.map(normalizeStoreTransfer);
     },

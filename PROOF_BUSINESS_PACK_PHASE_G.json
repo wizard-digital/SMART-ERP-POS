@@ -1,0 +1,77 @@
+{
+  "feature": "BUSINESS_PACK_PHASE_G",
+  "provenAt": "2026-12-03T04:59:59.477Z",
+  "contract": "business_pack DEFAULT RETAIL_POS; three packs (Retail/Restaurant/Distribution); provision applies L2/L3 flags + history; Multistore bootstrap when pack requires; plan feature gate; platform UI picker; Settings remain overridable",
+  "gates": [
+    {
+      "id": "SQL_DEFAULT_RETAIL_POS",
+      "ok": true,
+      "detail": "651 business_pack DEFAULT RETAIL_POS"
+    },
+    {
+      "id": "SCHEMA_VERSION_651",
+      "ok": true,
+      "detail": "CURRENT_SCHEMA_VERSION >= 651"
+    },
+    {
+      "id": "POSTCONDITION",
+      "ok": true,
+      "detail": "migration postcondition registered"
+    },
+    {
+      "id": "DRIFT_ANCHOR",
+      "ok": true,
+      "detail": "tenant migration drift asserts 651"
+    },
+    {
+      "id": "DEFAULT_RETAIL_POS",
+      "ok": true,
+      "detail": "default RETAIL_POS with engines off"
+    },
+    {
+      "id": "RESTAURANT_PACK",
+      "ok": true,
+      "detail": "RESTAURANT pack enables restaurant mode only"
+    },
+    {
+      "id": "DISTRIBUTION_PACK",
+      "ok": true,
+      "detail": "DISTRIBUTION: multistore + requisition + internal issue; no restaurant"
+    },
+    {
+      "id": "CATALOG_THREE",
+      "ok": true,
+      "detail": "three packs exported from capabilities index"
+    },
+    {
+      "id": "PLAN_GATE",
+      "ok": true,
+      "detail": "Distribution blocked on FREE; allowed when plan has inventory"
+    },
+    {
+      "id": "TYPES_REPO",
+      "ok": true,
+      "detail": "DTO + CreateTenant + PATCH column"
+    },
+    {
+      "id": "PROVISION_APPLY",
+      "ok": true,
+      "detail": "provision validates plan, applies pack settings, Multistore bootstrap"
+    },
+    {
+      "id": "NO_SECOND_ENGINE",
+      "ok": true,
+      "detail": "packs set flags only — no parallel stock/GL path"
+    },
+    {
+      "id": "PLATFORM_UI",
+      "ok": true,
+      "detail": "platform Create Tenant pack picker"
+    }
+  ],
+  "summary": {
+    "total": 13,
+    "passed": 13,
+    "failed": 0
+  }
+}

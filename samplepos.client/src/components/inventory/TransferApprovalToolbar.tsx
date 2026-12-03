@@ -1,8 +1,11 @@
 import { Button } from '@/components/ui/button';
-import type { TransferWorkflowCapabilities } from '../../../../shared/types/transferWorkflow';
 
+/**
+ * Approve-stage bulk qty helpers only.
+ * Finalize CTAs live in the drawer footer (one primary: Generate transfer).
+ * Complete-immediately override is footer-only + confirm — never a twin primary.
+ */
 export interface TransferApprovalToolbarProps {
-  capabilities: TransferWorkflowCapabilities | null | undefined;
   isPending: boolean;
   canSaveDraft: boolean;
   onApproveAll: () => void;
@@ -10,12 +13,9 @@ export interface TransferApprovalToolbarProps {
   onRejectAll: () => void;
   onCancelRequest: () => void;
   onSaveDraft: () => void;
-  onGenerateTransfer: () => void;
-  onCompleteTransfer: () => void;
 }
 
 export function TransferApprovalToolbar({
-  capabilities,
   isPending,
   canSaveDraft,
   onApproveAll,
@@ -23,16 +23,15 @@ export function TransferApprovalToolbar({
   onRejectAll,
   onCancelRequest,
   onSaveDraft,
-  onGenerateTransfer,
-  onCompleteTransfer,
 }: TransferApprovalToolbarProps) {
-  const showOverride = !!capabilities?.canOverride;
-
   return (
-    <div className="sticky top-[7.5rem] z-10 -mx-1 px-1 py-3 bg-slate-50/95 backdrop-blur-sm border-y border-slate-200">
+    <div
+      className="relative z-0 -mx-1 px-1 py-3 bg-slate-50 border-y border-slate-200"
+      data-approval-bulk-actions="true"
+    >
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <p className="text-xs font-medium uppercase tracking-wide text-gray-500">
-          Bulk actions
+          Bulk quantity actions
         </p>
         <div className="flex flex-wrap gap-2">
           <Button
@@ -41,8 +40,9 @@ export function TransferApprovalToolbar({
             variant="outline"
             disabled={isPending}
             onClick={onApproveAll}
+            data-set-full-qty="true"
           >
-            Approve all
+            Set full qty
           </Button>
           <Button
             type="button"
@@ -50,8 +50,9 @@ export function TransferApprovalToolbar({
             variant="outline"
             disabled={isPending}
             onClick={onApproveAvailable}
+            data-set-available-qty="true"
           >
-            Approve available
+            Set available
           </Button>
           <Button
             type="button"
@@ -85,35 +86,13 @@ export function TransferApprovalToolbar({
               Save draft
             </Button>
           )}
-          {!showOverride && (
-            <Button type="button" size="sm" disabled={isPending} onClick={onGenerateTransfer}>
-              Generate transfer
-            </Button>
-          )}
-          {showOverride && (
-            <Button
-              type="button"
-              size="sm"
-              className="bg-amber-600 hover:bg-amber-700"
-              disabled={isPending}
-              onClick={onCompleteTransfer}
-            >
-              Complete transfer
-            </Button>
-          )}
         </div>
       </div>
-      {showOverride && (
-        <p className="mt-2 text-xs text-amber-800">
-          Override: completes approval, dispatch, and receipt in one action with full audit trail.
-        </p>
-      )}
-      {!showOverride && (
-        <p className="mt-2 text-xs text-gray-500">
-          Save draft keeps the request in review. Generate transfer finalizes approval and opens
-          dispatch.
-        </p>
-      )}
+      <p className="mt-2 text-xs text-gray-500">
+        Edit Approved Qty per line (zero rejects that line). These buttons only fill quantities —
+        use <span className="font-medium text-gray-700">Generate transfer</span> below to finalize
+        approval, then dispatch and receive in stages.
+      </p>
     </div>
   );
 }

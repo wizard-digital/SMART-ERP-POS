@@ -19,12 +19,18 @@ const tenantPool = { id: 'tenant' } as unknown as Pool;
 const platformPool = { id: 'platform' } as unknown as Pool;
 
 const mockIsRestaurant = jest.fn<MockFn>();
+const mockStoreIssueAccess = jest.fn<MockFn>();
 const mockTableExists = jest.fn<MockFn>().mockResolvedValue(true);
 
 jest.unstable_mockModule('../../db/pool.js', () => ({ pool: platformPool }));
 
 jest.unstable_mockModule('../restaurant/restaurantSettings.js', () => ({
   isRestaurantModeEnabled: mockIsRestaurant,
+}));
+
+jest.unstable_mockModule('./internalIssueSettings.js', () => ({
+  isStoreIssueTenantAccessEnabled: mockStoreIssueAccess,
+  isInternalIssueEngineFlagOn: jest.fn<MockFn>().mockResolvedValue(false),
 }));
 
 jest.unstable_mockModule('./storeIssueRepository.js', () => ({
@@ -45,15 +51,15 @@ describe('store issue enabled uses tenant pool', () => {
   });
 
   it('isEnabled is true on the tenant when restaurant is on there, even if platform is off', async () => {
-    mockIsRestaurant.mockImplementation(async (conn: unknown) => conn === tenantPool);
+    mockStoreIssueAccess.mockImplementation(async (conn: unknown) => conn === tenantPool);
 
     const onTenant = await storeIssueService.isEnabled(tenantPool);
     const onPlatform = await storeIssueService.isEnabled(platformPool);
 
     expect(onTenant).toBe(true);
     expect(onPlatform).toBe(false);
-    expect(mockIsRestaurant).toHaveBeenCalledWith(tenantPool);
-    expect(mockIsRestaurant).toHaveBeenCalledWith(platformPool);
+    expect(mockStoreIssueAccess).toHaveBeenCalledWith(tenantPool);
+    expect(mockStoreIssueAccess).toHaveBeenCalledWith(platformPool);
 
     const payload = {
       title: 'PROOF_STORE_ISSUE_TENANT_POOL_ENABLED',

@@ -1,0 +1,67 @@
+{
+  "feature": "INTERNAL_SUPPLY_WORKBENCH_PHASE_H",
+  "provenAt": "2026-12-03T04:59:56.423Z",
+  "contract": "One Internal Supply desk (Requests|Fulfill|Issue); AdaptiveRowActions on fulfill; Store Network collapses Requisitions+Approvals; More Store Issue de-duped; same Multistore + 5150 engines; legacy routes redirect",
+  "gates": [
+    {
+      "id": "SSOT_ROUTES",
+      "ok": true,
+      "detail": "workbench routes + no second engine"
+    },
+    {
+      "id": "AREA_RESOLVE",
+      "ok": true,
+      "detail": "area resolver maps sections"
+    },
+    {
+      "id": "ABSORBED_NAV",
+      "ok": true,
+      "detail": "requisitions + approvals + store-issue absorbed ids"
+    },
+    {
+      "id": "WORKBENCH_CHROME",
+      "ok": true,
+      "detail": "Receiving-style one desk chrome"
+    },
+    {
+      "id": "APP_NESTED",
+      "ok": true,
+      "detail": "App nests requests/fulfill/issue under workbench"
+    },
+    {
+      "id": "LEGACY_REDIRECT",
+      "ok": true,
+      "detail": "legacy requisitions/approvals redirect into workbench"
+    },
+    {
+      "id": "FULFILL_ROW_ACTIONS",
+      "ok": true,
+      "detail": "Fulfill uses AdaptiveRowActions (one Actions menu)"
+    },
+    {
+      "id": "NAV_ONE_TAB",
+      "ok": true,
+      "detail": "Store Network shows Internal supply; hides absorbed tabs"
+    },
+    {
+      "id": "NO_DUPLICATE_MORE_ISSUE",
+      "ok": true,
+      "detail": "More → Store Issue hidden when workbench owns Issue"
+    },
+    {
+      "id": "ISSUE_EMBEDDED",
+      "ok": true,
+      "detail": "Issue embeds same Store Issue page; no parallel GL path"
+    },
+    {
+      "id": "SAME_ENGINES",
+      "ok": true,
+      "detail": "gates on existing engines only"
+    }
+  ],
+  "summary": {
+    "total": 11,
+    "passed": 11,
+    "failed": 0
+  }
+}

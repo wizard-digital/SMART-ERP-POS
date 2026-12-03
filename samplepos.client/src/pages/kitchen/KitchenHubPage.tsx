@@ -11,6 +11,10 @@ import { api } from '../../utils/api';
 import { useCanAccess } from '../../authorization/useAuthorization';
 import { toast } from 'react-hot-toast';
 import { toastApiError } from '../../utils/errorHandler';
+import { useMultistoreEnabled } from '../../hooks/useMultistore';
+import { useRequisitionEngineEnabled } from '../../hooks/useRequisitionEngineEnabled';
+import { useInternalIssueEngineEnabled } from '../../hooks/useInternalIssueEngineEnabled';
+import { resolveStoreIssuePath } from '@shared/domain/internalSupplyWorkbenchSsot';
 
 type OpsBoard = {
   serviceDate: string;
@@ -67,6 +71,15 @@ export default function KitchenHubPage() {
   const queryClient = useQueryClient();
   const canRead = useCanAccess(undefined, ['kitchen.production.read']);
   const canPost = useCanAccess(undefined, ['kitchen.production.post']);
+  const { isMultistoreEnabled } = useMultistoreEnabled();
+  const { data: requisitionEngineEnabled = false } = useRequisitionEngineEnabled();
+  const { data: internalIssueEnabled = false } = useInternalIssueEngineEnabled();
+  const storeIssuePath = resolveStoreIssuePath({
+    isMultistoreEnabled,
+    requisitionEngineEnabled,
+    restaurantEnabled: true,
+    internalIssueEngineEnabled: internalIssueEnabled,
+  });
 
   const [outputProductId, setOutputProductId] = useState('');
   const [outputQty, setOutputQty] = useState('10');
@@ -278,7 +291,7 @@ export default function KitchenHubPage() {
           </p>
           <p className="mt-3 text-stone-600">
             To consume store goods without recipes or production batches, use{' '}
-            <Link to="/kitchen/store-issues" className="font-medium text-amber-900 underline">
+            <Link to={storeIssuePath} className="font-medium text-amber-900 underline">
               Store Issue to Expense
             </Link>
             .
@@ -315,7 +328,7 @@ export default function KitchenHubPage() {
               Business day <span className="font-medium text-stone-800">{board?.serviceDate || '…'}</span>
             </p>
             <Link
-              to="/kitchen/store-issues"
+              to={storeIssuePath}
               className="text-sm font-medium text-amber-900 underline-offset-2 hover:underline"
             >
               Store issue to expense
@@ -642,7 +655,7 @@ export default function KitchenHubPage() {
           <Link to="/kitchen/waste" className="text-amber-900 underline-offset-2 hover:underline">
             Waste drafts
           </Link>
-          <Link to="/kitchen/store-issues" className="text-amber-900 underline-offset-2 hover:underline">
+          <Link to={storeIssuePath} className="text-amber-900 underline-offset-2 hover:underline">
             Store issue to expense
           </Link>
           <Link to="/kitchen/analytics" className="text-amber-900 underline-offset-2 hover:underline">

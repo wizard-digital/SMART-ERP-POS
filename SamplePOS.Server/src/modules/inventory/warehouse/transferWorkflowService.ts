@@ -77,6 +77,17 @@ export function policyRequiresApproval(ctx: Omit<TransferWorkflowContext, 'dto'>
 export function resolveCreateWorkflowMode(ctx: TransferWorkflowContext): TransferWorkflowMode {
     const permissions = expandLegacyTransferPermissions(ctx.permissions);
 
+    // Requisition bridge: never allow immediate stock movement on this create path.
+    if (ctx.dto.forceWorkflowMode === 'REQUEST') {
+        if (
+            !hasPermission(permissions, TRANSFER_PERMISSION_KEYS.REQUEST) &&
+            !hasPermission(permissions, TRANSFER_PERMISSION_KEYS.APPROVE)
+        ) {
+            throw new Error('Insufficient permissions to create a requisition (REQUEST transfer)');
+        }
+        return 'REQUEST';
+    }
+
     if (
         ctx.dto.overrideReason?.trim() &&
         hasPermission(permissions, TRANSFER_PERMISSION_KEYS.OVERRIDE)

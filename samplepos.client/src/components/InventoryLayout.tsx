@@ -7,6 +7,8 @@ import Layout from './Layout';
 import { useOfflineContext } from '../contexts/OfflineContext';
 
 import { useMultistoreEnabled } from '../hooks/useMultistore';
+import { useRequisitionEngineEnabled } from '../hooks/useRequisitionEngineEnabled';
+import { useInternalIssueEngineEnabled } from '../hooks/useInternalIssueEngineEnabled';
 
 import { useAuth } from '../hooks/useAuth';
 
@@ -95,6 +97,8 @@ export default function InventoryLayout({ children }: InventoryLayoutProps) {
   const { restaurantEnabled, isReady } = useRestaurantModeForRouting();
 
   const { isMultistoreEnabled } = useMultistoreEnabled();
+  const { data: requisitionEngineEnabled = false } = useRequisitionEngineEnabled();
+  const { data: internalIssueEngineEnabled = false } = useInternalIssueEngineEnabled();
 
   const [moreOpen, setMoreOpen] = useState(false);
 
@@ -106,11 +110,20 @@ export default function InventoryLayout({ children }: InventoryLayoutProps) {
         filterInventoryNavByTenantFlags(INVENTORY_PRIMARY_NAV, {
           isMultistoreEnabled,
           restaurantEnabled: !!restaurantEnabled,
+          requisitionEngineEnabled,
+          internalIssueEngineEnabled,
         }),
         permissions,
         user?.role,
       ),
-    [isMultistoreEnabled, restaurantEnabled, permissions, user?.role],
+    [
+      isMultistoreEnabled,
+      restaurantEnabled,
+      requisitionEngineEnabled,
+      internalIssueEngineEnabled,
+      permissions,
+      user?.role,
+    ],
   );
 
   const staticMoreTabs = useMemo(
@@ -119,11 +132,20 @@ export default function InventoryLayout({ children }: InventoryLayoutProps) {
         filterInventoryNavByTenantFlags(INVENTORY_MORE_NAV, {
           isMultistoreEnabled,
           restaurantEnabled: !!restaurantEnabled,
+          requisitionEngineEnabled,
+          internalIssueEngineEnabled,
         }),
         permissions,
         user?.role,
       ),
-    [isMultistoreEnabled, restaurantEnabled, permissions, user?.role],
+    [
+      isMultistoreEnabled,
+      restaurantEnabled,
+      requisitionEngineEnabled,
+      internalIssueEngineEnabled,
+      permissions,
+      user?.role,
+    ],
   );
 
   const activePrimaryIndex = useMemo(

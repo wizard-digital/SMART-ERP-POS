@@ -1,0 +1,37 @@
+{
+  "suite": "INTERNAL_SUPPLY_SSOT_NO_DUPLICATE",
+  "passed": true,
+  "gates": [
+    {
+      "id": "REQUISITION_FLAG_ONLY",
+      "ok": true,
+      "detail": "Client/server requisitions API is flag/status only; writes = store-transfers"
+    },
+    {
+      "id": "STORE_ISSUE_CLIENT_SSOT",
+      "ok": true,
+      "detail": "Store Issue UI + client use api.storeIssues only (no kitchenProduction aliases)"
+    },
+    {
+      "id": "LEGACY_REQUISITIONS_REDIRECT",
+      "ok": true,
+      "detail": "Legacy /inventory/requisitions is Navigate-only into Internal Supply"
+    },
+    {
+      "id": "ISSUE_PATH_HELPER",
+      "ok": true,
+      "detail": "resolveStoreIssuePath prefers Internal Supply Issue when live"
+    },
+    {
+      "id": "NOTIFY_FULFILL_DESK",
+      "ok": true,
+      "detail": "Transfer notifications deep-link to Internal Supply Fulfill"
+    },
+    {
+      "id": "STATUS_OPEN_SSOT",
+      "ok": true,
+      "detail": "Status/OPEN helpers + warehouse RBAC use one SSOT"
+    }
+  ],
+  "generatedAt": "2026-12-03T04:59:59.023Z"
+}

@@ -1,0 +1,47 @@
+{
+  "suite": "TRANSFER_APPROVAL_QTY_MANAGE",
+  "passed": true,
+  "gates": [
+    {
+      "id": "TOOLBAR_QTY_ONLY",
+      "ok": true,
+      "detail": "Bulk toolbar is qty helpers only — no finalize CTAs"
+    },
+    {
+      "id": "SET_QTY_NOT_APPROVE_LABEL",
+      "ok": true,
+      "detail": "Bulk qty buttons are not labeled as Approve"
+    },
+    {
+      "id": "FOOTER_GENERATE_PRIMARY",
+      "ok": true,
+      "detail": "Footer exposes single primary Generate transfer"
+    },
+    {
+      "id": "OVERRIDE_SECONDARY_CONFIRM",
+      "ok": true,
+      "detail": "Complete immediately is footer override with confirm, not twin primary"
+    },
+    {
+      "id": "NO_DUPLICATE_GENERATE_IN_TOOLBAR",
+      "ok": true,
+      "detail": "Generate transfer CTA appears once (footer only)"
+    },
+    {
+      "id": "DRAFT_BADGE_NOT_APPROVED",
+      "ok": true,
+      "detail": "DRAFT approve stage shows Full qty / Partial / Reject — not Approved"
+    },
+    {
+      "id": "QTY_INPUT",
+      "ok": true,
+      "detail": "Approved Qty input is editable per line"
+    },
+    {
+      "id": "SET_FULL_NOT_FAKE_APPROVE",
+      "ok": true,
+      "detail": "Row action sets full qty locally; finalize via Generate transfer"
+    }
+  ],
+  "generatedAt": "2026-12-02T04:45:48.918Z"
+}

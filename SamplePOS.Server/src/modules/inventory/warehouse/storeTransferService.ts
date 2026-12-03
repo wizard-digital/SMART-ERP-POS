@@ -12,6 +12,8 @@ import { storeTransferRepository } from './storeTransferRepository.js';
 
 import { warehouseInventoryRepository } from './warehouseInventoryRepository.js';
 
+import { recordMovement } from '../../stock-movements/stockMovementRepository.js';
+
 import type { CreateStoreTransferDto, StoreTransfer, ApproveTransferDto, DispatchTransferDto, ReceiveTransferDto, CancelTransferDto } from '../../../../../shared/types/storeTransfer.js';
 
 import { productLotRepository } from './productLotRepository.js';
@@ -37,8 +39,6 @@ import { TRANSFER_PERMISSION_KEYS } from '../../../../../shared/types/transferWo
 import { transferAssortmentService } from './transferAssortmentService.js';
 import { assertWarehouseLayerConsistentForProducts } from '../../../services/warehouseInventoryCoupling.js';
 import { publishNotificationEvent } from '../../notifications/notificationPublisher.js';
-import { recordMovement } from '../../stock-movements/stockMovementRepository.js';
-import { syncLotStatusAfterQuarantine } from '../../loss-quarantine/quarantineLotStatus.js';
 import {
     deriveStatusAfterApproval,
     deriveStatusAfterDispatch,
@@ -58,6 +58,75 @@ export interface TransferActorContext {
 
 }
 
+
+
+async function recordTransferLegMovement(
+
+    client: PoolClient,
+
+    params: {
+
+        leg: 'DISPATCH' | 'RECEIVE';
+
+        transfer: { id: string; transferNumber: string };
+
+        productId: string;
+
+        productLotId: string;
+
+        quantity: number;
+
+        fromStoreId: string;
+
+        toStoreId: string;
+
+        userId?: string;
+
+    },
+
+): Promise<void> {
+
+    const lot = await productLotRepository.getById(client, params.productLotId);
+
+    const fromStore = await storeLocationRepository.getById(client, params.fromStoreId);
+
+    const toStore = await storeLocationRepository.getById(client, params.toStoreId);
+
+    const fromCode = fromStore?.code ?? params.fromStoreId;
+
+    const toCode = toStore?.code ?? params.toStoreId;
+
+    const movementType = params.leg === 'DISPATCH' ? 'TRANSFER_OUT' : 'TRANSFER_IN';
+
+    const stage = params.leg === 'DISPATCH' ? 'dispatch' : 'receive';
+
+    await recordMovement(client, {
+
+        productId: params.productId,
+
+        batchId: lot?.inventoryBatchId ?? null,
+
+        movementType,
+
+        quantity: params.quantity,
+
+        unitCost: lot?.costPrice ?? null,
+
+        referenceType: 'STORE_TRANSFER',
+
+        referenceId: params.transfer.id,
+
+        notes: `Store transfer ${params.transfer.transferNumber} ${stage} [${fromCode}→${toCode}]`,
+
+        createdBy: params.userId ?? null,
+
+        economicEvent: 'STORE_TRANSFER',
+
+        postsGl: false,
+
+    });
+
+}
 
 
 async function estimateTransferTotals(
@@ -103,18 +172,6 @@ async function estimateTransferTotals(
 }
 
 
-
-async function ensureDamageStore(client: PoolClient) {
-    let store = await storeLocationRepository.getStoreByType(client, 'DAMAGE');
-    if (!store) {
-        store = await storeLocationRepository.upsertByCode(client, {
-            code: 'DAMAGE',
-            name: 'Damaged Quarantine',
-            storeType: 'DAMAGE',
-        });
-    }
-    return store;
-}
 
 async function logTransferEvent(
 
@@ -310,6 +367,12 @@ export const storeTransferService = {
 
                 quantity: number;
 
+                uomId?: string | null;
+
+                uomName?: string | null;
+
+                conversionFactor?: number | string | null;
+
             }> = [];
 
             for (const line of dto.lines) {
@@ -329,6 +392,12 @@ export const storeTransferService = {
                     productLotId: line.productLotId,
 
                     quantity: line.quantity,
+
+                    uomId: line.uomId ?? null,
+
+                    uomName: line.uomName ?? null,
+
+                    conversionFactor: line.conversionFactor ?? 1,
 
                 });
 
@@ -566,7 +635,14 @@ export const storeTransferService = {
 
             dto: CreateStoreTransferDto;
 
-            resolvedLines: Array<{ productId: string; productLotId: string; quantity: number }>;
+            resolvedLines: Array<{
+                productId: string;
+                productLotId: string;
+                quantity: number;
+                uomId?: string | null;
+                uomName?: string | null;
+                conversionFactor?: number | string | null;
+            }>;
 
             workflowMode: 'DIRECT' | 'EMERGENCY_OVERRIDE';
 
@@ -708,6 +784,26 @@ export const storeTransferService = {
 
             });
 
+            await recordTransferLegMovement(client, {
+
+                leg: 'DISPATCH',
+
+                transfer: { id: transfer.id, transferNumber: transfer.transferNumber },
+
+                productId: line.productId,
+
+                productLotId: line.productLotId,
+
+                quantity: line.quantity,
+
+                fromStoreId: main.id,
+
+                toStoreId: transit.id,
+
+                userId: actor.userId,
+
+            });
+
             await storeTransferRepository.markLineDispatched(client, line.id, line.quantity);
 
         }
@@ -757,6 +853,26 @@ export const storeTransferService = {
                 quantity: qtyToReceive,
 
                 trackTransferMetrics: true,
+
+            });
+
+            await recordTransferLegMovement(client, {
+
+                leg: 'RECEIVE',
+
+                transfer: { id: transfer.id, transferNumber: transfer.transferNumber },
+
+                productId: line.productId,
+
+                productLotId: line.productLotId,
+
+                quantity: qtyToReceive,
+
+                fromStoreId: transit.id,
+
+                toStoreId: destStore.id,
+
+                userId: actor.userId,
 
             });
 
@@ -1168,7 +1284,12 @@ export const storeTransferService = {
 
             }
 
-
+            if (!transfer.lines?.length) {
+                throw new ValidationError('Transfer has no lines — cannot dispatch');
+            }
+            if (!transfer.lines.some((l) => remainingToDispatch(l) > 0.0001)) {
+                throw new ValidationError('Nothing left to dispatch on this transfer');
+            }
 
             const lineInputs = new Map(
 
@@ -1241,6 +1362,26 @@ export const storeTransferService = {
                     quantity: qtyToMove,
 
                     trackTransferMetrics: true,
+
+                });
+
+                await recordTransferLegMovement(client, {
+
+                    leg: 'DISPATCH',
+
+                    transfer: { id: transfer.id, transferNumber: transfer.transferNumber },
+
+                    productId: line.productId,
+
+                    productLotId: line.productLotId,
+
+                    quantity: qtyToMove,
+
+                    fromStoreId: transfer.sourceStoreId,
+
+                    toStoreId: transfer.transitStoreId,
+
+                    userId: actor.userId,
 
                 });
 
@@ -1386,10 +1527,9 @@ export const storeTransferService = {
 
 
 
-                const shortageDelta = inTransit - qtyToReceive;
-
-
-
+                // Partial receive leaves the remainder in TRANSIT for a later receive.
+                // Never auto-quarantine under-receive to DAMAGE — that made PARTIALLY_RECEIVED
+                // lie (status said more to receive, but transit was emptied).
                 await warehouseInventoryRepository.moveLotQuantityBetweenStores(client, {
 
                     fromStoreId: transfer.transitStoreId,
@@ -1406,50 +1546,25 @@ export const storeTransferService = {
 
                 });
 
+                await recordTransferLegMovement(client, {
 
+                    leg: 'RECEIVE',
 
-                if (shortageDelta > 0.0001) {
+                    transfer: { id: transfer.id, transferNumber: transfer.transferNumber },
 
-                    const damageStore = await ensureDamageStore(client);
+                    productId: line.productId,
 
-                    await warehouseInventoryRepository.moveLotQuantityBetweenStores(client, {
+                    productLotId: line.productLotId,
 
-                        fromStoreId: transfer.transitStoreId,
+                    quantity: qtyToReceive,
 
-                        toStoreId: damageStore.id,
+                    fromStoreId: transfer.transitStoreId,
 
-                        productId: line.productId,
+                    toStoreId: transfer.destinationStoreId,
 
-                        productLotId: line.productLotId,
+                    userId: actor.userId,
 
-                        quantity: shortageDelta,
-
-                    });
-
-                    const lot = await productLotRepository.getById(client, line.productLotId);
-                    const batchId = lot?.inventoryBatchId ?? null;
-                    await recordMovement(client, {
-                        productId: line.productId,
-                        batchId,
-                        movementType: 'DAMAGE',
-                        quantity: shortageDelta,
-                        referenceType: 'STORE_TRANSFER',
-                        referenceId: transfer.id,
-                        notes: `Transfer receive shortage → ${damageStore.code} (quarantine)`,
-                        createdBy: actor.userId ?? transfer.createdById ?? transfer.id,
-                        economicEvent: 'QUARANTINE_TRANSFER',
-                        postsGl: false,
-                    });
-                    if (batchId) {
-                        await syncLotStatusAfterQuarantine(client, {
-                            inventoryBatchId: batchId,
-                            productLotId: line.productLotId,
-                            quarantineKind: 'DAMAGE',
-                            userId: actor.userId ?? transfer.createdById ?? transfer.id,
-                        });
-                    }
-
-                }
+                });
 
 
 
@@ -1457,7 +1572,7 @@ export const storeTransferService = {
 
                     receiveComment: input?.comment,
 
-                    shortageDelta,
+                    shortageDelta: 0,
 
                 });
 

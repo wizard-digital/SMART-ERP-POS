@@ -5,6 +5,7 @@ import {
   deriveStatusAfterReceive,
   effectiveApprovedQty,
   remainingToDispatch,
+  summarizeTransferLineStatus,
 } from '../../../shared/utils/transferNegotiation.ts';
 
 describe('transferNegotiation', () => {
@@ -49,5 +50,35 @@ describe('transferNegotiation', () => {
       },
     ];
     expect(deriveStatusAfterReceive(lines)).toBe('PARTIALLY_RECEIVED');
+  });
+
+  it('does not mark RECEIVED when under-dispatched qty is fully received (PKT conversion scar)', () => {
+    // Approved 10 base (1 PKT), only 1 base dispatched+received — still open.
+    const lines = [
+      {
+        quantity: 10,
+        quantityApproved: 10,
+        quantityDispatched: 1,
+        quantityReceived: 1,
+      },
+    ];
+    expect(deriveStatusAfterReceive(lines)).toBe('PARTIALLY_DISPATCHED');
+    expect(summarizeTransferLineStatus(lines[0])).toEqual({
+      tone: 'PARTIAL',
+      label: 'Partial dispatch',
+    });
+  });
+
+  it('marks RECEIVED only when approved qty is fully dispatched and received', () => {
+    const lines = [
+      {
+        quantity: 10,
+        quantityApproved: 10,
+        quantityDispatched: 10,
+        quantityReceived: 10,
+      },
+    ];
+    expect(deriveStatusAfterReceive(lines)).toBe('RECEIVED');
+    expect(summarizeTransferLineStatus(lines[0]).label).toBe('Complete');
   });
 });

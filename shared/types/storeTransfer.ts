@@ -34,13 +34,18 @@ export interface StoreTransferLine {
     lineNumber: number;
     productId: string;
     productLotId: string;
-    /** Qty requested by destination */
+    /** Qty requested by destination — always BASE inventory units */
     quantity: number;
-    /** Qty approved by supplying warehouse (null until approved) */
+    /** Qty approved by supplying warehouse (null until approved) — BASE */
     quantityApproved: number | null;
     quantityDispatched: number;
     quantityReceived: number;
     quantityShortage: number;
+    /** Unit of entry at request (BOX/CARTON/PACK/PCS…). Stock qtys stay base. */
+    uomId?: string | null;
+    uomName?: string | null;
+    /** Display qty × conversionFactor = base qty */
+    conversionFactor?: string | null;
     approvalComment?: string | null;
     dispatchComment?: string | null;
     receiveComment?: string | null;
@@ -64,6 +69,9 @@ export interface StoreTransferLineDbRow {
     quantity_dispatched: string;
     quantity_received: string;
     quantity_shortage: string;
+    uom_id?: string | null;
+    uom_name?: string | null;
+    conversion_factor?: string | null;
     approval_comment: string | null;
     dispatch_comment: string | null;
     receive_comment: string | null;
@@ -91,8 +99,11 @@ export interface StoreTransfer {
     createdById?: string | null;
     createdByName?: string | null;
     approvedById?: string | null;
+    approvedByName?: string | null;
     dispatchedById?: string | null;
+    dispatchedByName?: string | null;
     receivedById?: string | null;
+    receivedByName?: string | null;
     executedById?: string | null;
     createdAt: string;
     approvedAt?: string | null;
@@ -112,6 +123,8 @@ export interface StoreTransferAuditEvent {
     workflowMode: TransferWorkflowMode;
     permissionUsed?: string | null;
     userId?: string | null;
+    /** Joined from users.full_name when listing audit */
+    userName?: string | null;
     userRole?: string | null;
     payload: Record<string, unknown>;
     createdAt: string;
@@ -133,8 +146,11 @@ export interface StoreTransferDbRow {
     created_by_id?: string | null;
     created_by_name?: string | null;
     approved_by_id?: string | null;
+    approved_by_name?: string | null;
     dispatched_by_id?: string | null;
+    dispatched_by_name?: string | null;
     received_by_id?: string | null;
+    received_by_name?: string | null;
     executed_by_id?: string | null;
     created_at: string;
     approved_at?: string | null;
@@ -147,7 +163,12 @@ export interface StoreTransferDbRow {
 
 export interface CreateStoreTransferLineDto {
     productLotId: string;
+    /** Base inventory quantity (SSOT) */
     quantity: number;
+    /** Optional unit of entry snapshot (how the operator typed qty) */
+    uomId?: string | null;
+    uomName?: string | null;
+    conversionFactor?: number | string | null;
 }
 
 export interface CreateStoreTransferDto {
@@ -157,6 +178,11 @@ export interface CreateStoreTransferDto {
     overrideReason?: string | null;
     overrideComments?: string | null;
     assortmentExpansions?: AssortmentExpansionDecision[];
+    /**
+     * When 'REQUEST', createTransfer must not resolve to DIRECT/EMERGENCY
+     * (requisition bridge integrity — approve path only, no immediate stock move).
+     */
+    forceWorkflowMode?: 'REQUEST';
 }
 
 export interface PreviewTransferAssortmentDto {
@@ -187,6 +213,11 @@ export interface CancelTransferDto {
 }
 
 export function normalizeStoreTransferLine(row: StoreTransferLineDbRow): StoreTransferLine {
+    const factorRaw = row.conversion_factor;
+    const factor =
+        factorRaw != null && String(factorRaw).trim() !== ''
+            ? String(factorRaw)
+            : '1';
     return {
         id: row.id,
         storeTransferId: row.store_transfer_id,
@@ -199,6 +230,9 @@ export function normalizeStoreTransferLine(row: StoreTransferLineDbRow): StoreTr
         quantityDispatched: parseFloat(row.quantity_dispatched),
         quantityReceived: parseFloat(row.quantity_received),
         quantityShortage: parseFloat(row.quantity_shortage ?? '0'),
+        uomId: row.uom_id ?? null,
+        uomName: row.uom_name ?? null,
+        conversionFactor: factor,
         approvalComment: row.approval_comment ?? null,
         dispatchComment: row.dispatch_comment ?? null,
         receiveComment: row.receive_comment ?? null,
@@ -245,8 +279,11 @@ export function normalizeStoreTransfer(row: StoreTransferDbRow): StoreTransfer {
         createdById: row.created_by_id ?? null,
         createdByName: row.created_by_name ?? null,
         approvedById: row.approved_by_id ?? null,
+        approvedByName: row.approved_by_name ?? null,
         dispatchedById: row.dispatched_by_id ?? null,
+        dispatchedByName: row.dispatched_by_name ?? null,
         receivedById: row.received_by_id ?? null,
+        receivedByName: row.received_by_name ?? null,
         executedById: row.executed_by_id ?? null,
         createdAt: row.created_at,
         approvedAt: row.approved_at ?? null,

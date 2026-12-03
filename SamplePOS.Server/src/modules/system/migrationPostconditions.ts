@@ -39,6 +39,12 @@ export const MIGRATION_POSTCONDITION_FILES = [
     '644_pnl_bad_debt_opex.sql',
     '645_drop_legacy_invoice_payment_sync.sql',
     '646_drop_invoice_payment_sales_sync_trigger.sql',
+    '648_requisition_engine_enabled.sql',
+    '649_internal_issue_engine_enabled.sql',
+    '650_history_profile.sql',
+    '651_business_pack.sql',
+    '652_store_transfer_line_uom.sql',
+    '653_store_transfer_uom_label_integrity.sql',
 ] as const;
 
 export type MigrationPostconditionFile = (typeof MIGRATION_POSTCONDITION_FILES)[number];
@@ -610,6 +616,78 @@ export async function verifyMigrationPostcondition(
                 ) AS ok`,
             );
             return triggerGone && rows[0]?.ok === true;
+        }
+        case '648_requisition_engine_enabled.sql': {
+            const { rows } = await pool.query<{ ok: boolean }>(
+                `SELECT EXISTS (
+                    SELECT 1
+                    FROM information_schema.columns
+                    WHERE table_schema = 'public'
+                      AND table_name = 'system_settings'
+                      AND column_name = 'requisition_engine_enabled'
+                ) AS ok`,
+            );
+            return rows[0]?.ok === true;
+        }
+        case '649_internal_issue_engine_enabled.sql': {
+            const { rows } = await pool.query<{ ok: boolean }>(
+                `SELECT EXISTS (
+                    SELECT 1
+                    FROM information_schema.columns
+                    WHERE table_schema = 'public'
+                      AND table_name = 'system_settings'
+                      AND column_name = 'internal_issue_engine_enabled'
+                ) AS ok`,
+            );
+            return rows[0]?.ok === true;
+        }
+        case '650_history_profile.sql': {
+            const { rows } = await pool.query<{ ok: boolean }>(
+                `SELECT EXISTS (
+                    SELECT 1
+                    FROM information_schema.columns
+                    WHERE table_schema = 'public'
+                      AND table_name = 'system_settings'
+                      AND column_name = 'history_profile'
+                ) AS ok`,
+            );
+            return rows[0]?.ok === true;
+        }
+        case '651_business_pack.sql': {
+            const { rows } = await pool.query<{ ok: boolean }>(
+                `SELECT EXISTS (
+                    SELECT 1
+                    FROM information_schema.columns
+                    WHERE table_schema = 'public'
+                      AND table_name = 'system_settings'
+                      AND column_name = 'business_pack'
+                ) AS ok`,
+            );
+            return rows[0]?.ok === true;
+        }
+        case '652_store_transfer_line_uom.sql': {
+            const { rows } = await pool.query<{ ok: boolean }>(
+                `SELECT EXISTS (
+                    SELECT 1
+                    FROM information_schema.columns
+                    WHERE table_schema = 'public'
+                      AND table_name = 'store_transfer_lines'
+                      AND column_name = 'conversion_factor'
+                ) AS ok`,
+            );
+            return rows[0]?.ok === true;
+        }
+        case '653_store_transfer_uom_label_integrity.sql': {
+            const { rows } = await pool.query<{ ok: boolean }>(
+                `SELECT EXISTS (
+                    SELECT 1
+                    FROM information_schema.table_constraints
+                    WHERE table_schema = 'public'
+                      AND table_name = 'store_transfer_lines'
+                      AND constraint_name = 'chk_stl_uom_name_not_vague'
+                ) AS ok`,
+            );
+            return rows[0]?.ok === true;
         }
         default:
             return true;

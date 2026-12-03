@@ -1,4 +1,5 @@
 import type { TransferWorkflowCapabilities } from '../../../shared/types/transferWorkflow';
+import { getRequisitionHubLabels } from '@shared/requisition';
 
 /** Outlet / shop staff — may submit stock requests only, never direct transfers. */
 export function isRequestOnlyOutletUser(
@@ -17,7 +18,17 @@ export function isRequestOnlyOutletUser(
 
 export function getTransferHubLabels(
   capabilities: TransferWorkflowCapabilities | null | undefined,
+  options?: { requisitionHub?: boolean },
 ) {
+  if (options?.requisitionHub) {
+    const req = getRequisitionHubLabels(capabilities);
+    return {
+      requestOnly: true,
+      isDirectMode: false,
+      ...req,
+    };
+  }
+
   const requestOnly = isRequestOnlyOutletUser(capabilities);
   const isDirectMode = capabilities?.primaryCreateMode === 'DIRECT';
 
