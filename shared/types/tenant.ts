@@ -3,7 +3,13 @@
 // Used across backend, frontend, and edge nodes
 
 export type TenantStatus = 'ACTIVE' | 'SUSPENDED' | 'PROVISIONING' | 'DEACTIVATED';
-export type TenantPlan = 'FREE' | 'STARTER' | 'PROFESSIONAL' | 'ENTERPRISE';
+/** Quantity / default-pack edition (PLAN_LIMITS keys only). */
+export type TenantBaseTier = 'FREE' | 'STARTER' | 'PROFESSIONAL' | 'ENTERPRISE';
+/**
+ * Plan catalog slug — system tier or custom (e.g. JRS_RETAIL).
+ * Quantity limits resolve via base_tier → TenantBaseTier / PLAN_LIMITS.
+ */
+export type TenantPlan = string;
 export type SyncDirection = 'UP' | 'DOWN';
 export type SyncStatus = 'PENDING' | 'SYNCED' | 'CONFLICT' | 'FAILED';
 export type SyncEntityStatus = 'IDLE' | 'SYNCING' | 'ERROR' | 'OFFLINE';
@@ -135,7 +141,7 @@ export function normalizeTenant(row: TenantDbRow): Tenant {
 // Plan Limits
 // ============================================================
 
-export const PLAN_LIMITS: Record<TenantPlan, {
+export const PLAN_LIMITS: Record<TenantBaseTier, {
   maxUsers: number;
   maxProducts: number;
   maxLocations: number;
@@ -180,6 +186,8 @@ export interface CreateTenantRequest {
   slug: string;
   name: string;
   plan?: TenantPlan;
+  /** Platform business pack — sets L2/L3 engine defaults at provision */
+  businessPack?: import('../capabilities/tenantBusinessPackSsot.js').TenantBusinessPackId;
   billingEmail: string;
   country?: string;
   currency?: string;

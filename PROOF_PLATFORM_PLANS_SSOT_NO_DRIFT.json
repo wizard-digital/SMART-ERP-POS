@@ -1,0 +1,17 @@
+{
+  "proofId": "PLATFORM_PLANS_SSOT_NO_DRIFT",
+  "provenAt": "2026-12-03T11:20:00.000Z",
+  "verdict": "PASS",
+  "enforcement": [
+    "shared/capabilities/planEntitlementSsot.ts",
+    "hydrate assertSharedCatalogSsot + system tiers present",
+    "getPlanFeatures hydrated unknown → []",
+    "normalizeEntitlementsForSave + findUnknownEntitlements on replace",
+    "boot hydrate FATAL throw",
+    "TenantPlan = string slug; TenantBaseTier = PLAN_LIMITS keys"
+  ],
+  "gates": {
+    "planSsotNoDrift": "32/32",
+    "planReportEntitlement.integrity": "198/198"
+  }
+}

@@ -7,8 +7,9 @@ import bcrypt from 'bcrypt';
 import { connectionManager } from '../../db/connectionManager.js';
 import { tenantService } from './tenantService.js';
 import { tenantRepository } from './tenantRepository.js';
-import { CreateTenantSchema, UpdateTenantSchema, TenantListQuerySchema, TenantStatusUpdateSchema, SuperAdminLoginSchema, CreateSuperAdminSchema, UpdateSuperAdminSchema, ChangePlanSchema, BillingPeriodSchema } from '../../../../shared/zod/tenant.js';
+import { CreateTenantSchema, UpdateTenantSchema, TenantListQuerySchema, TenantStatusUpdateSchema, SuperAdminLoginSchema, CreateSuperAdminSchema, UpdateSuperAdminSchema, ChangePlanSchema, UpdatePlanFeaturesSchema, CreatePlatformPlanSchema, BillingPeriodSchema, TenantPlanSchema } from '../../../../shared/zod/tenant.js';
 import { billingService } from './billingService.js';
+import { listPlanFeatureMatrix, replacePlanFeatures, createPlatformPlan } from './planFeatureService.js';
 import logger from '../../utils/logger.js';
 import { asyncHandler, ValidationError, NotFoundError, ConflictError, UnauthorizedError, ForbiddenError, AppError } from '../../middleware/errorHandler.js';
 
@@ -303,6 +304,41 @@ export const platformController = {
     await billingService.changePlan(masterPool, req.params.id, parsed.plan, admin?.email || 'system');
 
     res.json({ success: true, message: `Plan changed to ${parsed.plan}` });
+  }),
+
+  /** GET /plans — plan catalog + module/report entitlement matrix */
+  listPlanFeatures: asyncHandler(async (_req: Request, res: Response) => {
+    const masterPool = connectionManager.getMasterPool();
+    const data = await listPlanFeatureMatrix(masterPool);
+    res.json({ success: true, data });
+  }),
+
+  /** POST /plans — create a custom named plan */
+  createPlatformPlan: asyncHandler(async (req: Request, res: Response) => {
+    const parsed = CreatePlatformPlanSchema.parse(req.body);
+    const admin = getSuperAdmin(req);
+    const masterPool = connectionManager.getMasterPool();
+    const plan = await createPlatformPlan(masterPool, parsed, admin?.email || 'system');
+    res.status(201).json({ success: true, data: plan, message: `Plan ${plan.slug} created` });
+  }),
+
+  /** PUT /plans/:plan/features — replace entitlements (modules + reports) */
+  updatePlanFeatures: asyncHandler(async (req: Request, res: Response) => {
+    const plan = TenantPlanSchema.parse(String(req.params.plan || '').toUpperCase());
+    const parsed = UpdatePlanFeaturesSchema.parse(req.body);
+    const admin = getSuperAdmin(req);
+    const masterPool = connectionManager.getMasterPool();
+    const features = await replacePlanFeatures(
+      masterPool,
+      plan,
+      parsed.features,
+      admin?.email || 'system',
+    );
+    res.json({
+      success: true,
+      data: { plan, features },
+      message: `Updated entitlements for ${plan}`,
+    });
   }),
 
   checkLimits: asyncHandler(async (req: Request, res: Response) => {

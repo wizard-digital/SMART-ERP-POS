@@ -1,0 +1,25 @@
+{
+  "proofId": "PLATFORM_PLANS_REPORTS_SSOT",
+  "provenAt": "2026-12-03T11:02:00.000Z",
+  "verdict": "PASS",
+  "schemaVersion": 657,
+  "bugFixedDuringProof": {
+    "id": "REQUIRE_FEATURE_CUSTOM_PLAN_REJECT",
+    "symptom": "requireFeature used PLAN_LIMITS[plan] and 403'd unknown/custom slugs",
+    "fix": "SamplePOS.Server/src/middleware/requireFeature.ts uses getPlanFeatures + getPlanBaseTier only"
+  },
+  "executed": {
+    "planReportEntitlement.integrity": "198/198",
+    "planReportEntitlement.liveDb": "25/25",
+    "planFeatureAccess.integrity": "127/127",
+    "jestCombinedPack": "214/214",
+    "vitest.platform-plans-reports.evidence": "PASS"
+  },
+  "invariants": [
+    "catalog path ⊆ App ReportFeatureGate",
+    "explicit report.* matrix deny-unlisted",
+    "planHasReport ≡ resolveReportAccess",
+    "custom plan middleware allow/deny by entitlements",
+    "live hydrate PROOF_RETAIL allow=2"
+  ]
+}

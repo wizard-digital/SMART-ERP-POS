@@ -44,6 +44,11 @@ router.get('/tenants/:id/billing', requireSuperAdmin, platformController.getBill
 router.put('/tenants/:id/plan', requireSuperAdmin, platformController.changePlan);
 router.get('/tenants/:id/limits', requireSuperAdmin, platformController.checkLimits);
 
+// Plan catalog + entitlements (modules and reports)
+router.get('/plans', requireSuperAdmin, platformController.listPlanFeatures);
+router.post('/plans', requireSuperAdmin, platformController.createPlatformPlan);
+router.put('/plans/:plan/features', requireSuperAdmin, platformController.updatePlanFeatures);
+
 // Dashboard
 router.get('/dashboard', requireSuperAdmin, platformController.dashboardSummary);
 

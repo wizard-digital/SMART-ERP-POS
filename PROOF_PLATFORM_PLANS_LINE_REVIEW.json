@@ -1,0 +1,15 @@
+{
+  "proofId": "PLATFORM_PLANS_LINE_REVIEW",
+  "provenAt": "2026-12-03T11:12:00.000Z",
+  "codeQualityGate": "PASS",
+  "productionLive": false,
+  "bugsFixedThisPass": [
+    "hydrate_auto_seed_reports_undid_admin_matrix",
+    "empty_report_save_fell_back_to_defaults_use_report_none_sentinel",
+    "unregistered_plan_assign_used_FREE_limits_without_error"
+  ],
+  "executedAfterFix": {
+    "jest": "219/219",
+    "vitest": "PASS"
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "proofId": "PLATFORM_PLANS_FULL_SURFACE_AUDIT",
+  "provenAt": "2026-12-03T15:20:00.000Z",
+  "productionReadyClaim": false,
+  "status": "audit_clean_local_ship_candidate_not_live",
+  "fixedThisPass": [
+    "hub_shortcuts_and_option_cards_planAllowsPath",
+    "layout_category_reports_reportPath",
+    "planHasFeature_uses_planFeaturesAllowModule"
+  ],
+  "rejected": ["silent_basic_reports_to_reports_alias"],
+  "knownLimits": [
+    "uncatalogued_hub_ReportType_cards_still_show_with_reports_module",
+    "basic_reports_distinct_from_reports",
+    "not_deployed",
+    "no_browser_click_e2e"
+  ],
+  "executed": {
+    "planSsotNoDrift": "40/40",
+    "planReportEntitlement.integrity": "198/198",
+    "planFeatureAccess.integrity": "127/127",
+    "planEntitlement.e2e": "32/32",
+    "vitestClient": "2/2"
+  }
+}

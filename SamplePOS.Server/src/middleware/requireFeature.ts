@@ -2,8 +2,8 @@
  * Plan-Based Feature Gating Middleware
  *
  * Guards route groups by checking if the resolved tenant's plan
- * includes the required feature.  Uses the same PLAN_LIMITS that
- * billingService and the frontend rely on — single source of truth.
+ * includes the required feature. Uses planFeatureService (DB-backed
+ * matrix with PLAN_LIMITS defaults) — same SSOT as tenant config / Platform Plans UI.
  *
  * Usage:
  *   router.use(requireFeature('accounting'));   // gate an entire group
@@ -11,7 +11,12 @@
  */
 
 import type { Request, Response, NextFunction } from 'express';
-import { PLAN_LIMITS, type TenantPlan } from '../../../shared/types/tenant.js';
+import { planFeaturesAllowModule } from '../../../shared/capabilities/planEntitlementSsot.js';
+import {
+  getPlanFeatures,
+  getPlanBaseTier,
+  plansThatIncludeFeature,
+} from '../modules/platform/planFeatureService.js';
 import logger from '../utils/logger.js';
 
 export function requireFeature(feature: string) {
@@ -24,27 +29,15 @@ export function requireFeature(feature: string) {
             return;
         }
 
-        const plan = tenant.plan as TenantPlan;
-        const planConfig = PLAN_LIMITS[plan];
-
-        if (!planConfig) {
-            logger.warn('Unknown tenant plan encountered in requireFeature', {
-                tenantId: tenant.id,
-                plan,
-                feature,
-            });
-            res.status(403).json({
-                success: false,
-                error: `Unknown plan '${plan}'. Contact support.`,
-            });
-            return;
-        }
-
-        if (!planConfig.features.includes(feature)) {
+        // Plan slug may be a custom registry plan (not FREE/STARTER/…); entitlements SSOT = getPlanFeatures
+        const plan = String(tenant.plan || 'FREE');
+        const features = getPlanFeatures(plan);
+        if (!planFeaturesAllowModule(features, feature)) {
             logger.info('Feature blocked by plan', {
                 tenantId: tenant.id,
                 slug: tenant.slug,
                 plan,
+                baseTier: getPlanBaseTier(plan),
                 feature,
             });
             res.status(403).json({
@@ -54,9 +47,8 @@ export function requireFeature(feature: string) {
                 details: {
                     feature,
                     currentPlan: plan,
-                    requiredPlans: (Object.entries(PLAN_LIMITS) as [TenantPlan, typeof planConfig][])
-                        .filter(([, cfg]) => cfg.features.includes(feature))
-                        .map(([p]) => p),
+                    baseTier: getPlanBaseTier(plan),
+                    requiredPlans: plansThatIncludeFeature(feature),
                 },
             });
             return;

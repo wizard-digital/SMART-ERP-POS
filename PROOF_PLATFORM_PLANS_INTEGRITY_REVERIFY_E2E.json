@@ -1,0 +1,20 @@
+{
+  "proofId": "PLATFORM_PLANS_INTEGRITY_REVERIFY_E2E",
+  "provenAt": "2026-12-03T14:43:00.000Z",
+  "verdict": "PASS",
+  "bugsFixedThisPass": [
+    "client_evidence_schema_656_stale",
+    "billing_checkLimits_PLAN_LIMITS_custom_slug"
+  ],
+  "executed": {
+    "planEntitlement.e2e": "32/32",
+    "planSsotNoDrift": "32/32",
+    "planSsotReverify": "59/59",
+    "planReportEntitlement.integrity": "198/198",
+    "planReportEntitlement.live": "25/25",
+    "planFeatureAccess.integrity": "127/127",
+    "jestPack": "224/224",
+    "vitestClient": "2/2"
+  },
+  "productionLive": false
+}

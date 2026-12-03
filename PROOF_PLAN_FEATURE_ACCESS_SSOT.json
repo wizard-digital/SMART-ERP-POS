@@ -1,0 +1,28 @@
+{
+  "proof": "PLAN_FEATURE_ACCESS_SSOT",
+  "verdict": "PASS",
+  "generatedAt": "2026-12-03T10:24:00.000Z",
+  "integrityGates": 126,
+  "integrityPassed": 126,
+  "suites": [
+    "SamplePOS.Server/src/modules/platform/planFeatureAccess.integrity.evidence.test.ts",
+    "SamplePOS.Server/src/modules/platform/planFeatureService.test.ts",
+    "samplepos.client/src/__tests__/platform-plan-modules.evidence.test.ts",
+    "samplepos.client/src/__tests__/sales-expense-ops.evidence.test.ts"
+  ],
+  "ssot": {
+    "storage": "platform_plan_features",
+    "resolver": "planFeatureService.getPlanFeatures",
+    "apiGate": "requireFeature",
+    "tenantConfig": "planFeatures",
+    "client": "useFeatureAccess fail-closed"
+  },
+  "fixes": [
+    "CRM API gated by crm (was customers)",
+    "Pricing API gated by pricing (was pos)",
+    "Expenses UI gated by expenses (ops path was ungated; accounting path was accounting)",
+    "Suppliers UI aligned to customers (matches API)",
+    "Removed forked client types/plans.ts feature lists",
+    "TenantContext default fail-closed FREE"
+  ]
+}

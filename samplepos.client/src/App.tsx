@@ -5,6 +5,7 @@ import { Toaster as SonnerToaster } from 'sonner';
 import { useAuth } from './hooks/useAuth';
 import { ProtectedRoute } from './components/auth/ProtectedRoute';
 import { SalesTargetsFeatureGate } from './components/sales/SalesTargetsFeatureGate';
+import { ReportFeatureGate } from './components/auth/ReportFeatureGate';
 import { CashierPathGuard } from './components/auth/CashierPathGuard';
 import ErrorBoundary from './components/ErrorBoundary';
 import NetworkStatusBanner from './components/NetworkStatusBanner';
@@ -225,6 +226,7 @@ const PlatformLoginPage = lazyWithRetry(() => import('./pages/platform/PlatformL
 import PlatformLayout from './components/platform/PlatformLayout';
 const PlatformDashboardPage = lazyWithRetry(() => import('./pages/platform/PlatformDashboardPage'));
 const TenantsPage = lazyWithRetry(() => import('./pages/platform/TenantsPage'));
+const PlansPage = lazyWithRetry(() => import('./pages/platform/PlansPage'));
 const AdminsPage = lazyWithRetry(() => import('./pages/platform/AdminsPage'));
 const PlatformHealthPage = lazyWithRetry(() => import('./pages/platform/PlatformHealthPage'));
 
@@ -437,6 +439,7 @@ function App() {
               >
                 <Route index element={<PlatformDashboardPage />} />
                 <Route path="tenants" element={<TenantsPage />} />
+                <Route path="plans" element={<PlansPage />} />
                 <Route path="admins" element={<AdminsPage />} />
                 <Route path="health" element={<PlatformHealthPage />} />
               </Route>
@@ -711,7 +714,7 @@ function App() {
                   <Route
                     path="/suppliers"
                     element={
-                      <ProtectedRoute requiredPermissions={['suppliers.read']} requiredFeature="purchase_orders">
+                      <ProtectedRoute requiredPermissions={['suppliers.read']} requiredFeature="customers">
                         <SuppliersPage />
                       </ProtectedRoute>
                     }
@@ -891,22 +894,25 @@ function App() {
                   {/* Removed duplicates — redirect to canonical pages */}
                   <Route path="/accounting/customer-financial" element={<Navigate to="/accounting/aged-balances" replace />} />
                   <Route path="/accounting/invoice-integration" element={<Navigate to="/accounting/general-ledger" replace />} />
-                  {/* Ops expenses — no accounting feature lock (cashiers / sales with expenses.*). */}
+                  {/* Ops expenses — plan feature `expenses` (not accounting); cashiers with expenses.* still need the plan module. */}
                   <Route
                     path="/expenses"
                     element={
-                      <ProtectedRoute requiredPermissions={['expenses.read', 'expenses.create']}>
+                      <ProtectedRoute
+                        requiredPermissions={['expenses.read', 'expenses.create']}
+                        requiredFeature="expenses"
+                      >
                         <Layout>
                           <ExpensesPage />
                         </Layout>
                       </ProtectedRoute>
                     }
                   />
-                  {/* Accounting module expenses — full accounting chrome + feature flag. */}
+                  {/* Accounting chrome expenses — still requires expenses plan module. */}
                   <Route
                     path="/accounting/expenses"
                     element={
-                      <ProtectedRoute requiredPermissions={['expenses.read']} requiredFeature="accounting">
+                      <ProtectedRoute requiredPermissions={['expenses.read']} requiredFeature="expenses">
                         <AccountingLayout>
                           <ExpensesPage />
                         </AccountingLayout>
@@ -916,7 +922,7 @@ function App() {
                   <Route
                     path="/accounting/expense-categories"
                     element={
-                      <ProtectedRoute requiredPermissions={['expenses.read']} requiredFeature="accounting">
+                      <ProtectedRoute requiredPermissions={['expenses.read']} requiredFeature="expenses">
                         <AccountingLayout>
                           <ExpenseCategoriesPage />
                         </AccountingLayout>
@@ -1392,7 +1398,9 @@ function App() {
                     path="/reports/expenses"
                     element={
                       <ProtectedRoute requiredPermissions={['expenses.read', 'reports.financial_view']} requiredFeature="reports">
-                        <ExpenseReportsPage />
+                        <ReportFeatureGate path="/reports/expenses">
+                          <ExpenseReportsPage />
+                        </ReportFeatureGate>
                       </ProtectedRoute>
                     }
                   />
@@ -1402,9 +1410,11 @@ function App() {
                     path="/reports/tax-compliance"
                     element={
                       <ProtectedRoute requiredPermissions={['reports.read', 'reports.financial_view', 'accounting.read']} requiredFeature="reports">
-                        <Suspense fallback={<div className="p-8 text-center">Loading...</div>}>
-                          <TaxComplianceReportsPage />
-                        </Suspense>
+                        <ReportFeatureGate path="/reports/tax-compliance">
+                          <Suspense fallback={<div className="p-8 text-center">Loading...</div>}>
+                            <TaxComplianceReportsPage />
+                          </Suspense>
+                        </ReportFeatureGate>
                       </ProtectedRoute>
                     }
                   />
@@ -1413,9 +1423,11 @@ function App() {
                     path="/reports/liquidity-movements"
                     element={
                       <ProtectedRoute requiredPermissions={['reports.read', 'reports.financial_view', 'accounting.read']} requiredFeature="reports">
-                        <Suspense fallback={<div className="p-8 text-center">Loading...</div>}>
-                          <LiquidityMovementsReportPage />
-                        </Suspense>
+                        <ReportFeatureGate path="/reports/liquidity-movements">
+                          <Suspense fallback={<div className="p-8 text-center">Loading...</div>}>
+                            <LiquidityMovementsReportPage />
+                          </Suspense>
+                        </ReportFeatureGate>
                       </ProtectedRoute>
                     }
                   />
@@ -1424,9 +1436,11 @@ function App() {
                     path="/reports/sales-analysis"
                     element={
                       <ProtectedRoute requiredPermissions={['reports.read', 'reports.financial_view']} requiredFeature="reports">
-                        <Suspense fallback={<div className="p-8 text-center">Loading...</div>}>
-                          <SalesAnalysisReportPage />
-                        </Suspense>
+                        <ReportFeatureGate path="/reports/sales-analysis">
+                          <Suspense fallback={<div className="p-8 text-center">Loading...</div>}>
+                            <SalesAnalysisReportPage />
+                          </Suspense>
+                        </ReportFeatureGate>
                       </ProtectedRoute>
                     }
                   />
@@ -1435,9 +1449,11 @@ function App() {
                     path="/reports/orders"
                     element={
                       <ProtectedRoute requiredPermissions={['reports.read', 'reports.financial_view']} requiredFeature="reports">
-                        <Suspense fallback={<div className="p-8 text-center">Loading...</div>}>
-                          <OrdersReportPage />
-                        </Suspense>
+                        <ReportFeatureGate path="/reports/orders">
+                          <Suspense fallback={<div className="p-8 text-center">Loading...</div>}>
+                            <OrdersReportPage />
+                          </Suspense>
+                        </ReportFeatureGate>
                       </ProtectedRoute>
                     }
                   />
@@ -1447,7 +1463,9 @@ function App() {
                     path="/reports/business-performance"
                     element={
                       <ProtectedRoute requiredPermissions={['reports.financial_view']} requiredFeature="reports">
-                        <BusinessPerformancePage />
+                        <ReportFeatureGate path="/reports/business-performance">
+                          <BusinessPerformancePage />
+                        </ReportFeatureGate>
                       </ProtectedRoute>
                     }
                   />
@@ -1457,7 +1475,9 @@ function App() {
                     path="/reports/reorder"
                     element={
                       <ProtectedRoute requiredPermissions={['reports.inventory_view', 'inventory.read']} requiredFeature="reports">
-                        <ReorderDashboardPage />
+                        <ReportFeatureGate path="/reports/reorder">
+                          <ReorderDashboardPage />
+                        </ReportFeatureGate>
                       </ProtectedRoute>
                     }
                   />
@@ -1467,7 +1487,9 @@ function App() {
                     path="/reports/inventory/valuation"
                     element={
                       <ProtectedRoute requiredPermissions={['reports.inventory_view', 'reports.read']} requiredFeature="reports">
-                        <InventoryValuationReportPage />
+                        <ReportFeatureGate path="/reports/inventory/valuation">
+                          <InventoryValuationReportPage />
+                        </ReportFeatureGate>
                       </ProtectedRoute>
                     }
                   />
@@ -1475,7 +1497,9 @@ function App() {
                     path="/reports/inventory/reconciliation"
                     element={
                       <ProtectedRoute requiredPermissions={['reports.inventory_view', 'reports.read']} requiredFeature="reports">
-                        <InventoryReconciliationReportPage />
+                        <ReportFeatureGate path="/reports/inventory/reconciliation">
+                          <InventoryReconciliationReportPage />
+                        </ReportFeatureGate>
                       </ProtectedRoute>
                     }
                   />
@@ -1483,7 +1507,9 @@ function App() {
                     path="/reports/inventory/analytics"
                     element={
                       <ProtectedRoute requiredPermissions={['reports.inventory_view', 'reports.read']} requiredFeature="reports">
-                        <InventoryAnalyticsReportPage />
+                        <ReportFeatureGate path="/reports/inventory/analytics">
+                          <InventoryAnalyticsReportPage />
+                        </ReportFeatureGate>
                       </ProtectedRoute>
                     }
                   />
@@ -1491,7 +1517,9 @@ function App() {
                     path="/reports/inventory/margins"
                     element={
                       <ProtectedRoute requiredPermissions={['reports.inventory_view', 'reports.read']} requiredFeature="reports">
-                        <InventoryMarginsReportPage />
+                        <ReportFeatureGate path="/reports/inventory/margins">
+                          <InventoryMarginsReportPage />
+                        </ReportFeatureGate>
                       </ProtectedRoute>
                     }
                   />
@@ -1499,7 +1527,9 @@ function App() {
                     path="/reports/inventory/store-issues"
                     element={
                       <ProtectedRoute requiredPermissions={['reports.inventory_view', 'reports.read']} requiredFeature="reports">
-                        <StoreIssueAuditReportPage />
+                        <ReportFeatureGate path="/reports/inventory/store-issues">
+                          <StoreIssueAuditReportPage />
+                        </ReportFeatureGate>
                       </ProtectedRoute>
                     }
                   />
@@ -1507,7 +1537,9 @@ function App() {
                     path="/reports/inventory/network"
                     element={
                       <ProtectedRoute requiredPermissions={['reports.inventory_view', 'reports.read', 'inventory.read']} requiredFeature="reports">
-                        <StoreNetworkReportPage />
+                        <ReportFeatureGate path="/reports/inventory/network">
+                          <StoreNetworkReportPage />
+                        </ReportFeatureGate>
                       </ProtectedRoute>
                     }
                   />
@@ -1517,7 +1549,9 @@ function App() {
                     path="/reports/category-intelligence"
                     element={
                       <ProtectedRoute requiredPermissions={['reports.financial_view', 'reports.read']} requiredFeature="reports">
-                        <CategoryIntelligencePage />
+                        <ReportFeatureGate path="/reports/category-intelligence">
+                          <CategoryIntelligencePage />
+                        </ReportFeatureGate>
                       </ProtectedRoute>
                     }
                   />

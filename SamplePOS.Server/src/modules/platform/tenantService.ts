@@ -24,10 +24,21 @@ import type {
   CreateTenantRequest,
   TenantUsage,
 } from '../../../../shared/types/tenant.js';
+import {
+  assertBusinessPackAllowedForPlan,
+  DEFAULT_TENANT_BUSINESS_PACK,
+  normalizeTenantBusinessPackId,
+  resolveTenantBusinessPack,
+  type TenantBusinessPackId,
+} from '../../../../shared/capabilities/tenantBusinessPackSsot.js';
 import { invalidateTenantCache } from '../../middleware/tenantMiddleware.js';
+import { assertPlanAssignable, getPlanFeatures, resolvePlanLimits } from './planFeatureService.js';
 import { tenantMigrationService } from '../system/tenantMigrationService.js';
 import { assertTenantSchemaIntegrity } from '../system/tenantSchemaIntegrity.js';
 import { CURRENT_SCHEMA_VERSION } from '../../constants/schemaVersion.js';
+import { systemSettingsRepository } from '../system-settings/systemSettingsRepository.js';
+import { storeLocationRepository } from '../inventory/warehouse/storeLocationRepository.js';
+import { clearMultistoreSettingsCache } from '../inventory/warehouse/multistoreSettings.js';
 import logger from '../../utils/logger.js';
 
 const TEMPLATE_DB_NAME = 'pos_template';
@@ -147,7 +158,12 @@ export const tenantService = {
     }
 
     const plan = input.plan || 'FREE';
-    const limits = PLAN_LIMITS[plan];
+    await assertPlanAssignable(masterPool, String(plan));
+    const limits = resolvePlanLimits(plan);
+    const businessPack = normalizeTenantBusinessPackId(
+      input.businessPack ?? DEFAULT_TENANT_BUSINESS_PACK,
+    );
+    assertBusinessPackAllowedForPlan(businessPack, getPlanFeatures(plan));
     const databaseName = `pos_tenant_${input.slug.replace(/-/g, '_')}`;
     const databaseHost = process.env.DB_HOST || 'localhost';
     const databasePort = parseInt(process.env.DB_PORT || '5432', 10);
@@ -198,12 +214,13 @@ export const tenantService = {
       // 5b. Seed internal system user (required for automated GL posting audit trail)
       await this.seedSystemUser(tenantPool);
 
-      // 6. Seed default system settings
+      // 6. Seed default system settings (+ platform business pack L2/L3 defaults)
       await this.seedSystemSettings(tenantPool, {
         companyName: input.name,
         currency: input.currency || 'UGX',
         country: input.country || 'UG',
         timezone: input.timezone || 'Africa/Kampala',
+        businessPack,
       });
 
       // 7. Ensure RBAC + UOM data exists (fallback if template didn't include them)
@@ -230,6 +247,7 @@ export const tenantService = {
       // 10. Log the provisioning
       await tenantRepository.logAudit(masterPool, tenantRow.id, 'PROVISIONED', actor, {
         plan,
+        businessPack,
         databaseName,
         ownerEmail: input.ownerEmail,
       });
@@ -329,7 +347,8 @@ export const tenantService = {
   ): Promise<Tenant> {
     // If plan is changing, update limits to match
     if (data.plan && typeof data.plan === 'string') {
-      const limits = PLAN_LIMITS[data.plan as keyof typeof PLAN_LIMITS];
+      await assertPlanAssignable(masterPool, String(data.plan));
+      const limits = data.plan ? resolvePlanLimits(String(data.plan)) : undefined;
       if (limits) {
         // Use plan defaults unless explicitly overridden in this request
         data.maxUsers = data.maxUsers ?? limits.maxUsers;
@@ -812,10 +831,17 @@ export const tenantService = {
   /**
    * Seed default system settings for a tenant.
    * Uses the structured system_settings schema (not key/value).
+   * Applies platform business pack L2/L3 defaults (engines + history profile).
    */
   async seedSystemSettings(
     tenantPool: pg.Pool,
-    config: { companyName: string; currency: string; country: string; timezone: string }
+    config: {
+      companyName: string;
+      currency: string;
+      country: string;
+      timezone: string;
+      businessPack?: TenantBusinessPackId;
+    }
   ): Promise<void> {
     // system_settings is a single-row structured table, not key/value
     await tenantPool.query(
@@ -830,6 +856,43 @@ export const tenantService = {
       ]
     );
 
+    // Template may already have a row — always stamp identity + pack defaults.
+    await tenantPool.query(
+      `UPDATE system_settings
+       SET business_name = $1,
+           currency_code = $2,
+           currency_symbol = $3,
+           timezone = $4
+       WHERE id = (SELECT id FROM system_settings ORDER BY id LIMIT 1)`,
+      [
+        config.companyName,
+        config.currency,
+        config.currency === 'UGX' ? 'USh' : config.currency,
+        config.timezone,
+      ]
+    );
+
+    const pack = resolveTenantBusinessPack(config.businessPack);
+    await systemSettingsRepository.updateSettings(tenantPool, {
+      businessPack: pack.id,
+      isMultistoreEnabled: pack.settings.isMultistoreEnabled,
+      requisitionEngineEnabled: pack.settings.requisitionEngineEnabled,
+      internalIssueEngineEnabled: pack.settings.internalIssueEngineEnabled,
+      restaurantModeEnabled: pack.settings.restaurantModeEnabled,
+      kitchenProductionEnabled: pack.settings.kitchenProductionEnabled,
+      restaurantAllowOversell: pack.settings.restaurantAllowOversell,
+      historyProfile: pack.settings.historyProfile,
+      historyFamilies: pack.settings.historyFamilies,
+    });
+
+    if (pack.settings.isMultistoreEnabled) {
+      clearMultistoreSettingsCache();
+      await storeLocationRepository.ensureDefaultNetworkStores(tenantPool);
+      logger.info('Business pack Multistore ON — default store network ensured', {
+        businessPack: pack.id,
+      });
+    }
+
     // Accounts (chart of accounts) are pre-seeded in the template from master.
     // Verify they exist; if not (fallback path), copy from master.
     const { rows } = await tenantPool.query(`SELECT count(*)::int AS cnt FROM accounts`);
@@ -838,7 +901,7 @@ export const tenantService = {
       await this.seedAccountsFromMaster(tenantPool);
     }
 
-    logger.info('Seeded system settings');
+    logger.info('Seeded system settings', { businessPack: pack.id });
   },
 
   /**
@@ -969,7 +1032,7 @@ export const tenantService = {
           desc: 'Sales operations - sales, customers, CRM, and quotations',
           // Privileged sales corrections: Manager / Admin / Accountant only
           filter: (p) =>
-            !['sales.tax_restatement', 'sales.tax_override', 'sales.reassign_customer'].includes(
+            !['sales.tax_restatement', 'sales.tax_override', 'sales.reassign_customer', 'sales.gift'].includes(
               p.key,
             ) &&
             (['sales', 'customers', 'crm', 'reports', 'quotations'].includes(p.module) ||

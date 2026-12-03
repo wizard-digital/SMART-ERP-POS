@@ -34,3 +34,41 @@ export {
   type TenantBusinessPackDef,
   type TenantBusinessPackSettings,
 } from './tenantBusinessPackSsot.js';
+
+export {
+  PLAN_FEATURE_CATALOG,
+  PLAN_FEATURE_IDS,
+  isPlanFeatureId,
+  normalizePlanFeatureIds,
+  partitionPlanEntitlements,
+  type PlanFeatureDef,
+} from './planFeatureCatalog.js';
+
+export {
+  PLAN_REPORT_CATALOG,
+  PLAN_REPORT_IDS,
+  isPlanReportId,
+  getPlanReport,
+  getPlanReportByPath,
+  normalizePlanReportIds,
+  defaultReportIdsForTier,
+  resolveReportAccess,
+  resolveReportAccessByPath,
+  type PlanReportDef,
+} from './planReportCatalog.js';
+
+export {
+  SYSTEM_BASE_TIERS,
+  REPORT_NONE_SENTINEL,
+  isSystemBaseTier,
+  asSystemBaseTier,
+  assertPlanLimitsClosedUnderCatalog,
+  assertReportCatalogUnique,
+  normalizeEntitlementsForSave,
+  entitlementsForEditor,
+  findUnknownEntitlements,
+  planSsotFingerprint,
+  planFeaturesAllowModule,
+  minimumDefaultTierForFeature,
+  type SystemBaseTier,
+} from './planEntitlementSsot.js';

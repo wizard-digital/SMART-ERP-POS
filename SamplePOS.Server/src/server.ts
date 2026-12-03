@@ -20,6 +20,7 @@ import { authRoutes } from './modules/auth/authRoutes.js';
 import { quickLoginRoutes } from './modules/auth/quickLoginRoutes.js';
 import { salesRoutes } from './modules/sales/salesRoutes.js';
 import { salesTargetRoutes } from './modules/sales-targets/index.js';
+import { requisitionRoutes } from './modules/requisition/index.js';
 import { inventoryRoutes } from './modules/inventory/inventoryRoutes.js';
 import { purchaseOrderRoutes } from './modules/purchase-orders/purchaseOrderRoutes.js';
 import { goodsReceiptRoutes } from './modules/goods-receipts/goodsReceiptRoutes.js';
@@ -78,6 +79,7 @@ import { ownershipRoutes } from './modules/ownership/ownershipRoutes.js';
 import { treasuryRoutes } from './modules/treasury/treasuryRoutes.js';
 import restaurantRoutes from './modules/restaurant/restaurantRoutes.js';
 import kitchenProductionRoutes from './modules/kitchen-production/kitchenProductionRoutes.js';
+import { storeIssueRoutes } from './modules/kitchen-production/storeIssueRoutes.js';
 import printJobsRoutes from './modules/print-jobs/printJobsRoutes.js';
 import { assetRoutes } from './modules/asset-accounting/assetRoutes.js';
 import { jeApprovalRoutes } from './modules/je-approval/jeApprovalRoutes.js';
@@ -392,6 +394,8 @@ app.use('/api/payments', requireFeature('pos'), createPaymentsRoutes());
 
 // ── Inventory (plan: STARTER+) ──────────────────────────────
 app.use('/api/inventory', requireFeature('inventory'), inventoryRoutes);
+app.use('/api/requisitions', requireFeature('inventory'), requisitionRoutes);
+app.use('/api/store-issues', requireFeature('inventory'), storeIssueRoutes);
 app.use('/api/goods-receipts', requireFeature('inventory'), goodsReceiptRoutes);
 app.use('/api/return-grn', requireFeature('inventory'), returnGrnRoutes);
 app.use('/api/supplier-adjustments', requireFeature('purchase_orders'), supplierAdjustmentRoutes);
@@ -430,8 +434,8 @@ app.use('/api/delivery', requireFeature('invoices'), deliveryRoutes);
 app.use('/api/delivery-notes', requireFeature('invoices'), deliveryNoteRoutes);
 
 // ── CRM & HR (plan: STARTER+) ──────────────────────────────
-app.use('/api/crm', requireFeature('customers'), crmRoutes);
-app.use('/api/pricing', requireFeature('pos'), pricingEngineRoutes);
+app.use('/api/crm', requireFeature('crm'), crmRoutes);
+app.use('/api/pricing', requireFeature('pricing'), pricingEngineRoutes);
 app.use('/api/hr', requireFeature('hr'), hrRoutes);
 console.log('  HR & Payroll module loaded');
 
@@ -581,6 +585,16 @@ async function startServer() {
       (async () => {
         try {
           const masterPool = connectionManager.getMasterPool();
+          try {
+            const { hydratePlanFeatureCache } = await import('./modules/platform/planFeatureService.js');
+            await hydratePlanFeatureCache(masterPool);
+          } catch (planFeatErr) {
+            // Fail loud: cold FREE fallback would silently drift entitlements
+            logger.error('FATAL: plan entitlement cache hydrate failed — SSOT unavailable', {
+              error: planFeatErr instanceof Error ? planFeatErr.message : String(planFeatErr),
+            });
+            throw planFeatErr;
+          }
           const { rows } = await masterPool.query<{
             id: string;
             slug: string;

@@ -6,7 +6,7 @@
 
 import type pg from 'pg';
 import { tenantRepository } from './tenantRepository.js';
-import { PLAN_LIMITS, type TenantPlan, type BillingInfo, normalizeTenant } from '../../../../shared/types/tenant.js';
+import { type TenantPlan, type BillingInfo, normalizeTenant } from '../../../../shared/types/tenant.js';
 import { invalidateTenantCache } from '../../middleware/tenantMiddleware.js';
 import logger from '../../utils/logger.js';
 import { getBusinessDate, formatDateBusiness } from '../../utils/dateRange.js';
@@ -66,7 +66,9 @@ export const billingService = {
     if (!tenant) throw new Error('Tenant not found');
 
     const oldPlan = tenant.plan;
-    const limits = PLAN_LIMITS[newPlan];
+    const { resolvePlanLimits, assertPlanAssignable } = await import('./planFeatureService.js');
+    await assertPlanAssignable(masterPool, String(newPlan));
+    const limits = resolvePlanLimits(String(newPlan));
 
     await tenantRepository.update(masterPool, tenantId, {
       plan: newPlan,
@@ -120,9 +122,10 @@ export const billingService = {
     const products = productCount.rows[0]?.count || 0;
     const transactions = txnCount.rows[0]?.count || 0;
 
-    // Transaction limits are derived from plan, not stored in the tenants table
-    const planLimits = PLAN_LIMITS[tenant.plan as keyof typeof PLAN_LIMITS];
-    const maxTxn = planLimits ? planLimits.maxProducts * 10 : 999999; // heuristic: 10x products as txn cap
+    // Transaction limits from plan base_tier (custom slugs → resolvePlanLimits SSOT)
+    const { resolvePlanLimits } = await import('./planFeatureService.js');
+    const planLimits = resolvePlanLimits(String(tenant.plan));
+    const maxTxn = planLimits.maxProducts * 10; // heuristic: 10x products as txn cap
 
     const usage = {
       users: { current: users, max: tenant.max_users, exceeded: users > tenant.max_users },

@@ -1,0 +1,26 @@
+{
+  "proofId": "PLATFORM_PLANS_REPORTS_REVERIFY",
+  "provenAt": "2026-12-03T11:05:00.000Z",
+  "localConsistency": "PASS",
+  "productionFlipReady": false,
+  "blocker": "Uncommitted; not on origin/main; prod lacks schema 657 and feature binary",
+  "headAtReverify": "d72c9c17 (origin/main tip; feature work still local)",
+  "executed": {
+    "jestCombined": "214/214",
+    "planSsotReverify": "57/57",
+    "vitestPlansReports": "PASS",
+    "localDb": {
+      "schema": 657,
+      "orphanFeatures": 0,
+      "invalidBaseTiers": 0,
+      "tenantsPlanCheck": false,
+      "customPlan": "JRS_RETAIL"
+    }
+  },
+  "mismatchesFound": [],
+  "residuals": [
+    "TenantPlan TS union narrower than Zod/DB slugs",
+    "FeatureGate PLAN_LIMITS display hint only",
+    "No browser click E2E of Plans UI in this pass"
+  ]
+}

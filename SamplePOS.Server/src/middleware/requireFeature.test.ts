@@ -233,6 +233,7 @@ describe('requireFeature middleware', () => {
                 details: {
                     feature: 'accounting',
                     currentPlan: 'FREE',
+                    baseTier: 'FREE',
                     requiredPlans: expect.arrayContaining(['PROFESSIONAL', 'ENTERPRISE']),
                 },
             });
@@ -253,21 +254,62 @@ describe('requireFeature middleware', () => {
         });
     });
 
-    describe('Unknown plan handling', () => {
-        it('should return 403 for unknown plan', () => {
-            const mw = requireFeature('pos');
+    describe('Custom / unknown plan handling', () => {
+        it('unknown plan slug falls back to FREE cold entitlements (pos ok, accounting blocked)', () => {
             const tenant = { id: 't1', slug: 'bad-shop', plan: 'NONEXISTENT' };
-            const res = mockRes();
-            const next = mockNext();
 
-            mw(mockReq(tenant), res, next);
+            const posRes = mockRes();
+            const posNext = mockNext();
+            requireFeature('pos')(mockReq(tenant), posRes, posNext);
+            expect(posNext).toHaveBeenCalled();
 
-            expect(next).not.toHaveBeenCalled();
-            expect(res.statusCode).toBe(403);
-            expect(res.body).toMatchObject({
+            const acctRes = mockRes();
+            const acctNext = mockNext();
+            requireFeature('accounting')(mockReq(tenant), acctRes, acctNext);
+            expect(acctNext).not.toHaveBeenCalled();
+            expect(acctRes.statusCode).toBe(403);
+            expect(acctRes.body).toMatchObject({
                 success: false,
-                error: expect.stringContaining('NONEXISTENT'),
+                error_code: 'ERR_PLAN_FEATURE_BLOCKED',
             });
+        });
+
+        it('custom registry plan uses injected entitlements (not PLAN_LIMITS key)', async () => {
+            const { __setPlanFeatureCacheForTests } = await import(
+                '../modules/platform/planFeatureService.js'
+            );
+            __setPlanFeatureCacheForTests(
+                {
+                    JRS_RETAIL: ['pos', 'customers', 'inventory', 'reports'],
+                    FREE: ['pos', 'customers', 'basic_reports'],
+                },
+                [
+                    {
+                        slug: 'JRS_RETAIL',
+                        name: 'JRS Retail',
+                        description: '',
+                        baseTier: 'STARTER',
+                        isSystem: false,
+                        isActive: true,
+                        sortOrder: 200,
+                    },
+                ],
+            );
+            try {
+                const tenant = { id: 't1', slug: 'jrs', plan: 'JRS_RETAIL' };
+                const posNext = mockNext();
+                requireFeature('pos')(mockReq(tenant), mockRes(), posNext);
+                expect(posNext).toHaveBeenCalled();
+
+                const acctNext = mockNext();
+                const acctRes = mockRes();
+                requireFeature('accounting')(mockReq(tenant), acctRes, acctNext);
+                expect(acctNext).not.toHaveBeenCalled();
+                expect(acctRes.statusCode).toBe(403);
+                expect(acctRes.body.error_code).toBe('ERR_PLAN_FEATURE_BLOCKED');
+            } finally {
+                __setPlanFeatureCacheForTests(null);
+            }
         });
     });
 });

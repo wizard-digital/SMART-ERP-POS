@@ -2,13 +2,28 @@
 // File: shared/zod/tenant.ts
 
 import { z } from 'zod';
+import { TENANT_BUSINESS_PACK_IDS } from '../capabilities/tenantBusinessPackSsot.js';
 
 // ============================================================
 // Enums
 // ============================================================
 
 export const TenantStatusSchema = z.enum(['ACTIVE', 'SUSPENDED', 'PROVISIONING', 'DEACTIVATED']);
-export const TenantPlanSchema = z.enum(['FREE', 'STARTER', 'PROFESSIONAL', 'ENTERPRISE']);
+/** Quantity-limit edition (Stripe-style product tier). */
+export const BaseTierSchema = z.enum(['FREE', 'STARTER', 'PROFESSIONAL', 'ENTERPRISE']);
+/** Plan slug on tenants / platform_plans — system tiers or custom (e.g. JRS_RETAIL). */
+export const TenantPlanSchema = z
+  .string()
+  .trim()
+  .transform((s) => s.toUpperCase())
+  .pipe(
+    z
+      .string()
+      .min(2, 'Plan slug must be at least 2 characters')
+      .max(63)
+      .regex(/^[A-Z][A-Z0-9_]*$/, 'Plan slug must be A-Z, 0-9, underscore; start with a letter'),
+  );
+export const TenantBusinessPackSchema = z.enum(TENANT_BUSINESS_PACK_IDS);
 
 // ============================================================
 // Create Tenant
@@ -24,6 +39,8 @@ export const CreateTenantSchema = z.object({
       .regex(/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/, 'Slug must be lowercase alphanumeric with hyphens, cannot start/end with hyphen')),
   name: z.string().min(2).max(255),
   plan: TenantPlanSchema.optional().default('FREE'),
+  /** L2/L3 settings template — defaults RETAIL_POS; plan features still gate APIs */
+  businessPack: TenantBusinessPackSchema.optional().default('RETAIL_POS'),
   billingEmail: z.string().email().max(255),
   country: z.string().trim().transform((s) => s.toUpperCase())
     .pipe(z.string().length(2).regex(/^[A-Z]{2}$/, 'Country must be a 2-letter ISO code'))
@@ -133,6 +150,24 @@ export const ChangePlanSchema = z.object({
   plan: TenantPlanSchema,
 }).strict();
 
+/** Platform admin: replace entitlements (modules + report.*) for one plan. */
+export const UpdatePlanFeaturesSchema = z.object({
+  features: z
+    .array(z.string().trim().min(1).max(64))
+    .min(1, 'Select at least one entitlement')
+    .max(128),
+}).strict();
+
+/** Platform admin: create a named plan (custom catalog entry). */
+export const CreatePlatformPlanSchema = z.object({
+  slug: TenantPlanSchema,
+  name: z.string().trim().min(2).max(120),
+  description: z.string().trim().max(500).optional().default(''),
+  baseTier: BaseTierSchema,
+  /** Copy entitlements from this plan slug (default = baseTier). */
+  cloneFrom: TenantPlanSchema.optional(),
+}).strict();
+
 // ============================================================
 // Billing Period Query
 // ============================================================
@@ -169,3 +204,5 @@ export type TenantListQuery = z.infer<typeof TenantListQuerySchema>;
 export type CreateSuperAdminInput = z.infer<typeof CreateSuperAdminSchema>;
 export type UpdateSuperAdminInput = z.infer<typeof UpdateSuperAdminSchema>;
 export type ChangePlanInput = z.infer<typeof ChangePlanSchema>;
+export type UpdatePlanFeaturesInput = z.infer<typeof UpdatePlanFeaturesSchema>;
+export type CreatePlatformPlanInput = z.infer<typeof CreatePlatformPlanSchema>;

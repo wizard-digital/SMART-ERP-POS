@@ -1,8 +1,21 @@
 // Tenants Management Page — List, Create, Edit, Suspend/Activate, View Details
 import { useEffect, useState, useCallback } from 'react';
 import { platformApi } from '../../services/platformApi';
-import type { Tenant, TenantUsage, BillingInfo, AuditLogEntry, LimitCheck, BillingEvent } from '../../services/platformApi';
+import type {
+  Tenant,
+  TenantUsage,
+  BillingInfo,
+  AuditLogEntry,
+  LimitCheck,
+  BillingEvent,
+  PlatformPlanMeta,
+} from '../../services/platformApi';
 import { CreateTenantSchema } from '@shared/zod/tenant';
+import {
+  TENANT_BUSINESS_PACK_CATALOG,
+  type TenantBusinessPackId,
+} from '@shared/capabilities';
+import { PLAN_LIMITS, type TenantPlan } from '@shared/types/tenant';
 import { getStructuredErrorMessage } from '../../utils/errorHandler';
 import { formatZodIssues } from '../../utils/formatZodIssues';
 import { formatTimestampDate, formatTimestamp } from '../../utils/businessDate';
@@ -33,13 +46,20 @@ import {
 // Plan constants
 // ============================================================
 const PLAN_ORDER = ['FREE', 'STARTER', 'PROFESSIONAL', 'ENTERPRISE'] as const;
-const PLAN_FEATURES: Record<string, string[]> = {
-  FREE: ['POS', 'Basic Reports'],
-  STARTER: ['POS', 'Inventory', 'Customers', 'Reports', 'Invoices'],
-  PROFESSIONAL: ['POS', 'Inventory', 'Customers', 'Reports', 'Invoices', 'Accounting', 'Purchase Orders', 'Edge Sync'],
-  ENTERPRISE: ['All Features', 'API Access', 'Custom Domain', 'Priority Support'],
-};
 const PLAN_PRICING: Record<string, number> = { FREE: 0, STARTER: 29, PROFESSIONAL: 99, ENTERPRISE: 299 };
+
+function moduleLabelsForPlan(
+  planSlug: string,
+  live: Record<string, string[]> | null,
+): string[] {
+  const raw =
+    live?.[planSlug] ??
+    PLAN_LIMITS[planSlug as keyof typeof PLAN_LIMITS]?.features ??
+    [];
+  return raw
+    .filter((f) => !f.startsWith('report.'))
+    .map((f) => f.replace(/_/g, ' '));
+}
 
 // ============================================================
 // Usage Progress Bar
@@ -68,7 +88,7 @@ function UsageBar({ label, current, max, unit }: { label: string; current: numbe
 // ============================================================
 function CreateTenantModal({ open, onClose, onCreated }: { open: boolean; onClose: () => void; onCreated: () => void }) {
   const initialForm = {
-    name: '', slug: '', plan: 'FREE',
+    name: '', slug: '', plan: 'FREE' as TenantPlan, businessPack: 'RETAIL_POS' as TenantBusinessPackId,
     billingEmail: '', ownerEmail: '', ownerPassword: '', ownerFullName: '',
     country: 'UG', currency: 'UGX', timezone: 'Africa/Kampala',
   };
@@ -90,9 +110,48 @@ function CreateTenantModal({ open, onClose, onCreated }: { open: boolean; onClos
     setForm((f) => ({ ...f, name: value, slug }));
   };
 
+  const selectedPack = TENANT_BUSINESS_PACK_CATALOG.find((p) => p.id === form.businessPack)
+    ?? TENANT_BUSINESS_PACK_CATALOG[0];
+  const [livePlanFeatures, setLivePlanFeatures] = useState<Record<string, string[]> | null>(null);
+  const [planOptions, setPlanOptions] = useState<PlatformPlanMeta[]>(
+    PLAN_ORDER.map((slug) => ({
+      slug,
+      name: slug,
+      description: '',
+      baseTier: slug,
+      isSystem: true,
+      isActive: true,
+      sortOrder: 0,
+    })),
+  );
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    platformApi.plans.get().then((res) => {
+      if (cancelled || !res.data.success || !res.data.data) return;
+      setLivePlanFeatures(res.data.data.plans);
+      if (res.data.data.planMeta?.length) {
+        setPlanOptions(res.data.data.planMeta.filter((p) => p.isActive !== false));
+      }
+    }).catch(() => {
+      if (!cancelled) setLivePlanFeatures(null);
+    });
+    return () => { cancelled = true; };
+  }, [open]);
+  const planFeatures = new Set(
+    livePlanFeatures?.[form.plan] ?? PLAN_LIMITS[form.plan as keyof typeof PLAN_LIMITS]?.features ?? [],
+  );
+  const packBlocked = selectedPack.requiredPlanFeatures.some((f) => !planFeatures.has(f));
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    if (packBlocked) {
+      setError(
+        `Business pack "${selectedPack.label}" needs plan features: ${selectedPack.requiredPlanFeatures.join(', ')}. Choose a higher plan or a different pack.`,
+      );
+      return;
+    }
     const payload = {
       ...form,
       slug: form.slug.toLowerCase().replace(/^-+|-+$/g, ''),
@@ -146,17 +205,47 @@ function CreateTenantModal({ open, onClose, onCreated }: { open: boolean; onClos
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1">Plan</label>
-                <select value={form.plan} onChange={(e) => handleChange('plan', e.target.value)} className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
-                  <option value="FREE">Free — $0/mo</option>
-                  <option value="STARTER">Starter — $29/mo</option>
-                  <option value="PROFESSIONAL">Professional — $99/mo</option>
-                  <option value="ENTERPRISE">Enterprise — $299/mo</option>
+                <select
+                  value={form.plan}
+                  onChange={(e) => handleChange('plan', e.target.value as TenantPlan)}
+                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                >
+                  {planOptions.map((p) => {
+                    const price = PLAN_PRICING[p.slug] ?? PLAN_PRICING[p.baseTier];
+                    return (
+                      <option key={p.slug} value={p.slug}>
+                        {p.name}
+                        {price != null ? ` — $${price}/mo` : ''}
+                        {!p.isSystem ? ' (custom)' : ''}
+                      </option>
+                    );
+                  })}
                 </select>
               </div>
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1">Billing Email <span className="text-red-400">*</span></label>
                 <input type="email" value={form.billingEmail} onChange={(e) => handleChange('billingEmail', e.target.value)} required className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" placeholder="billing@acme.com" />
               </div>
+            </div>
+            <div data-platform-business-pack>
+              <label className="block text-sm font-medium text-slate-700 mb-1">Business pack</label>
+              <select
+                value={form.businessPack}
+                onChange={(e) => handleChange('businessPack', e.target.value as TenantBusinessPackId)}
+                className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              >
+                {TENANT_BUSINESS_PACK_CATALOG.map((pack) => (
+                  <option key={pack.id} value={pack.id}>
+                    {pack.label}
+                  </option>
+                ))}
+              </select>
+              <p className="text-xs text-slate-500 mt-1">{selectedPack.description}</p>
+              {packBlocked && (
+                <p className="text-xs text-amber-700 mt-1">
+                  Needs plan features: {selectedPack.requiredPlanFeatures.join(', ')}. Raise the plan or pick another pack.
+                </p>
+              )}
             </div>
             <div className="grid grid-cols-3 gap-4">
               <div>
@@ -297,14 +386,56 @@ function EditTenantModal({ tenant, open, onClose, onSaved }: { tenant: Tenant; o
 }
 
 // ============================================================
-// Plan Change Modal
+// Plan Change Modal — lists registry (system + custom) from Platform Plans
 // ============================================================
 function PlanChangeModal({ tenant, open, onClose, onChanged }: { tenant: Tenant; open: boolean; onClose: () => void; onChanged: () => void }) {
   const [selectedPlan, setSelectedPlan] = useState(tenant.plan);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [planMeta, setPlanMeta] = useState<PlatformPlanMeta[]>([]);
+  const [planFeatures, setPlanFeatures] = useState<Record<string, string[]>>({});
+  const [loadingPlans, setLoadingPlans] = useState(false);
 
-  useEffect(() => { if (open) { setSelectedPlan(tenant.plan); setError(''); } }, [open, tenant.plan]);
+  useEffect(() => {
+    if (!open) return;
+    setSelectedPlan(tenant.plan);
+    setError('');
+    setLoadingPlans(true);
+    void platformApi.plans
+      .get()
+      .then((res) => {
+        if (!res.data.success || !res.data.data) {
+          setError(res.data.error || 'Failed to load plans');
+          setPlanMeta(PLAN_ORDER.map((slug) => ({
+            slug,
+            name: slug,
+            description: '',
+            baseTier: slug,
+            isSystem: true,
+            isActive: true,
+            sortOrder: 0,
+          })));
+          setPlanFeatures(Object.fromEntries(PLAN_ORDER.map((p) => [p, PLAN_LIMITS[p]?.features ?? []])));
+          return;
+        }
+        const data = res.data.data;
+        setPlanMeta(data.planMeta?.length ? data.planMeta : PLAN_ORDER.map((slug) => ({
+          slug,
+          name: slug,
+          description: '',
+          baseTier: slug,
+          isSystem: true,
+          isActive: true,
+          sortOrder: 0,
+        })));
+        setPlanFeatures(data.plans || {});
+      })
+      .catch((err: unknown) => {
+        const axiosErr = err as { response?: { data?: { error?: string } } };
+        setError(axiosErr.response?.data?.error || 'Failed to load plans');
+      })
+      .finally(() => setLoadingPlans(false));
+  }, [open, tenant.plan]);
 
   const handleSubmit = async () => {
     if (selectedPlan === tenant.plan) { onClose(); return; }
@@ -322,40 +453,81 @@ function PlanChangeModal({ tenant, open, onClose, onChanged }: { tenant: Tenant;
 
   if (!open) return null;
 
-  const isUpgrade = PLAN_ORDER.indexOf(selectedPlan) > PLAN_ORDER.indexOf(tenant.plan);
+  const options = planMeta.filter((p) => p.isActive !== false);
+  const selectedMeta = options.find((p) => p.slug === selectedPlan);
+  const currentMeta = options.find((p) => p.slug === tenant.plan);
+  const priceFor = (slug: string, meta?: PlatformPlanMeta) =>
+    PLAN_PRICING[slug] ?? PLAN_PRICING[meta?.baseTier || ''] ?? null;
+  const tierRank = (slug: string, meta?: PlatformPlanMeta) => {
+    const tier = meta?.baseTier || (PLAN_ORDER.includes(slug as typeof PLAN_ORDER[number]) ? slug : 'FREE');
+    return PLAN_ORDER.indexOf(tier as typeof PLAN_ORDER[number]);
+  };
+  const isUpgrade = tierRank(selectedPlan, selectedMeta) > tierRank(tenant.plan, currentMeta);
 
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40" onClick={onClose}>
-      <div className="bg-white w-full max-w-md rounded-xl shadow-xl p-6 space-y-4" onClick={(e) => e.stopPropagation()}>
+      <div className="bg-white w-full max-w-md rounded-xl shadow-xl p-6 space-y-4 max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between">
           <h3 className="text-lg font-semibold text-slate-900">Change Plan</h3>
           <button onClick={onClose} className="text-slate-400 hover:text-slate-600"><X className="w-5 h-5" /></button>
         </div>
-        <p className="text-sm text-slate-500">Current: <strong className="text-slate-800">{tenant.plan}</strong> (${PLAN_PRICING[tenant.plan]}/mo)</p>
+        <p className="text-sm text-slate-500">
+          Current: <strong className="text-slate-800">{currentMeta?.name || tenant.plan}</strong>
+          {priceFor(tenant.plan, currentMeta) != null ? ` ($${priceFor(tenant.plan, currentMeta)}/mo)` : ''}
+        </p>
         {error && <div className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg p-3">{error}</div>}
-        <div className="space-y-2">
-          {PLAN_ORDER.map((plan) => (
-            <label key={plan} className={`flex items-center gap-3 p-3 rounded-lg border cursor-pointer transition-colors ${selectedPlan === plan ? 'border-indigo-500 bg-indigo-50' : 'border-slate-200 hover:border-slate-300'}`}>
-              <input type="radio" name="plan" value={plan} checked={selectedPlan === plan} onChange={() => setSelectedPlan(plan)} className="accent-indigo-600" />
-              <div className="flex-1">
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-medium text-slate-900">{plan}</span>
-                  <span className="text-sm text-slate-500">${PLAN_PRICING[plan]}/mo</span>
-                </div>
-                <p className="text-xs text-slate-400 mt-0.5">{PLAN_FEATURES[plan]?.join(', ')}</p>
-              </div>
-            </label>
-          ))}
-        </div>
+        {loadingPlans ? (
+          <p className="text-sm text-slate-500">Loading plans…</p>
+        ) : (
+          <div className="space-y-2">
+            {options.map((plan) => {
+              const modules = (planFeatures[plan.slug] || []).filter((f) => !f.startsWith('report.'));
+              const reports = (planFeatures[plan.slug] || []).filter((f) => f.startsWith('report.'));
+              const price = priceFor(plan.slug, plan);
+              return (
+                <label
+                  key={plan.slug}
+                  className={`flex items-center gap-3 p-3 rounded-lg border cursor-pointer transition-colors ${selectedPlan === plan.slug ? 'border-indigo-500 bg-indigo-50' : 'border-slate-200 hover:border-slate-300'}`}
+                >
+                  <input
+                    type="radio"
+                    name="plan"
+                    value={plan.slug}
+                    checked={selectedPlan === plan.slug}
+                    onChange={() => setSelectedPlan(plan.slug)}
+                    className="accent-indigo-600"
+                  />
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-medium text-slate-900 truncate">
+                        {plan.name}
+                        {!plan.isSystem && (
+                          <span className="ml-2 text-[10px] uppercase tracking-wide text-indigo-600">custom</span>
+                        )}
+                      </span>
+                      {price != null && <span className="text-sm text-slate-500 shrink-0">${price}/mo</span>}
+                    </div>
+                    <p className="text-xs text-slate-400 mt-0.5 truncate">
+                      Limits: {plan.baseTier}
+                      {modules.length ? ` · ${modules.slice(0, 6).map((f) => f.replace(/_/g, ' ')).join(', ')}${modules.length > 6 ? '…' : ''}` : ''}
+                      {reports.length ? ` · ${reports.length} reports` : ''}
+                    </p>
+                  </div>
+                </label>
+              );
+            })}
+          </div>
+        )}
         {selectedPlan !== tenant.plan && (
           <div className={`flex items-center gap-2 text-sm p-2 rounded-lg ${isUpgrade ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>
             {isUpgrade ? <ArrowUpRight className="w-4 h-4" /> : <ArrowDownRight className="w-4 h-4" />}
-            {isUpgrade ? 'Upgrade' : 'Downgrade'}: {tenant.plan} → {selectedPlan} (${PLAN_PRICING[selectedPlan]}/mo)
+            {isUpgrade ? 'Upgrade' : 'Change'}: {tenant.plan} → {selectedPlan}
+            {priceFor(selectedPlan, selectedMeta) != null ? ` ($${priceFor(selectedPlan, selectedMeta)}/mo)` : ''}
           </div>
         )}
         <div className="flex justify-end gap-3 pt-2">
           <button type="button" onClick={onClose} className="px-4 py-2 text-sm rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50">Cancel</button>
-          <button onClick={handleSubmit} disabled={saving || selectedPlan === tenant.plan} className="px-4 py-2 text-sm rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50">
+          <button onClick={handleSubmit} disabled={saving || loadingPlans || selectedPlan === tenant.plan} className="px-4 py-2 text-sm rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50">
             {saving ? 'Changing...' : 'Confirm Change'}
           </button>
         </div>
@@ -382,6 +554,23 @@ function TenantDetailDrawer({ tenant, onClose, onRefresh }: { tenant: Tenant; on
   const [deactivating, setDeactivating] = useState(false);
   const [deactivateConfirm, setDeactivateConfirm] = useState('');
   const [deactivateError, setDeactivateError] = useState('');
+  const [livePlanFeatures, setLivePlanFeatures] = useState<Record<string, string[]> | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    platformApi.plans
+      .get()
+      .then((res) => {
+        if (cancelled || !res.data.success || !res.data.data) return;
+        setLivePlanFeatures(res.data.data.plans);
+      })
+      .catch(() => {
+        if (!cancelled) setLivePlanFeatures(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [tenant.id, tenant.plan]);
 
   const handleDeactivate = async () => {
     if (deactivateConfirm !== tenant.slug) {
@@ -533,7 +722,7 @@ function TenantDetailDrawer({ tenant, onClose, onRefresh }: { tenant: Tenant; on
                 <div>
                   <p className="text-xs text-slate-500 uppercase tracking-wide mb-2">Plan Features</p>
                   <div className="flex flex-wrap gap-1.5">
-                    {(PLAN_FEATURES[tenant.plan] || []).map((f) => (
+                    {moduleLabelsForPlan(tenant.plan, livePlanFeatures).map((f) => (
                       <span key={f} className="px-2 py-0.5 bg-slate-100 text-slate-600 rounded text-xs">{f}</span>
                     ))}
                   </div>

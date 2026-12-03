@@ -101,8 +101,8 @@ describe('tenant schema SSOT — copy ledger cannot fake apply', () => {
     );
   });
 
-  it('CURRENT_SCHEMA_VERSION matches 621–647 MoMo/banking/targets/expense/ownership/FEFO/sale-totals/store-issue/gift/bad-debt/invoice-sync/restaurant-oversell P&L SSOT', () => {
-    expect(CURRENT_SCHEMA_VERSION).toBe(647);
+  it('CURRENT_SCHEMA_VERSION matches 621–657 MoMo/banking/targets/expense/ownership/FEFO/sale-totals/store-issue/gift/bad-debt/invoice-sync/restaurant-oversell/requisition-engine/internal-issue/history-profile/business-pack/plan-features/plan-registry P&L SSOT', () => {
+    expect(CURRENT_SCHEMA_VERSION).toBe(657);
     const sqlDir = path.resolve(process.cwd(), '..', 'shared', 'sql');
     const stamp = fs.readFileSync(path.join(sqlDir, '621_tenant_schema_ssot.sql'), 'utf8');
     expect(stamp).toContain('SELECT 621');
@@ -249,6 +249,45 @@ describe('tenant schema SSOT — copy ledger cannot fake apply', () => {
     );
     expect(restaurantOversellSql).toContain('restaurant_allow_oversell');
     expect(restaurantOversellSql).toContain('SELECT 647');
+    const requisitionEngineSql = fs.readFileSync(
+      path.join(sqlDir, '648_requisition_engine_enabled.sql'),
+      'utf8',
+    );
+    expect(requisitionEngineSql).toContain('requisition_engine_enabled');
+    expect(requisitionEngineSql).toContain('SELECT 648');
+    const internalIssueSql = fs.readFileSync(
+      path.join(sqlDir, '649_internal_issue_engine_enabled.sql'),
+      'utf8',
+    );
+    expect(internalIssueSql).toContain('internal_issue_engine_enabled');
+    expect(internalIssueSql).toContain('SELECT 649');
+    const historyProfileSql = fs.readFileSync(
+      path.join(sqlDir, '650_history_profile.sql'),
+      'utf8',
+    );
+    expect(historyProfileSql).toContain('history_profile');
+    expect(historyProfileSql).toContain("DEFAULT 'RETAIL'");
+    expect(historyProfileSql).toContain('SELECT 650');
+    const businessPackSql = fs.readFileSync(
+      path.join(sqlDir, '651_business_pack.sql'),
+      'utf8',
+    );
+    expect(businessPackSql).toContain('business_pack');
+    expect(businessPackSql).toContain("DEFAULT 'RETAIL_POS'");
+    expect(businessPackSql).toContain('SELECT 651');
+    const planFeaturesSql = fs.readFileSync(
+      path.join(sqlDir, '656_platform_plan_features.sql'),
+      'utf8',
+    );
+    expect(planFeaturesSql).toContain('platform_plan_features');
+    expect(planFeaturesSql).toContain("('FREE', 'pos')");
+    expect(planFeaturesSql).toContain('SELECT 656');
+    const planRegistrySql = fs.readFileSync(
+      path.join(sqlDir, '657_platform_plans_registry.sql'),
+      'utf8',
+    );
+    expect(planRegistrySql).toContain('platform_plans');
+    expect(planRegistrySql).toContain('SELECT 657');
     const createInvPayTrigger = fs.readFileSync(
       path.join(sqlDir, 'create_invoice_payment_trigger.sql'),
       'utf8',

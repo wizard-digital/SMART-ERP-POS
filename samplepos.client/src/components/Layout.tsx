@@ -1,7 +1,9 @@
 import { useMemo, useState, useEffect } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
+import { planFeaturesAllowModule } from '@shared/capabilities';
 import { useAuth } from '../hooks/useAuth';
 import { useTenant } from '../contexts/TenantContext';
+import { useReportPathAllows } from '../hooks/useReportAccess';
 import { PasswordExpiryWarning } from './auth/PasswordExpiryWarning';
 import ServerClock from './ServerClock';
 import NotificationCenter from './notifications/NotificationCenter';
@@ -36,6 +38,8 @@ interface NavItem {
   color: string;
   permissions?: string[];
   feature?: string;
+  /** When set, also require plan report entitlement for this path (SSOT). */
+  reportPath?: string;
   requiresRestaurant?: boolean;
   /** Tenant system_settings.sales_targets_enabled */
   requiresSalesTargets?: boolean;
@@ -62,6 +66,7 @@ function LayoutChrome({ children }: LayoutProps) {
   const brandName = config.branding.companyName || config.name || 'SMART ERP';
   const { data: restaurantEnabled = false } = useRestaurantEnabled();
   const { data: salesTargetsEnabled = false } = useSalesTargetsEnabled();
+  const planAllowsReportPath = useReportPathAllows();
   const userInitial = user?.fullName?.charAt(0).toUpperCase() || 'U';
 
   useEffect(() => {
@@ -142,7 +147,7 @@ function LayoutChrome({ children }: LayoutProps) {
     { name: 'Orders Queue', path: '/orders-queue', icon: '📋', color: 'text-orange-600', permissions: ['orders.read', 'orders.pay'], feature: 'pos' },
     { name: 'Inventory', path: '/inventory', icon: '📦', color: 'text-purple-600', permissions: ['inventory.read'], feature: 'inventory' },
     { name: 'Customers', path: '/customers', icon: '👥', color: 'text-yellow-600', permissions: ['customers.read'], feature: 'customers' },
-    { name: 'Suppliers', path: '/suppliers', icon: '🏢', color: 'text-indigo-600', permissions: ['suppliers.read'], feature: 'purchase_orders' },
+    { name: 'Suppliers', path: '/suppliers', icon: '🏢', color: 'text-indigo-600', permissions: ['suppliers.read'], feature: 'customers' },
     { name: 'Sales', path: '/sales', icon: '💰', color: 'text-emerald-600', permissions: ['sales.read'], feature: 'pos' },
     /** Manage-only + tenant flag; cashiers see progress on Sales when enabled */
     {
@@ -162,7 +167,15 @@ function LayoutChrome({ children }: LayoutProps) {
     { name: 'Pricing', path: '/pricing', icon: '🏷️', color: 'text-rose-600', permissions: ['settings.read'], feature: 'pricing' },
     { name: 'Accounting', path: '/accounting', icon: '🧾', color: 'text-orange-600', permissions: ['accounting.read'], feature: 'accounting' },
     { name: 'Reports', path: '/reports', icon: '📈', color: 'text-cyan-600', permissions: ['reports.read', 'reports.sales_view', 'reports.financial_view'], feature: 'reports' },
-    { name: 'Category Reports', path: '/reports/category-intelligence', icon: '🏷️', color: 'text-indigo-600', permissions: ['reports.financial_view'], feature: 'reports' },
+    {
+      name: 'Category Reports',
+      path: '/reports/category-intelligence',
+      icon: '🏷️',
+      color: 'text-indigo-600',
+      permissions: ['reports.financial_view'],
+      feature: 'reports',
+      reportPath: '/reports/category-intelligence',
+    },
   ];
 
   const adminNavItems: NavItem[] = [
@@ -220,14 +233,24 @@ function LayoutChrome({ children }: LayoutProps) {
       if (item.requiresRestaurant && !restaurantEnabled) return false;
       if (item.requiresSalesTargets && !salesTargetsEnabled) return false;
       if (item.feature) {
+        // Same fail-closed SSOT as useFeatureAccess / planFeaturesAllowModule (never allow-all on empty)
         if (tenantLoading) return false;
-        if (planFeatures.length > 0 && !planFeatures.includes(item.feature)) return false;
+        if (!planFeaturesAllowModule(planFeatures, item.feature)) return false;
       }
+      if (item.reportPath && !planAllowsReportPath(item.reportPath)) return false;
       if (!item.permissions) return true;
       if (!authz) return false;
       return item.permissions.some((p) => authz.hasPermission(p));
     });
-  }, [user, permissions, planFeatures, tenantLoading, restaurantEnabled, salesTargetsEnabled]);
+  }, [
+    user,
+    permissions,
+    planFeatures,
+    tenantLoading,
+    restaurantEnabled,
+    salesTargetsEnabled,
+    planAllowsReportPath,
+  ]);
 
   const handleLogout = () => {
     logout();

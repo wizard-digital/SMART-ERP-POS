@@ -59,12 +59,14 @@ function mockNext() {
  */
 const ROUTE_GATED_FEATURES = [
     'accounting',
+    'crm',
     'customers',
     'expenses',
     'hr',
     'inventory',
     'invoices',
     'pos',
+    'pricing',
     'purchase_orders',
     'reports',
 ] as const;
@@ -108,7 +110,7 @@ const ROUTE_TO_FEATURE_MAP: Record<string, string> = {
     '/api/customers': 'customers',
     '/api/suppliers': 'customers',
     '/api/deposits': 'customers',
-    '/api/crm': 'customers',
+    '/api/crm': 'crm',
 
     // POS (FREE+)
     '/api/sales': 'pos',
@@ -119,10 +121,12 @@ const ROUTE_TO_FEATURE_MAP: Record<string, string> = {
     '/api/cash-registers': 'pos',
     '/api/discounts': 'pos',
     '/api/payments': 'pos',
-    '/api/pricing': 'pos',
+    '/api/pricing': 'pricing',
 
     // Inventory (STARTER+)
     '/api/inventory': 'inventory',
+    '/api/requisitions': 'inventory',
+    '/api/store-issues': 'inventory',
     '/api/goods-receipts': 'inventory',
     '/api/return-grn': 'inventory',
     '/api/stock-movements': 'inventory',
@@ -237,10 +241,8 @@ describe('DEEP: Orphan & Ghost Feature Detection', () => {
         const KNOWN_NON_ROUTE_FEATURES = [
             'api_access',
             'basic_reports',
-            'crm',
             'custom_domain',
             'edge_sync',
-            'pricing',
             'priority_support',
         ];
 
@@ -446,8 +448,41 @@ describe('DEEP: Middleware Edge Cases', () => {
         expect(res.statusCode).toBe(403);
     });
 
-    it('tenant with null plan should return 403 (unknown plan)', () => {
+    it('tenant with null plan falls back to FREE entitlements (pos allowed)', () => {
         const mw = requireFeature('pos');
+        const tenant = { id: 't1', slug: 'shop', plan: null as unknown as string };
+        const res = mockRes();
+        const next = mockNext();
+
+        mw(mockReq(tenant), res, next);
+
+        expect(next).toHaveBeenCalled();
+    });
+
+    it('tenant with undefined plan falls back to FREE entitlements (pos allowed)', () => {
+        const mw = requireFeature('pos');
+        const tenant = { id: 't1', slug: 'shop', plan: undefined as unknown as string };
+        const res = mockRes();
+        const next = mockNext();
+
+        mw(mockReq(tenant), res, next);
+
+        expect(next).toHaveBeenCalled();
+    });
+
+    it('tenant with empty string plan falls back to FREE entitlements (pos allowed)', () => {
+        const mw = requireFeature('pos');
+        const tenant = { id: 't1', slug: 'shop', plan: '' };
+        const res = mockRes();
+        const next = mockNext();
+
+        mw(mockReq(tenant), res, next);
+
+        expect(next).toHaveBeenCalled();
+    });
+
+    it('null plan still blocks modules not on FREE', () => {
+        const mw = requireFeature('accounting');
         const tenant = { id: 't1', slug: 'shop', plan: null as unknown as string };
         const res = mockRes();
         const next = mockNext();
@@ -456,30 +491,7 @@ describe('DEEP: Middleware Edge Cases', () => {
 
         expect(next).not.toHaveBeenCalled();
         expect(res.statusCode).toBe(403);
-    });
-
-    it('tenant with undefined plan should return 403', () => {
-        const mw = requireFeature('pos');
-        const tenant = { id: 't1', slug: 'shop', plan: undefined as unknown as string };
-        const res = mockRes();
-        const next = mockNext();
-
-        mw(mockReq(tenant), res, next);
-
-        expect(next).not.toHaveBeenCalled();
-        expect(res.statusCode).toBe(403);
-    });
-
-    it('tenant with empty string plan should return 403', () => {
-        const mw = requireFeature('pos');
-        const tenant = { id: 't1', slug: 'shop', plan: '' };
-        const res = mockRes();
-        const next = mockNext();
-
-        mw(mockReq(tenant), res, next);
-
-        expect(next).not.toHaveBeenCalled();
-        expect(res.statusCode).toBe(403);
+        expect((res.body as { error_code?: string }).error_code).toBe('ERR_PLAN_FEATURE_BLOCKED');
     });
 });
 
@@ -537,7 +549,7 @@ describe('DEEP: Error Response Contract', () => {
         expect(Object.keys(body).sort()).toEqual(expectedKeys.sort());
     });
 
-    it('details object has exactly feature, currentPlan, requiredPlans', () => {
+    it('details object has exactly feature, currentPlan, baseTier, requiredPlans', () => {
         const mw = requireFeature('accounting');
         const tenant = { id: 't1', slug: 'free-shop', plan: 'FREE' };
         const res = mockRes();
@@ -546,7 +558,8 @@ describe('DEEP: Error Response Contract', () => {
         mw(mockReq(tenant), res, next);
 
         const details = (res.body as Record<string, unknown>).details as Record<string, unknown>;
-        expect(Object.keys(details).sort()).toEqual(['currentPlan', 'feature', 'requiredPlans']);
+        expect(Object.keys(details).sort()).toEqual(['baseTier', 'currentPlan', 'feature', 'requiredPlans']);
+        expect(details.baseTier).toBe('FREE');
     });
 
     it('requiredPlans is sorted by plan tier (ascending)', () => {

@@ -41,7 +41,7 @@
 // - Readable IDs (*Number): INDIGO
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import Layout from '../components/Layout';
 import { formatCurrency } from '../utils/currency';
@@ -76,7 +76,8 @@ import {
   visibleInventoryReports,
 } from '../config/inventoryReportCatalog';
 import { useRestaurantEnabled } from '../hooks/useRestaurantEnabled';
-
+import { useInternalIssueEngineEnabled } from '../hooks/useInternalIssueEngineEnabled';
+import { useReportPathAllows } from '../hooks/useReportAccess';
 /** Inclusive equal-length window immediately before [start, end] (YYYY-MM-DD). */
 function equalLengthPriorRange(startYmd: string, endYmd: string): { start: string; end: string } {
   const parse = (s: string) => {
@@ -1082,6 +1083,8 @@ export default function ReportsPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const { data: restaurantEnabled = false } = useRestaurantEnabled();
+  const { data: internalIssueEngineEnabled = false } = useInternalIssueEngineEnabled();
+  const planAllowsPath = useReportPathAllows();
   /** Clearance markdown is ADMIN-only — UI mirrors server; inventory.adjust cannot unlock it. */
   const canClearanceMarkdown = canPerformLotWriteDown(user?.role);
   const [selectedReport, setSelectedReport] = useState<ReportType | null>(null);
@@ -5732,14 +5735,26 @@ export default function ReportsPage() {
     );
   };
 
-  // Group reports by category
-  const groupedReports = REPORT_OPTIONS.reduce((acc, report) => {
-    if (!acc[report.category]) {
-      acc[report.category] = [];
-    }
-    acc[report.category].push(report);
-    return acc;
-  }, {} as Record<string, ReportOption[]>);
+  /** Catalogued deep-link reports → same paths as ReportFeatureGate / planReportCatalog. */
+  const REPORT_OPTION_PLAN_PATH: Partial<Record<ReportType, string>> = {
+    TAX_COMPLIANCE: '/reports/tax-compliance',
+    LIQUIDITY_MOVEMENTS: '/reports/liquidity-movements',
+    SALES_REPORT: '/reports/sales-analysis',
+    REORDER_RECOMMENDATIONS: '/reports/reorder',
+  };
+
+  // Group reports by category — hide cards denied by plan report entitlements
+  const groupedReports = useMemo(() => {
+    return REPORT_OPTIONS.reduce((acc, report) => {
+      const path = REPORT_OPTION_PLAN_PATH[report.value];
+      if (path && !planAllowsPath(path)) return acc;
+      if (!acc[report.category]) {
+        acc[report.category] = [];
+      }
+      acc[report.category].push(report);
+      return acc;
+    }, {} as Record<string, ReportOption[]>);
+  }, [planAllowsPath]);
 
   const categoryColors = {
     Sales: 'from-blue-500 to-blue-600',
@@ -5767,38 +5782,46 @@ export default function ReportsPage() {
               className="flex w-full flex-wrap gap-2 lg:w-auto lg:max-w-xl lg:justify-end"
               data-reports-shortcuts="true"
             >
-              <Link to="/reports/business-performance">
-                <button
-                  type="button"
-                  className="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-2 sm:px-4 rounded-lg shadow-md hover:shadow-lg transition-all flex items-center gap-2 text-sm min-h-[var(--layout-touch-target)]"
-                >
-                  Business Performance
-                </button>
-              </Link>
-              <Link to="/reports/expenses">
-                <button
-                  type="button"
-                  className="bg-blue-600 hover:bg-blue-700 text-white px-3 py-2 sm:px-4 rounded-lg shadow-md hover:shadow-lg transition-all flex items-center gap-2 text-sm min-h-[var(--layout-touch-target)]"
-                >
-                  Expense Reports
-                </button>
-              </Link>
-              <Link to="/reports/tax-compliance">
-                <button
-                  type="button"
-                  className="bg-slate-700 hover:bg-slate-800 text-white px-3 py-2 sm:px-4 rounded-lg shadow-md hover:shadow-lg transition-all flex items-center gap-2 text-sm min-h-[var(--layout-touch-target)]"
-                >
-                  Tax Compliance
-                </button>
-              </Link>
-              <Link to="/reports/liquidity-movements">
-                <button
-                  type="button"
-                  className="bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-2 sm:px-4 rounded-lg shadow-md hover:shadow-lg transition-all flex items-center gap-2 text-sm min-h-[var(--layout-touch-target)]"
-                >
-                  Liquidity Movements
-                </button>
-              </Link>
+              {planAllowsPath('/reports/business-performance') && (
+                <Link to="/reports/business-performance">
+                  <button
+                    type="button"
+                    className="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-2 sm:px-4 rounded-lg shadow-md hover:shadow-lg transition-all flex items-center gap-2 text-sm min-h-[var(--layout-touch-target)]"
+                  >
+                    Business Performance
+                  </button>
+                </Link>
+              )}
+              {planAllowsPath('/reports/expenses') && (
+                <Link to="/reports/expenses">
+                  <button
+                    type="button"
+                    className="bg-blue-600 hover:bg-blue-700 text-white px-3 py-2 sm:px-4 rounded-lg shadow-md hover:shadow-lg transition-all flex items-center gap-2 text-sm min-h-[var(--layout-touch-target)]"
+                  >
+                    Expense Reports
+                  </button>
+                </Link>
+              )}
+              {planAllowsPath('/reports/tax-compliance') && (
+                <Link to="/reports/tax-compliance">
+                  <button
+                    type="button"
+                    className="bg-slate-700 hover:bg-slate-800 text-white px-3 py-2 sm:px-4 rounded-lg shadow-md hover:shadow-lg transition-all flex items-center gap-2 text-sm min-h-[var(--layout-touch-target)]"
+                  >
+                    Tax Compliance
+                  </button>
+                </Link>
+              )}
+              {planAllowsPath('/reports/liquidity-movements') && (
+                <Link to="/reports/liquidity-movements">
+                  <button
+                    type="button"
+                    className="bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-2 sm:px-4 rounded-lg shadow-md hover:shadow-lg transition-all flex items-center gap-2 text-sm min-h-[var(--layout-touch-target)]"
+                  >
+                    Liquidity Movements
+                  </button>
+                </Link>
+              )}
             </div>
           </div>
 
@@ -5883,7 +5906,11 @@ export default function ReportsPage() {
                             ...INVENTORY_LEDGER_REPORTS,
                             ...INVENTORY_OPERATIONAL_REPORTS,
                           ],
-                          { restaurantEnabled: !!restaurantEnabled },
+                          {
+                            restaurantEnabled: !!restaurantEnabled,
+                            internalIssueEngineEnabled,
+                            planAllowsPath,
+                          },
                         ).map((card) => {
                           const badgeColor =
                             card.badge === 'Finance'
