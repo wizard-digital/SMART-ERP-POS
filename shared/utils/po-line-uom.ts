@@ -12,17 +12,83 @@
  */
 import Decimal from 'decimal.js';
 import { PricingEngine } from './pricingEngine.js';
+import { canonicalizeEntryUomLabel } from './entryUomSsot.js';
 
 export const PO_UNIT_COST_MIN_DP = 2;
 export const PO_UNIT_COST_MAX_DP = 6;
 
+/** Inventory base qty precision (matches NUMERIC(15,4) stock columns). */
+export const INVENTORY_BASE_QTY_DP = 4;
+
+/**
+ * Display qty × conversion factor → base inventory qty (SSOT).
+ * Uses Decimal; rounds HALF_UP to inventory base precision — no float drift.
+ */
 export function poLineBaseQuantity(
   quantity: number | string,
   conversionFactor: number | string = 1,
 ): number {
-  const q = Number(quantity) || 0;
-  const f = Number(conversionFactor) || 1;
-  return q * f;
+  const q = new Decimal(quantity || 0);
+  const f = new Decimal(conversionFactor || 1);
+  if (!f.isFinite() || f.lte(0)) {
+    return q.toDecimalPlaces(INVENTORY_BASE_QTY_DP, Decimal.ROUND_HALF_UP).toNumber();
+  }
+  return q
+    .times(f)
+    .toDecimalPlaces(INVENTORY_BASE_QTY_DP, Decimal.ROUND_HALF_UP)
+    .toNumber();
+}
+
+/** Base inventory qty → display qty in selected order UoM (precise Decimal). */
+export function displayQtyFromBase(
+  baseQty: number | string,
+  conversionFactor: number | string = 1,
+): string {
+  const f = new Decimal(conversionFactor || 1);
+  if (!f.isFinite() || f.lte(0)) {
+    return new Decimal(baseQty || 0)
+      .toDecimalPlaces(INVENTORY_BASE_QTY_DP, Decimal.ROUND_HALF_UP)
+      .toFixed();
+  }
+  const display = new Decimal(baseQty || 0).div(f);
+  const rounded = display.toDecimalPlaces(6, Decimal.ROUND_HALF_UP);
+  if (rounded.isInteger()) return rounded.toFixed(0);
+  return rounded.toFixed(6).replace(/\.?0+$/, '');
+}
+
+/** Normalize conversion factor for persistence (never 0 / NaN / invalid). */
+export function normalizeConversionFactor(factor: number | string | null | undefined): string {
+  try {
+    const f = new Decimal(factor == null || factor === '' ? 1 : factor);
+    if (!f.isFinite() || f.lte(0)) return '1';
+    return f.toDecimalPlaces(6, Decimal.ROUND_HALF_UP).toFixed();
+  } catch {
+    return '1';
+  }
+}
+
+/** Format entry qty with optional UoM label: "2 BOX". */
+export function formatQtyWithUom(
+  qty: number | string,
+  uomName?: string | null,
+): string {
+  const n = new Decimal(qty || 0);
+  const formatted = n.isInteger()
+    ? n.toFixed(0)
+    : n.toDecimalPlaces(6, Decimal.ROUND_HALF_UP).toFixed(6).replace(/\.?0+$/, '');
+  const uom = canonicalizeEntryUomLabel(uomName);
+  return `${formatted} ${uom}`;
+}
+
+/**
+ * Base qty → entry display with UoM (SSOT for transfer / issue print & detail).
+ */
+export function formatBaseQtyInEntryUom(
+  baseQty: number | string,
+  conversionFactor: number | string | null | undefined,
+  uomName?: string | null,
+): string {
+  return formatQtyWithUom(displayQtyFromBase(baseQty, conversionFactor ?? 1), uomName);
 }
 
 export function convertPoLineQuantityForUomChange(
@@ -31,11 +97,7 @@ export function convertPoLineQuantityForUomChange(
   newFactor: number | string,
 ): string {
   const baseQty = poLineBaseQuantity(quantity, oldFactor);
-  const nf = Number(newFactor) || 1;
-  if (nf <= 0) return String(quantity);
-  const converted = baseQty / nf;
-  const rounded = Math.round(converted * 1e6) / 1e6;
-  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(6).replace(/\.?0+$/, '');
+  return displayQtyFromBase(baseQty, newFactor);
 }
 
 export function poLineDisplayUnitCost(

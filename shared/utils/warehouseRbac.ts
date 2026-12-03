@@ -89,6 +89,8 @@ export const WAREHOUSE_ROUTE_PREFIXES = [
   '/inventory/stores',
   '/inventory/store-transfers',
   '/inventory/transfer-approvals',
+  '/inventory/internal-supply',
+  '/inventory/requisitions',
 ] as const;
 
 export function isWarehouseRoutePath(pathname: string): boolean {
