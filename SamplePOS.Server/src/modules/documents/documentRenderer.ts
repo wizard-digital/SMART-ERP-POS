@@ -58,6 +58,12 @@ import {
     toStoreIssueBodyData,
 } from './bodies/storeIssueBody.js';
 import {
+    renderStoreTransferBody,
+    toStoreTransferBodyData,
+} from './bodies/storeTransferBody.js';
+import { storeTransferService } from '../inventory/warehouse/storeTransferService.js';
+import { storeLocationRepository } from '../inventory/warehouse/storeLocationRepository.js';
+import {
     renderDeliveryNoteBody,
     type DeliveryNoteBodyData,
 } from './bodies/deliveryNoteBody.js';
@@ -131,6 +137,7 @@ export type DocumentType =
     | 'PURCHASE_ORDER'
     | 'GOODS_RECEIPT'
     | 'STORE_ISSUE'
+    | 'STORE_TRANSFER'
     | 'DELIVERY_NOTE'
     | 'CREDIT_NOTE'
     | 'CUSTOMER_STATEMENT'
@@ -187,6 +194,8 @@ export async function render(
             return renderGoodsReceipt(pool, req, theme, output);
         case 'STORE_ISSUE':
             return renderStoreIssue(pool, req, theme, output);
+        case 'STORE_TRANSFER':
+            return renderStoreTransfer(pool, req, theme, output);
         case 'DELIVERY_NOTE':
             return renderDeliveryNote(pool, req, theme, output);
         case 'CREDIT_NOTE':
@@ -728,11 +737,53 @@ async function renderStoreIssue(
             status === 'CANCELLED' ? 'CANCELLED' : status === 'DRAFT' ? 'DRAFT' : undefined,
     };
 
+    let issuedByName: string | null = null;
+    const issuerId = doc.postedBy || doc.createdBy;
+    if (issuerId) {
+        const ur = await pool.query<{ name: string | null }>(
+            'SELECT COALESCE(full_name, email) AS name FROM users WHERE id = $1',
+            [issuerId],
+        );
+        issuedByName = ur.rows[0]?.name ?? null;
+    }
+
     const ctx = createDocument(meta, theme, output, { paperSize: req.paperSize ?? 'A4' });
-    renderStoreIssueBody(ctx, toStoreIssueBodyData(doc));
+    renderStoreIssueBody(ctx, toStoreIssueBodyData(doc, { issuedByName }));
     finalizeDocument(ctx, meta);
 
     return { filename: `${doc.documentNumber || `gi-${req.id}`}.pdf`, contentType: 'application/pdf' };
+}
+
+// =============================================================================
+// STORE TRANSFER / INTERNAL SUPPLY
+// =============================================================================
+
+async function renderStoreTransfer(
+    pool: Pool,
+    req: RenderRequest,
+    theme: DocumentTheme,
+    output: Writable,
+): Promise<RenderResult> {
+    const doc = await storeTransferService.getTransfer(pool, req.id);
+    if (!doc) throw new Error('Store transfer not found');
+    const stores = await storeLocationRepository.listActive(pool);
+    const byId = new Map(stores.map((s) => [s.id, s.name]));
+    const source = byId.get(doc.sourceStoreId) || 'Source';
+    const destination = byId.get(doc.destinationStoreId) || 'Destination';
+    const status = String(doc.status || 'DRAFT').toUpperCase();
+    const meta: DocumentMeta = {
+        title: doc.workflowMode === 'REQUEST' ? 'STOCK REQUISITION' : 'STORE TRANSFER',
+        number: doc.transferNumber,
+        subtitle: `${source} → ${destination}`,
+        watermark: status === 'CANCELLED' ? 'CANCELLED' : status === 'DRAFT' ? 'DRAFT' : undefined,
+    };
+    const ctx = createDocument(meta, theme, output, { paperSize: req.paperSize ?? 'A4' });
+    renderStoreTransferBody(ctx, toStoreTransferBodyData(doc, { source, destination }));
+    finalizeDocument(ctx, meta);
+    return {
+        filename: `${doc.transferNumber || `st-${req.id}`}.pdf`,
+        contentType: 'application/pdf',
+    };
 }
 
 // =============================================================================

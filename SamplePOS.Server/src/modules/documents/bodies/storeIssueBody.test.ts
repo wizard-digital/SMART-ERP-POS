@@ -50,12 +50,14 @@ function doc(over: Partial<StoreIssueDocument> = {}): StoreIssueDocument {
 
 describe('store issue PDF body', () => {
   it('maps a posted goods issue for print (number, store, issued qty, 5150)', () => {
-    const body = toStoreIssueBodyData(doc());
+    const body = toStoreIssueBodyData(doc(), { issuedByName: 'System Administrator' });
     expect(body.header.documentNumber).toBe('GI-2026-00002');
     expect(body.header.issuedTo).toBe('Kitchen');
     expect(body.header.storeName).toBe('MAIN');
     expect(body.header.expenseAccountCode).toBe('5150');
     expect(body.header.posted).toBe(true);
+    expect(body.header.issuedByName).toBe('System Administrator');
+    expect(body.header.receivedByName).toBe('Chef');
     expect(body.items).toEqual([
       expect.objectContaining({
         productName: 'Abchlor eye droped',
@@ -65,6 +67,15 @@ describe('store issue PDF body', () => {
         lineCost: 9000,
       }),
     ]);
+  });
+
+  it('signature Received by falls back to issue-to when requester is blank', () => {
+    const body = toStoreIssueBodyData(
+      doc({ requestedByName: null, issuedTo: 'HOUSEKEEPING' }),
+      { issuedByName: 'System Administrator' },
+    );
+    expect(body.header.issuedByName).toBe('System Administrator');
+    expect(body.header.receivedByName).toBe('Housekeeping');
   });
 
   it('prints requested and issued in the unit of entry (not only base qty)', () => {

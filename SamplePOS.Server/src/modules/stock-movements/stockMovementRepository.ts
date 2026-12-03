@@ -21,7 +21,7 @@ const MOVEMENT_SORT_COLUMNS: Record<string, string> = {
   unitCost: 'sm.unit_cost',
   totalValue: '(ABS(sm.quantity) * COALESCE(sm.unit_cost, 0))',
   balanceAfter: 'bc.balance_after',
-  reference: "COALESCE(s.sale_number, gr.receipt_number, sm.reference_id::text, '')",
+  reference: "COALESCE(s.sale_number, gr.receipt_number, st.transfer_number, sm.reference_id::text, '')",
   notes: 'sm.notes',
 };
 
@@ -121,6 +121,7 @@ export async function getMovementsByProduct(
        b.batch_number AS "batchNumber",
        s.sale_number AS "saleNumber",
        gr.receipt_number AS "grNumber",
+       st.transfer_number AS "transferNumber",
        sup."CompanyName" AS "supplierName",
        u.full_name AS "userName",
        bc.balance_after AS "balanceAfter"
@@ -129,6 +130,7 @@ export async function getMovementsByProduct(
      LEFT JOIN inventory_batches b ON sm.batch_id = b.id
      LEFT JOIN sales s ON sm.reference_type = 'SALE' AND sm.reference_id = s.id
      LEFT JOIN goods_receipts gr ON sm.reference_type = 'GOODS_RECEIPT' AND sm.reference_id = gr.id
+     LEFT JOIN store_transfers st ON sm.reference_type = 'STORE_TRANSFER' AND sm.reference_id = st.id
      LEFT JOIN purchase_orders po ON gr.purchase_order_id = po.id
      LEFT JOIN suppliers sup ON po.supplier_id = sup."Id"
      LEFT JOIN product_uoms def_uom ON def_uom.product_id = p.id AND def_uom.is_default = true
@@ -196,6 +198,7 @@ export async function getMovementsByBatch(
        b.batch_number AS "batchNumber",
        s.sale_number AS "saleNumber",
        gr.receipt_number AS "grNumber",
+       st.transfer_number AS "transferNumber",
        sup."CompanyName" AS "supplierName",
        u.full_name AS "userName",
        bc.balance_after AS "balanceAfter"
@@ -204,6 +207,7 @@ export async function getMovementsByBatch(
      LEFT JOIN inventory_batches b ON sm.batch_id = b.id
      LEFT JOIN sales s ON sm.reference_type = 'SALE' AND sm.reference_id = s.id
      LEFT JOIN goods_receipts gr ON sm.reference_type = 'GOODS_RECEIPT' AND sm.reference_id = gr.id
+     LEFT JOIN store_transfers st ON sm.reference_type = 'STORE_TRANSFER' AND sm.reference_id = st.id
      LEFT JOIN purchase_orders po ON gr.purchase_order_id = po.id
      LEFT JOIN suppliers sup ON po.supplier_id = sup."Id"
      LEFT JOIN product_uoms def_uom ON def_uom.product_id = p.id AND def_uom.is_default = true
@@ -238,7 +242,8 @@ export async function getAllMovements(
 
   if (filters?.movementType) {
     const types = Array.isArray(filters.movementType) ? filters.movementType : [filters.movementType];
-    whereClauses.push(`sm.movement_type = ANY($${paramIndex++})`);
+    // PG enum vs text[] — cast column so ANY($n::text[]) resolves.
+    whereClauses.push(`sm.movement_type::text = ANY($${paramIndex++}::text[])`);
     values.push(types);
   }
 
@@ -260,6 +265,7 @@ export async function getAllMovements(
        OR COALESCE(b.batch_number, '') ILIKE $${paramIndex}
        OR COALESCE(s.sale_number, '') ILIKE $${paramIndex}
        OR COALESCE(gr.receipt_number, '') ILIKE $${paramIndex}
+       OR COALESCE(st.transfer_number, '') ILIKE $${paramIndex}
        OR COALESCE(sm.notes, '') ILIKE $${paramIndex}
        OR COALESCE(sm.reference_id::text, '') ILIKE $${paramIndex})`
     );
@@ -281,6 +287,7 @@ export async function getAllMovements(
      LEFT JOIN inventory_batches b ON sm.batch_id = b.id
      LEFT JOIN sales s ON sm.reference_type = 'SALE' AND sm.reference_id = s.id
      LEFT JOIN goods_receipts gr ON sm.reference_type = 'GOODS_RECEIPT' AND sm.reference_id = gr.id
+     LEFT JOIN store_transfers st ON sm.reference_type = 'STORE_TRANSFER' AND sm.reference_id = st.id
      ${whereClause}`,
     values
   );
@@ -320,6 +327,7 @@ export async function getAllMovements(
        b.batch_number AS "batchNumber",
        s.sale_number AS "saleNumber",
        gr.receipt_number AS "grNumber",
+       st.transfer_number AS "transferNumber",
        sup."CompanyName" AS "supplierName",
        bc.balance_after AS "balanceAfter"
      FROM stock_movements sm
@@ -327,6 +335,7 @@ export async function getAllMovements(
      LEFT JOIN inventory_batches b ON sm.batch_id = b.id
      LEFT JOIN sales s ON sm.reference_type = 'SALE' AND sm.reference_id = s.id
      LEFT JOIN goods_receipts gr ON sm.reference_type = 'GOODS_RECEIPT' AND sm.reference_id = gr.id
+     LEFT JOIN store_transfers st ON sm.reference_type = 'STORE_TRANSFER' AND sm.reference_id = st.id
      LEFT JOIN purchase_orders po ON gr.purchase_order_id = po.id
      LEFT JOIN suppliers sup ON po.supplier_id = sup."Id"
      LEFT JOIN product_uoms def_uom ON def_uom.product_id = p.id AND def_uom.is_default = true

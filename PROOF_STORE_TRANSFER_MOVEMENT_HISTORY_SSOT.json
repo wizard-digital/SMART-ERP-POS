@@ -1,0 +1,42 @@
+{
+  "suite": "STORE_TRANSFER_MOVEMENT_HISTORY_SSOT",
+  "passed": true,
+  "gates": [
+    {
+      "id": "RECORD_HELPER",
+      "ok": true,
+      "detail": "Helper writes STORE_TRANSFER audit rows without GL"
+    },
+    {
+      "id": "WIRED_ON_ALL_LEGS",
+      "ok": true,
+      "detail": "Immediate + staged dispatch/receive each record a movement leg"
+    },
+    {
+      "id": "APPROVE_STILL_NO_STOCK",
+      "ok": true,
+      "detail": "Approve remains movement-free; stock only on dispatch/receive"
+    },
+    {
+      "id": "MIGRATION_654",
+      "ok": true,
+      "detail": "654 deletes shortage DAMAGE scars, backfills TRANSFER_OUT/IN; schema >= 654"
+    },
+    {
+      "id": "LIST_JOINS_TRANSFER_NUMBER",
+      "ok": true,
+      "detail": "stock_movements list joins store_transfers.transfer_number"
+    },
+    {
+      "id": "UI_SHOWS_TRANSFER_NUMBER",
+      "ok": true,
+      "detail": "StockMovementsPage labels Transfer In/Out and shows ST number"
+    },
+    {
+      "id": "HISTORY_PROFILE_TRANSFERS_BUCKET",
+      "ok": true,
+      "detail": "History profile transfers family includes TRANSFER_IN/OUT"
+    }
+  ],
+  "generatedAt": "2026-12-03T04:43:24.875Z"
+}

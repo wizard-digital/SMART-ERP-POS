@@ -27,7 +27,7 @@ import {
 import { lotService } from '../inventory-lot/lotService.js';
 import { isMultistoreEnabled } from '../inventory/warehouse/multistoreSettings.js';
 import { storeLocationRepository } from '../inventory/warehouse/storeLocationRepository.js';
-import { isRestaurantModeEnabled } from '../restaurant/restaurantSettings.js';
+import { isStoreIssueTenantAccessEnabled } from './internalIssueSettings.js';
 import {
   STORE_ISSUE_ECONOMIC_EVENT,
   STORE_ISSUE_EXPENSE_ACCOUNT,
@@ -44,6 +44,7 @@ import {
   isSellableIssueStoreType,
   normalizeIssuedTo,
   normalizeStoreIssueLines,
+  storeIssueEntryQty,
   type StoreIssueDraftInput,
   type StoreIssueDocument,
 } from '../../../../shared/store-issue/index.js';
@@ -55,9 +56,9 @@ import {
 } from './storeIssueStock.js';
 
 async function assertEnabled(conn: Pool | PoolClient): Promise<void> {
-  if (!(await isRestaurantModeEnabled(conn))) {
+  if (!(await isStoreIssueTenantAccessEnabled(conn))) {
     throw new ForbiddenError(
-      'Store Issue to Expense requires Restaurant mode. Enable it in system settings.',
+      'Store Issue to Expense requires Restaurant mode or Internal disbursement engine. Enable one in Settings → System.',
     );
   }
   if (!(await storeIssueRepository.tableExists(conn))) {
@@ -121,21 +122,33 @@ async function insertIssueMovement(
     userId: string;
     movementType?: string;
     referenceType?: string;
+    /** Entry (operator) UoM — optional snapshot for history labels. */
+    uomId?: string | null;
+    baseUomId?: string | null;
+    enteredQty?: number | null;
+    conversionFactor?: number | null;
   },
 ): Promise<void> {
   const movementNumber = await allocateNextMovementNumber(client);
+  const factor = Number(params.conversionFactor || 1) || 1;
+  const baseQty = Math.abs(params.quantity);
+  const enteredQty =
+    params.enteredQty != null && Number.isFinite(Number(params.enteredQty))
+      ? Math.abs(Number(params.enteredQty))
+      : baseQty / factor;
   await client.query(
     `INSERT INTO stock_movements (
        movement_number, product_id, batch_id, movement_type, quantity, unit_cost,
        reference_type, reference_id, notes, created_by_id,
-       economic_event, posts_gl
-     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+       economic_event, posts_gl,
+       uom_id, base_uom_id, entered_qty, conversion_factor
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
     [
       movementNumber,
       params.productId,
       params.batchId,
       params.movementType || STORE_ISSUE_MOVEMENT_TYPE,
-      Math.abs(params.quantity).toFixed(6),
+      baseQty.toFixed(6),
       params.unitCost,
       params.referenceType || 'STORE_ISSUE',
       params.documentId,
@@ -143,6 +156,10 @@ async function insertIssueMovement(
       params.userId,
       STORE_ISSUE_ECONOMIC_EVENT,
       true,
+      params.uomId ?? null,
+      params.baseUomId ?? null,
+      enteredQty.toFixed(6),
+      factor,
     ],
   );
 }
@@ -193,7 +210,7 @@ async function recordStoreIssueToGL(
 
 export const storeIssueService = {
   async isEnabled(pool: Pool = globalPool): Promise<boolean> {
-    if (!(await isRestaurantModeEnabled(pool))) return false;
+    if (!(await isStoreIssueTenantAccessEnabled(pool))) return false;
     return storeIssueRepository.tableExists(pool);
   },
 
@@ -406,11 +423,12 @@ export const storeIssueService = {
 
       for (const line of doc.lines) {
         await validateStockProduct(client, line.productId);
-        const productRes = await client.query<{ name: string }>(
-          `SELECT name FROM products WHERE id = $1`,
+        const productRes = await client.query<{ name: string; base_uom_id: string | null }>(
+          `SELECT name, base_uom_id FROM products WHERE id = $1`,
           [line.productId],
         );
         const productName = productRes.rows[0]?.name ?? line.productId;
+        const productBaseUomId = productRes.rows[0]?.base_uom_id ?? null;
 
         const stock = await assertStoreIssueStock(client, {
           productId: line.productId,
@@ -453,16 +471,22 @@ export const storeIssueService = {
           lineCost: Money.toNumber(lineCost),
         });
 
+        const lineFactor = Number(line.conversionFactor || 1) || 1;
         for (const layer of consumeResult.layers) {
+          const layerBase = Number(layer.quantity || 0);
           await insertIssueMovement(client, {
             productId: line.productId,
             batchId: layer.lotId,
-            quantity: layer.quantity,
+            quantity: layerBase,
             unitCost: layer.costPrice,
             documentId: doc.id,
             documentNumber: doc.documentNumber,
             notes: `Store issue ${doc.documentNumber} → ${doc.issuedTo} — ${productName}`,
             userId,
+            uomId: line.uomId,
+            baseUomId: productBaseUomId,
+            enteredQty: storeIssueEntryQty(layerBase, lineFactor),
+            conversionFactor: lineFactor,
           });
         }
         await syncProductQuantity(client, line.productId);

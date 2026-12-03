@@ -1,0 +1,77 @@
+{
+  "feature": "HISTORY_PROFILE_PHASE_F",
+  "provenAt": "2026-12-03T04:43:24.988Z",
+  "contract": "history_profile DEFAULT RETAIL; DISTRIBUTION hides Sale; one ledger; Movement History + Product History + API mask; GOODS_ISSUE in product history when disbursements on",
+  "gates": [
+    {
+      "id": "SQL_DEFAULT_RETAIL",
+      "ok": true,
+      "detail": "650 history_profile DEFAULT RETAIL"
+    },
+    {
+      "id": "SCHEMA_VERSION_650",
+      "ok": true,
+      "detail": "CURRENT_SCHEMA_VERSION >= 650 (history profile landed)"
+    },
+    {
+      "id": "POSTCONDITION",
+      "ok": true,
+      "detail": "migration postcondition registered"
+    },
+    {
+      "id": "DEFAULT_RETAIL",
+      "ok": true,
+      "detail": "default RETAIL with sales visible"
+    },
+    {
+      "id": "DISTRIBUTION_MASK",
+      "ok": true,
+      "detail": "DISTRIBUTION hides Sale; shows disbursement"
+    },
+    {
+      "id": "ONE_LEDGER_SSOT",
+      "ok": true,
+      "detail": "SSOT documents one ledger"
+    },
+    {
+      "id": "TYPES_REPO",
+      "ok": true,
+      "detail": "DTO + PATCH column"
+    },
+    {
+      "id": "SERVICE_VALIDATE",
+      "ok": true,
+      "detail": "server validates profile; clears families on preset"
+    },
+    {
+      "id": "SETTINGS_UI",
+      "ok": true,
+      "detail": "settings panel under inventory/warehouse"
+    },
+    {
+      "id": "MOVEMENTS_UI",
+      "ok": true,
+      "detail": "Movement History filters by profile"
+    },
+    {
+      "id": "PRODUCT_HISTORY_UI",
+      "ok": true,
+      "detail": "Product History filters by profile"
+    },
+    {
+      "id": "SERVER_HISTORY_MASK",
+      "ok": true,
+      "detail": "API product history respects profile; GOODS_ISSUE; enum↔text cast safe"
+    },
+    {
+      "id": "PRODUCT_HISTORY_TYPE_SSOT",
+      "ok": true,
+      "detail": "HTTP type filter uses ProductHistoryTypeEnum SSOT (not a stale short enum)"
+    }
+  ],
+  "summary": {
+    "total": 13,
+    "passed": 13,
+    "failed": 0
+  }
+}

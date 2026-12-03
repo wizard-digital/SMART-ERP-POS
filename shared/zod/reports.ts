@@ -477,7 +477,23 @@ export const StockMovementAnalysisRequestSchema = z.object({
   startDate: z.string(),
   endDate: z.string(),
   productId: z.string().uuid().optional(),
-  movementType: z.enum(['GOODS_RECEIPT', 'SALE', 'ADJUSTMENT_IN', 'ADJUSTMENT_OUT', 'TRANSFER_IN', 'TRANSFER_OUT', 'RETURN', 'DAMAGE', 'EXPIRY']).optional(),
+  movementType: z
+    .enum([
+      'GOODS_RECEIPT',
+      'SALE',
+      'ADJUSTMENT_IN',
+      'ADJUSTMENT_OUT',
+      'TRANSFER_IN',
+      'TRANSFER_OUT',
+      'RETURN',
+      'DAMAGE',
+      'EXPIRY',
+      'OPENING_BALANCE',
+      'GOODS_ISSUE',
+      'GOODS_ISSUE_REVERSAL',
+      'SUPPLIER_RETURN',
+    ])
+    .optional(),
   format: z.enum(['pdf', 'csv', 'json']).default('json'),
 }).strict();
 
@@ -496,7 +512,23 @@ export const StockMovementAnalysisParamsSchema = z.object({
   start_date: z.string(),
   end_date: z.string(),
   product_id: z.string().uuid().optional(),
-  movement_type: z.enum(['GOODS_RECEIPT', 'SALE', 'ADJUSTMENT_IN', 'ADJUSTMENT_OUT', 'TRANSFER_IN', 'TRANSFER_OUT', 'RETURN', 'DAMAGE', 'EXPIRY', 'OPENING_BALANCE']).optional(),
+  movement_type: z
+    .enum([
+      'GOODS_RECEIPT',
+      'SALE',
+      'ADJUSTMENT_IN',
+      'ADJUSTMENT_OUT',
+      'TRANSFER_IN',
+      'TRANSFER_OUT',
+      'RETURN',
+      'DAMAGE',
+      'EXPIRY',
+      'OPENING_BALANCE',
+      'GOODS_ISSUE',
+      'GOODS_ISSUE_REVERSAL',
+      'SUPPLIER_RETURN',
+    ])
+    .optional(),
   format: z.enum(['pdf', 'csv', 'json']).default('json'),
 });
 

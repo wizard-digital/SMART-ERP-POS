@@ -1,12 +1,15 @@
 // Product History Controller - HTTP handling and validation
+// Query `type` SSOT: shared/zod/product-history ProductHistoryTypeEnum
 
 import type { Request, Response } from 'express';
 import { z } from 'zod';
+import { ProductHistoryTypeEnum } from '../../../../shared/zod/product-history.js';
 import { productHistoryService } from './productHistoryService.js';
 import { asyncHandler } from '../../middleware/errorHandler.js';
 import { pool as globalPool } from '../../db/pool.js';
 
-const QuerySchema = z
+/** HTTP query parser — type enum must stay aligned with ProductHistoryTypeEnum. */
+export const ProductHistoryHttpQuerySchema = z
   .object({
     page: z
       .string()
@@ -18,26 +21,14 @@ const QuerySchema = z
       .transform((v) => (v ? Math.min(parseInt(v, 10), 200) : 100)),
     startDate: z.string().optional(),
     endDate: z.string().optional(),
-    type: z
-      .enum([
-        'GOODS_RECEIPT',
-        'SALE',
-        'ADJUSTMENT_IN',
-        'ADJUSTMENT_OUT',
-        'TRANSFER_IN',
-        'TRANSFER_OUT',
-        'RETURN',
-        'DAMAGE',
-        'EXPIRY',
-      ])
-      .optional(),
+    type: ProductHistoryTypeEnum.optional(),
   })
   .strict();
 
 export const getProductHistory = asyncHandler(async (req: Request, res: Response) => {
   const pool = req.tenantPool || globalPool;
   const { id } = req.params;
-  const q = QuerySchema.parse(req.query);
+  const q = ProductHistoryHttpQuerySchema.parse(req.query);
 
   const result = await productHistoryService.getProductHistory(
     id,

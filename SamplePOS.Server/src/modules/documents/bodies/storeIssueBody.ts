@@ -16,6 +16,10 @@ export interface StoreIssueBodyData {
     issuedTo: string;
     storeName: string;
     requestedByName: string | null;
+    /** Poster / issuer display name (signature block). */
+    issuedByName: string | null;
+    /** Receiver display name — requester, else issue-to dept (signature block). */
+    receivedByName: string | null;
     expenseAccountCode: string;
     notes: string | null;
     reversalReason: string | null;
@@ -39,15 +43,24 @@ function issuedToLabel(value: string): string {
   return raw.charAt(0) + raw.slice(1).toLowerCase();
 }
 
-export function toStoreIssueBodyData(doc: StoreIssueDocument): StoreIssueBodyData {
+export function toStoreIssueBodyData(
+  doc: StoreIssueDocument,
+  actors?: { issuedByName?: string | null },
+): StoreIssueBodyData {
+  const issuedTo = issuedToLabel(doc.issuedTo);
+  const requested = doc.requestedByName?.trim() || null;
+  const issuedBy = actors?.issuedByName?.trim() || null;
   return {
     header: {
       documentNumber: doc.documentNumber,
       status: doc.status,
       issueDate: doc.issueDate,
-      issuedTo: issuedToLabel(doc.issuedTo),
+      issuedTo,
       storeName: doc.storeLocationName || 'Company stock',
-      requestedByName: doc.requestedByName,
+      requestedByName: requested,
+      issuedByName: issuedBy,
+      // Prefer named requester; otherwise the issue-to department (e.g. Housekeeping).
+      receivedByName: requested || issuedTo || null,
       expenseAccountCode: doc.expenseAccountCode || '5150',
       notes: doc.notes,
       reversalReason: doc.reversalReason,
@@ -154,6 +167,14 @@ export function renderStoreIssueBody(ctx: LayoutContext, data: StoreIssueBodyDat
   doc.moveDown(1);
   const sigY = doc.y;
   const sigW = (contentWidth - theme.spacing.lg) / 2;
+  const issuedBy = data.header.issuedByName?.trim() || '—';
+  const receivedBy = data.header.receivedByName?.trim() || '—';
+  doc
+    .fillColor(theme.colors.text)
+    .font(theme.fonts.family)
+    .fontSize(theme.fonts.size.sm)
+    .text(issuedBy, contentLeft, sigY + 8, { width: sigW })
+    .text(receivedBy, contentLeft + sigW + theme.spacing.lg, sigY + 8, { width: sigW });
   doc
     .strokeColor(theme.colors.border)
     .lineWidth(0.5)

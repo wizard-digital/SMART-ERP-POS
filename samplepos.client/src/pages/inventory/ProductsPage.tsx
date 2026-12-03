@@ -59,6 +59,8 @@ import {
   getHistoryActor,
   type ProductHistoryType
 } from '../../hooks/useProductHistory';
+import { useHistoryProfile } from '../../hooks/useHistoryProfile';
+import { isProductHistoryTypeVisible } from '@shared/inventory';
 import { useSubmitOnEnter } from '../../hooks/useSubmitOnEnter';
 import { DamagedItemsBanner, OpeningStockDialog } from '../../components/inventory/DamagedItemsBanner';
 import { ProductStockDetailCards } from '../../components/inventory/ProductStockDetailCards';
@@ -340,6 +342,28 @@ export default function ProductsPage() {
     startDate?: string;
     endDate?: string;
   }>({});
+  const { resolved: historyProfile } = useHistoryProfile();
+  const historyTypeOptions = useMemo(
+    () =>
+      (
+        [
+          { value: 'GOODS_RECEIPT', label: 'Goods Receipt' },
+          { value: 'SALE', label: 'Sale' },
+          { value: 'ADJUSTMENT_IN', label: 'Adjustment In' },
+          { value: 'ADJUSTMENT_OUT', label: 'Adjustment Out' },
+          { value: 'TRANSFER_IN', label: 'Transfer In' },
+          { value: 'TRANSFER_OUT', label: 'Transfer Out' },
+          { value: 'RETURN', label: 'Customer Return' },
+          { value: 'GOODS_ISSUE', label: 'Disbursed' },
+          { value: 'GOODS_ISSUE_REVERSAL', label: 'Disburse reverse' },
+          { value: 'SUPPLIER_RETURN', label: 'Supplier Return' },
+          { value: 'DAMAGE', label: 'Damage' },
+          { value: 'EXPIRY', label: 'Expiry' },
+          { value: 'OPENING_BALANCE', label: 'Opening Balance' },
+        ] as Array<{ value: ProductHistoryType; label: string }>
+      ).filter((opt) => isProductHistoryTypeVisible(opt.value, historyProfile)),
+    [historyProfile],
+  );
   const [adjustTarget, setAdjustTarget] = useState<AdjustInventoryTarget | null>(null);
   const [showAdjustDrawer, setShowAdjustDrawer] = useState(false);
   const [productAdjustStoreId, setProductAdjustStoreId] = useState<string>('');
@@ -2313,14 +2337,30 @@ export default function ProductsPage() {
                   className={`px-3 py-1.5 text-xs rounded border ${!historyFilters.type ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-gray-700 border-gray-300'}`}
                   onClick={() => setHistoryFilters({ ...historyFilters, type: undefined })}
                 >All</button>
-                <button
-                  className={`px-3 py-1.5 text-xs rounded border ${historyFilters.type === 'GOODS_RECEIPT' ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-gray-700 border-gray-300'}`}
-                  onClick={() => setHistoryFilters({ ...historyFilters, type: 'GOODS_RECEIPT' })}
-                >Purchases</button>
-                <button
-                  className={`px-3 py-1.5 text-xs rounded border ${historyFilters.type === 'SALE' ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-gray-700 border-gray-300'}`}
-                  onClick={() => setHistoryFilters({ ...historyFilters, type: 'SALE' })}
-                >Sales</button>
+                {isProductHistoryTypeVisible('GOODS_RECEIPT', historyProfile) ? (
+                  <button
+                    className={`px-3 py-1.5 text-xs rounded border ${historyFilters.type === 'GOODS_RECEIPT' ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-gray-700 border-gray-300'}`}
+                    onClick={() => setHistoryFilters({ ...historyFilters, type: 'GOODS_RECEIPT' })}
+                  >Purchases</button>
+                ) : null}
+                {isProductHistoryTypeVisible('SALE', historyProfile) ? (
+                  <button
+                    className={`px-3 py-1.5 text-xs rounded border ${historyFilters.type === 'SALE' ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-gray-700 border-gray-300'}`}
+                    onClick={() => setHistoryFilters({ ...historyFilters, type: 'SALE' })}
+                  >Sales</button>
+                ) : null}
+                {isProductHistoryTypeVisible('GOODS_ISSUE', historyProfile) ? (
+                  <button
+                    className={`px-3 py-1.5 text-xs rounded border ${historyFilters.type === 'GOODS_ISSUE' ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-gray-700 border-gray-300'}`}
+                    onClick={() => setHistoryFilters({ ...historyFilters, type: 'GOODS_ISSUE' })}
+                  >Disbursed</button>
+                ) : null}
+                {isProductHistoryTypeVisible('TRANSFER_IN', historyProfile) ? (
+                  <button
+                    className={`px-3 py-1.5 text-xs rounded border ${historyFilters.type === 'TRANSFER_IN' || historyFilters.type === 'TRANSFER_OUT' ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-gray-700 border-gray-300'}`}
+                    onClick={() => setHistoryFilters({ ...historyFilters, type: 'TRANSFER_IN' })}
+                  >Transferred</button>
+                ) : null}
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -2335,15 +2375,11 @@ export default function ProductsPage() {
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm"
                   >
                     <option value="">All Types</option>
-                    <option value="GOODS_RECEIPT">Goods Receipt</option>
-                    <option value="SALE">Sale</option>
-                    <option value="ADJUSTMENT_IN">Adjustment In</option>
-                    <option value="ADJUSTMENT_OUT">Adjustment Out</option>
-                    <option value="TRANSFER_IN">Transfer In</option>
-                    <option value="TRANSFER_OUT">Transfer Out</option>
-                    <option value="RETURN">Return</option>
-                    <option value="DAMAGE">Damage</option>
-                    <option value="EXPIRY">Expiry</option>
+                    {historyTypeOptions.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
                   </select>
                 </div>
                 <div>
@@ -2378,7 +2414,7 @@ export default function ProductsPage() {
                   <div>
                     <div className="text-xs text-gray-600 font-medium">Total IN</div>
                     <div className="text-lg font-bold text-green-600">
-                      {historyData.summary.totalInQuantity.toFixed(2)}
+                      {formatQuantityChange(historyData.summary.totalInQuantity).replace(/^\+/, '')}
                     </div>
                     <div className="text-xs text-gray-500">
                       {formatCurrency(historyData.summary.totalInValue)}
@@ -2387,7 +2423,7 @@ export default function ProductsPage() {
                   <div>
                     <div className="text-xs text-gray-600 font-medium">Total OUT</div>
                     <div className="text-lg font-bold text-orange-600">
-                      {historyData.summary.totalOutQuantity.toFixed(2)}
+                      {formatQuantityChange(historyData.summary.totalOutQuantity).replace(/^\+/, '')}
                     </div>
                     <div className="text-xs text-gray-500">
                       {formatCurrency(historyData.summary.totalOutValue)}
@@ -2397,7 +2433,7 @@ export default function ProductsPage() {
                     <div className="text-xs text-gray-600 font-medium">Net Change</div>
                     <div className={`text-lg font-bold ${historyData.summary.netQuantityChange >= 0 ? 'text-green-600' : 'text-red-600'
                       }`}>
-                      {formatQuantityChange(historyData.summary.netQuantityChange)} ({Math.abs(historyData.summary.netQuantityChange).toFixed(2)})
+                      {formatQuantityChange(historyData.summary.netQuantityChange)}
                     </div>
                   </div>
                   <div>
@@ -2512,7 +2548,12 @@ export default function ProductsPage() {
                             {/* Enhanced Details by Type */}
                             {item.reference && item.type === 'GOODS_RECEIPT' && (() => {
                               const defaultUom = selectedProductWithUom?.productUoms?.find((u: ProductUomRow) => u.isDefault);
-                              const fallbackUom = defaultUom?.uomSymbol || defaultUom?.uomName || '';
+                              const baseUom =
+                                item.uomSymbol ||
+                                item.uomName ||
+                                defaultUom?.uomSymbol ||
+                                defaultUom?.uomName ||
+                                '';
 
                               return (
                                 <div className="mt-2 grid grid-cols-2 md:grid-cols-4 gap-2 text-xs text-gray-600">
@@ -2523,10 +2564,10 @@ export default function ProductsPage() {
                                     <div><span className="text-gray-500">Received:</span> {formatDisplayDate(item.reference.receivedDate)}</div>
                                   )}
                                   {typeof item.reference.orderedQuantity === 'number' && (
-                                    <div><span className="text-gray-500">Ordered:</span> {item.reference.orderedQuantity}</div>
+                                    <div><span className="text-gray-500">Ordered:</span> {item.reference.orderedQuantity} {baseUom}</div>
                                   )}
                                   {typeof item.quantityChange === 'number' && (
-                                    <div><span className="text-gray-500">Received:</span> {item.quantityChange} {item.uomName || fallbackUom}</div>
+                                    <div><span className="text-gray-500">Received:</span> {formatQuantityChange(item.quantityChange).replace(/^\+/, '')} {baseUom}</div>
                                   )}
                                   {typeof item.reference.poUnitPrice === 'number' && (
                                     <div><span className="text-gray-500">PO Unit:</span> {formatCurrency(item.reference.poUnitPrice)}</div>
@@ -2536,7 +2577,7 @@ export default function ProductsPage() {
                                   )}
                                   {typeof item.reference.qtyVariance === 'number' && item.reference.qtyVariance !== 0 && (
                                     <div className={`${item.reference.qtyVariance > 0 ? 'text-orange-700' : 'text-green-700'}`}>
-                                      <span className="text-gray-500">Qty Var:</span> {formatQuantityChange(item.reference.qtyVariance)}
+                                      <span className="text-gray-500">Qty Var:</span> {formatQuantityChange(item.reference.qtyVariance)} {baseUom}
                                     </div>
                                   )}
                                   {typeof item.reference.costVariance === 'number' && item.reference.costVariance !== 0 && (
@@ -2551,7 +2592,7 @@ export default function ProductsPage() {
                                     <div><span className="text-gray-500">Batch Status:</span> {item.reference.batchStatus}</div>
                                   )}
                                   {typeof item.reference.batchRemainingQty === 'number' && (
-                                    <div><span className="text-gray-500">Batch Remaining:</span> {item.reference.batchRemainingQty} {item.uomName || fallbackUom}</div>
+                                    <div><span className="text-gray-500">Batch Remaining:</span> {item.reference.batchRemainingQty} {baseUom}</div>
                                   )}
                                 </div>
                               );
@@ -2615,20 +2656,25 @@ export default function ProductsPage() {
                             )}
                           </div>
 
-                          {/* Quantity Display */}
+                          {/* Quantity Display — always base UoM (quantityChange is base SSOT) */}
                           {(() => {
                             const defaultUom = selectedProductWithUom?.productUoms?.find((u: ProductUomRow) => u.isDefault);
-                            const fallbackUom = defaultUom?.uomSymbol || defaultUom?.uomName || '';
+                            const baseUom =
+                              item.uomSymbol ||
+                              item.uomName ||
+                              defaultUom?.uomSymbol ||
+                              defaultUom?.uomName ||
+                              '';
 
                             return (
                               <div className="text-right ml-4">
                                 <div className={`text-xl font-bold ${item.quantityChange >= 0 ? 'text-green-600' : 'text-orange-600'
                                   }`}>
-                                  {formatQuantityChange(item.quantityChange)} {item.uomName || fallbackUom}
+                                  {formatQuantityChange(item.quantityChange)} {baseUom}
                                 </div>
                                 {item.runningQuantity !== undefined && (
                                   <div className="text-sm text-gray-500">
-                                    Balance: {item.runningQuantity} {item.uomName || fallbackUom}
+                                    Balance: {formatQuantityChange(item.runningQuantity).replace(/^\+/, '')} {baseUom}
                                   </div>
                                 )}
                               </div>

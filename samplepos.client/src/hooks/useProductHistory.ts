@@ -28,7 +28,10 @@ export type ProductHistoryType =
   | 'RETURN'
   | 'DAMAGE'
   | 'EXPIRY'
-  | 'OPENING_BALANCE';
+  | 'OPENING_BALANCE'
+  | 'GOODS_ISSUE'
+  | 'GOODS_ISSUE_REVERSAL'
+  | 'SUPPLIER_RETURN';
 
 // Type-safe history item interface
 export interface ProductHistoryItem {
@@ -204,16 +207,29 @@ export function getHistoryTypeVariant(type: ProductHistoryType): {
     DAMAGE: { color: 'text-red-700', bgColor: 'bg-red-100', label: 'Damage' },
     EXPIRY: { color: 'text-gray-700', bgColor: 'bg-gray-100', label: 'Expiry' },
     OPENING_BALANCE: { color: 'text-cyan-700', bgColor: 'bg-cyan-100', label: 'Opening Bal.' },
+    GOODS_ISSUE: { color: 'text-rose-700', bgColor: 'bg-rose-100', label: 'Disbursed' },
+    GOODS_ISSUE_REVERSAL: {
+      color: 'text-rose-800',
+      bgColor: 'bg-rose-50',
+      label: 'Disburse reverse',
+    },
+    SUPPLIER_RETURN: { color: 'text-fuchsia-700', bgColor: 'bg-fuchsia-100', label: 'Supplier return' },
   };
-  return variants[type];
+  return variants[type] ?? { color: 'text-gray-700', bgColor: 'bg-gray-100', label: type };
 }
 
 /**
- * Format quantity change with +/- sign
+ * Format quantity change with +/- sign at inventory base precision (4dp).
  */
 export function formatQuantityChange(qty: number): string {
-  const sign = qty >= 0 ? '+' : '';
-  return `${sign}${qty}`;
+  if (!Number.isFinite(qty)) return '+0';
+  const sign = qty >= 0 ? '+' : '-';
+  const abs = Math.abs(qty);
+  const rounded = Math.round(abs * 1e4) / 1e4;
+  const body = Number.isInteger(rounded)
+    ? String(rounded)
+    : rounded.toFixed(4).replace(/\.?0+$/, '');
+  return `${sign}${body}`;
 }
 
 /**
@@ -261,6 +277,9 @@ export function getHistoryActor(item: ProductHistoryItem): { label: string; name
     DAMAGE: 'Recorded by',
     EXPIRY: 'Recorded by',
     OPENING_BALANCE: 'Set by',
+    GOODS_ISSUE: 'Issued by',
+    GOODS_ISSUE_REVERSAL: 'Reversed by',
+    SUPPLIER_RETURN: 'Returned by',
   };
 
   let name: string | undefined;
