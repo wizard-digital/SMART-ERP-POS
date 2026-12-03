@@ -8,6 +8,7 @@ import { useOfflineStockLevels } from './useOfflineData';
 import { useMultistoreEnabled } from './useMultistore';
 import { useStoreTransfers } from './useWarehouse';
 import type { StoreTransfer } from '../../../shared/types/storeTransfer';
+import { OPEN_STORE_TRANSFER_STATUS_SET } from '../../../shared/utils/storeTransferStatusSsot';
 
 export interface InventoryCommandCenterMetrics {
   receiptsToday: number;
@@ -27,7 +28,7 @@ export interface RecentActivityItem {
   referenceLabel?: string;
 }
 
-const OPEN_TRANSFER_STATUSES = new Set(['DRAFT', 'APPROVED', 'DISPATCHED', 'IN_TRANSIT']);
+const OPEN_TRANSFER_STATUSES = OPEN_STORE_TRANSFER_STATUS_SET;
 
 function isBusinessToday(iso: string): boolean {
   const datePart = iso.includes('T') ? iso.slice(0, 10) : iso;

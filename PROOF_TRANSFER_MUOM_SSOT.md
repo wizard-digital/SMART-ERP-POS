@@ -9,6 +9,7 @@ Passed: **true**
 - PASS `ROUTE_DTO`: Create route accepts UoM snapshot; quantity is base
 - PASS `PICKER_BASE`: Picker converts entry→base before emit and snapshots UoM
 - PASS `CREATE_PAYLOAD`: Create payload forwards UoM snapshot
+- PASS `CLIENT_CREATE_TYPES`: Create field parity route↔api + hook derives api type (no qty-only hole)
 - PASS `APPROVE_FREEZE`: Approve seeds from line snapshot; Requested columns ignore Approved UoM edits
 - PASS `DETAIL_ENTRY`: Detail drawer shows entry UoM quantities
 - PASS `PDF_ENTRY`: PDF body has UoM column + entry qty display

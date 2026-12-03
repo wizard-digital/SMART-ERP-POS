@@ -38,6 +38,11 @@
       "detail": "Create payload forwards UoM snapshot"
     },
     {
+      "id": "CLIENT_CREATE_TYPES",
+      "ok": true,
+      "detail": "Create field parity route↔api + hook derives api type (no qty-only hole)"
+    },
+    {
       "id": "APPROVE_FREEZE",
       "ok": true,
       "detail": "Approve seeds from line snapshot; Requested columns ignore Approved UoM edits"
@@ -73,5 +78,5 @@
       "detail": "formatBaseQtyInEntryUom labels BOX"
     }
   ],
-  "generatedAt": "2026-12-03T04:59:56.607Z"
+  "generatedAt": "2026-12-03T16:09:18.470Z"
 }

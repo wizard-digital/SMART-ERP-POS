@@ -594,6 +594,107 @@ export const api = {
       apiClient.get<ApiResponse>(`sales/${id}/refunds`),
   },
 
+  /** Flag only — REQUEST writes use warehouse.storeTransfers (SSOT). */
+  requisitions: {
+    getEnabled: () =>
+      apiClient.get<
+        ApiResponse<{
+          enabled: boolean;
+          flagOn?: boolean;
+          multistoreOn?: boolean;
+          fulfillment?: string;
+          writeSurface?: string;
+        }>
+      >('requisitions/enabled'),
+  },
+
+  /** Store Issue (5150) — inventory plan mount; restaurant OR internal_issue engine */
+  storeIssues: {
+    getEnabled: () =>
+      apiClient.get<
+        ApiResponse<{
+          enabled: boolean;
+          restaurantOn?: boolean;
+          internalIssueOn?: boolean;
+          access?: boolean;
+        }>
+      >('store-issues/enabled'),
+    listStockProducts: (params?: { search?: string; limit?: number }) =>
+      apiClient.get<ApiResponse>('store-issues/stock-products', { params }),
+    availability: (productId: string, storeLocationId?: string | null) =>
+      apiClient.get<
+        ApiResponse<{
+          productId: string;
+          productName: string;
+          availableQty: number;
+          storeLabel: string;
+        }>
+      >('store-issues/availability', {
+        params: { productId, storeLocationId: storeLocationId || undefined },
+      }),
+    list: (params?: { status?: string; limit?: number }) =>
+      apiClient.get<ApiResponse>('store-issues', { params }),
+    getById: (id: string) => apiClient.get<ApiResponse>(`store-issues/${id}`),
+    create: (data: {
+      issueDate?: string;
+      storeLocationId?: string | null;
+      issuedTo?: 'KITCHEN' | 'BAR' | 'HOUSEKEEPING' | 'OTHER';
+      requestedByName?: string | null;
+      notes?: string | null;
+      lines: Array<{
+        productId: string;
+        requestedQtyBase: number;
+        issuedQtyBase: number;
+        sortOrder?: number;
+        notes?: string | null;
+        uomId?: string | null;
+        uomName?: string | null;
+        conversionFactor?: number;
+      }>;
+    }) => apiClient.post<ApiResponse>('store-issues', data),
+    postNow: (data: {
+      issueDate?: string;
+      storeLocationId?: string | null;
+      issuedTo?: 'KITCHEN' | 'BAR' | 'HOUSEKEEPING' | 'OTHER';
+      requestedByName?: string | null;
+      notes?: string | null;
+      lines: Array<{
+        productId: string;
+        requestedQtyBase: number;
+        issuedQtyBase: number;
+        sortOrder?: number;
+        notes?: string | null;
+        uomId?: string | null;
+        uomName?: string | null;
+        conversionFactor?: number;
+      }>;
+    }) => apiClient.post<ApiResponse>('store-issues/post-now', data),
+    update: (
+      id: string,
+      data: {
+        issueDate?: string;
+        storeLocationId?: string | null;
+        issuedTo?: 'KITCHEN' | 'BAR' | 'HOUSEKEEPING' | 'OTHER';
+        requestedByName?: string | null;
+        notes?: string | null;
+        lines?: Array<{
+          productId: string;
+          requestedQtyBase: number;
+          issuedQtyBase: number;
+          sortOrder?: number;
+          notes?: string | null;
+          uomId?: string | null;
+          uomName?: string | null;
+          conversionFactor?: number;
+        }>;
+      },
+    ) => apiClient.patch<ApiResponse>(`store-issues/${id}`, data),
+    post: (id: string) => apiClient.post<ApiResponse>(`store-issues/${id}/post`),
+    cancel: (id: string) => apiClient.post<ApiResponse>(`store-issues/${id}/cancel`),
+    reverse: (id: string, reason: string) =>
+      apiClient.post<ApiResponse>(`store-issues/${id}/reverse`, { reason }),
+  },
+
   salesTargets: {
     getEnabled: () =>
       apiClient.get<ApiResponse<{ enabled: boolean }>>('sales-targets/enabled'),
@@ -883,8 +984,15 @@ export const api = {
         notes?: string | null;
         overrideReason?: string | null;
         overrideComments?: string | null;
+        forceWorkflowMode?: 'REQUEST';
         assortmentExpansions?: Array<{ productId: string; expandPermanently: boolean }>;
-        lines: Array<{ productLotId: string; quantity: number }>;
+        lines: Array<{
+          productLotId: string;
+          quantity: number;
+          uomId?: string | null;
+          uomName?: string | null;
+          conversionFactor?: number | string | null;
+        }>;
       }) => apiClient.post<ApiResponse>('inventory/store-transfers', data),
       previewAssortment: (data: {
         destinationStoreId: string;
@@ -2014,83 +2122,6 @@ export const api = {
     analyticsBuffet: (params?: { from?: string; to?: string }) =>
       apiClient.get<ApiResponse>('kitchen-production/analytics/buffet', { params }),
 
-    issuesEnabled: () =>
-      apiClient.get<ApiResponse<{ enabled: boolean }>>('kitchen-production/issues/enabled'),
-    listIssueStockProducts: (params?: { search?: string; limit?: number }) =>
-      apiClient.get<ApiResponse>('kitchen-production/issues/stock-products', { params }),
-    issueAvailability: (productId: string, storeLocationId?: string | null) =>
-      apiClient.get<
-        ApiResponse<{
-          productId: string;
-          productName: string;
-          availableQty: number;
-          storeLabel: string;
-        }>
-      >('kitchen-production/issues/availability', {
-        params: { productId, storeLocationId: storeLocationId || undefined },
-      }),
-    listIssues: (params?: { status?: string; limit?: number }) =>
-      apiClient.get<ApiResponse>('kitchen-production/issues', { params }),
-    getIssue: (id: string) => apiClient.get<ApiResponse>(`kitchen-production/issues/${id}`),
-    createIssue: (data: {
-      issueDate?: string;
-      storeLocationId?: string | null;
-      issuedTo?: 'KITCHEN' | 'BAR' | 'HOUSEKEEPING' | 'OTHER';
-      requestedByName?: string | null;
-      notes?: string | null;
-      lines: Array<{
-        productId: string;
-        requestedQtyBase: number;
-        issuedQtyBase: number;
-        sortOrder?: number;
-        notes?: string | null;
-        uomId?: string | null;
-        uomName?: string | null;
-        conversionFactor?: number;
-      }>;
-    }) => apiClient.post<ApiResponse>('kitchen-production/issues', data),
-    postIssueNow: (data: {
-      issueDate?: string;
-      storeLocationId?: string | null;
-      issuedTo?: 'KITCHEN' | 'BAR' | 'HOUSEKEEPING' | 'OTHER';
-      requestedByName?: string | null;
-      notes?: string | null;
-      lines: Array<{
-        productId: string;
-        requestedQtyBase: number;
-        issuedQtyBase: number;
-        sortOrder?: number;
-        notes?: string | null;
-        uomId?: string | null;
-        uomName?: string | null;
-        conversionFactor?: number;
-      }>;
-    }) => apiClient.post<ApiResponse>('kitchen-production/issues/post-now', data),
-    updateIssue: (
-      id: string,
-      data: {
-        issueDate?: string;
-        storeLocationId?: string | null;
-        issuedTo?: 'KITCHEN' | 'BAR' | 'HOUSEKEEPING' | 'OTHER';
-        requestedByName?: string | null;
-        notes?: string | null;
-        lines?: Array<{
-          productId: string;
-          requestedQtyBase: number;
-          issuedQtyBase: number;
-          sortOrder?: number;
-          notes?: string | null;
-          uomId?: string | null;
-          uomName?: string | null;
-          conversionFactor?: number;
-        }>;
-      },
-    ) => apiClient.patch<ApiResponse>(`kitchen-production/issues/${id}`, data),
-    postIssue: (id: string) => apiClient.post<ApiResponse>(`kitchen-production/issues/${id}/post`),
-    cancelIssue: (id: string) =>
-      apiClient.post<ApiResponse>(`kitchen-production/issues/${id}/cancel`),
-    reverseIssue: (id: string, reason: string) =>
-      apiClient.post<ApiResponse>(`kitchen-production/issues/${id}/reverse`, { reason }),
   },
 
   /** Print Job SSOT — enqueue on server; device agent delivers via :1811 */

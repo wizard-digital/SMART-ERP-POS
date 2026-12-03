@@ -4,6 +4,7 @@ import { api } from '../utils/api';
 import { useStoreLocations, useStoreTransfers } from './useWarehouse';
 import { useOfflineStockLevels } from './useOfflineData';
 import type { StoreTransfer } from '../../../shared/types/storeTransfer';
+import { OPEN_STORE_TRANSFER_STATUS_SET } from '../../../shared/utils/storeTransferStatusSsot';
 
 export interface WarehouseNetworkKpis {
   inventoryValue: number | null;
@@ -26,7 +27,7 @@ function isToday(iso: string): boolean {
   );
 }
 
-const OPEN_TRANSFER_STATUSES = new Set(['DRAFT', 'APPROVED', 'DISPATCHED', 'IN_TRANSIT']);
+const OPEN_TRANSFER_STATUSES = OPEN_STORE_TRANSFER_STATUS_SET;
 
 function unwrapStockListPayload(payload: unknown): unknown[] {
   if (!payload) return [];

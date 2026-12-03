@@ -1,6 +1,8 @@
 {
   "suite": "INTERNAL_SUPPLY_SSOT_NO_DUPLICATE",
   "passed": true,
+  "companionReverify": "PROOF_INTERNAL_SUPPLY_CLIENT_SURFACE_REVERIFY.json",
+  "contract": "One REQUEST write surface (store-transfers), one Store Issue client, one desk path, one status vocabulary. Accurate parity/scan lives in companion reverify.",
   "gates": [
     {
       "id": "REQUISITION_FLAG_ONLY",
@@ -11,6 +13,16 @@
       "id": "STORE_ISSUE_CLIENT_SSOT",
       "ok": true,
       "detail": "Store Issue UI + client use api.storeIssues only (no kitchenProduction aliases)"
+    },
+    {
+      "id": "TRANSFER_CREATE_CLIENT_SURFACE",
+      "ok": true,
+      "detail": "api + useCreateStoreTransfer expose UoM/REQUEST; enable hooks call live surfaces"
+    },
+    {
+      "id": "OPEN_STATUS_KPI_SSOT",
+      "ok": true,
+      "detail": "Command center + network KPIs + store dashboard use OPEN_STORE_TRANSFER_STATUS_SET (incl PARTIAL*)"
     },
     {
       "id": "LEGACY_REQUISITIONS_REDIRECT",
@@ -33,5 +45,5 @@
       "detail": "Status/OPEN helpers + warehouse RBAC use one SSOT"
     }
   ],
-  "generatedAt": "2026-12-03T04:59:59.023Z"
+  "generatedAt": "2026-12-03T16:09:18.168Z"
 }

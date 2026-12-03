@@ -1,0 +1,90 @@
+{
+  "suite": "INTERNAL_SUPPLY_CLIENT_SURFACE_REVERIFY",
+  "passed": true,
+  "accuracy": "Runtime OPEN set membership + create-field parity (route↔api↔hook↔page) + repo scan for forks/duplicates",
+  "gates": [
+    {
+      "id": "OPEN_SET_RUNTIME",
+      "ok": true,
+      "detail": "OPEN_STORE_TRANSFER_STATUS_SET runtime matches catalog; PARTIAL* in; RECEIVED/CANCELLED out",
+      "evidence": {
+        "size": 7,
+        "missing": [],
+        "notInCatalog": [],
+        "closedLeak": [],
+        "open": [
+          "DRAFT",
+          "APPROVED",
+          "PARTIALLY_APPROVED",
+          "DISPATCHED",
+          "PARTIALLY_DISPATCHED",
+          "IN_TRANSIT",
+          "PARTIALLY_RECEIVED"
+        ]
+      }
+    },
+    {
+      "id": "OPEN_SET_CONSUMERS",
+      "ok": true,
+      "detail": "KPI/dashboard hooks import OPEN_STORE_TRANSFER_STATUS_SET; no qty-only forked Set",
+      "evidence": {
+        "forked": []
+      }
+    },
+    {
+      "id": "CREATE_FIELD_PARITY",
+      "ok": true,
+      "detail": "Create fields aligned across route schema, api.create, and StoreTransfersPage",
+      "evidence": {
+        "missingInApi": [],
+        "missingInSchema": [],
+        "missingInPage": []
+      }
+    },
+    {
+      "id": "HOOK_DERIVES_API_TYPE",
+      "ok": true,
+      "detail": "useCreateStoreTransfer derives CreateStoreTransferInput from api (no qty-only fork)"
+    },
+    {
+      "id": "REQUISITION_MOUNT_FLAG_ONLY",
+      "ok": true,
+      "detail": "Requisitions: /api/requisitions flag only; REQUEST writes stay on store-transfers"
+    },
+    {
+      "id": "STORE_ISSUE_SINGLE_CLIENT",
+      "ok": true,
+      "detail": "Client Store Issue uses api.storeIssues → /api/store-issues only (no kitchenProduction issue aliases)"
+    },
+    {
+      "id": "NO_CLIENT_LEGACY_ISSUE_PATH",
+      "ok": true,
+      "detail": "Legacy kitchen-production/issues mount may exist server-side; client never addresses it"
+    },
+    {
+      "id": "SCAN_NO_OPEN_STATUS_FORK",
+      "ok": true,
+      "detail": "No client source redefines DRAFT/APPROVED/DISPATCHED/IN_TRANSIT open Set",
+      "evidence": {
+        "openForkHits": []
+      }
+    },
+    {
+      "id": "SCAN_NO_LEGACY_ISSUE_CLIENT",
+      "ok": true,
+      "detail": "No client source calls api.kitchenProduction issue aliases",
+      "evidence": {
+        "legacyIssueHits": []
+      }
+    },
+    {
+      "id": "SCAN_NO_FORKED_STATUS_LABEL",
+      "ok": true,
+      "detail": "No parallel internalSupplyStatusLabel; storeTransferStatusLabel is SSOT",
+      "evidence": {
+        "forkedLabelHits": []
+      }
+    }
+  ],
+  "generatedAt": "2026-12-03T16:09:18.941Z"
+}

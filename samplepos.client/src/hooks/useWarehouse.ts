@@ -91,17 +91,13 @@ export function useStoreTransfer(id: string) {
   });
 }
 
+/** Create payload SSOT = api.warehouse.storeTransfers.create (UoM + REQUEST). */
+export type CreateStoreTransferInput = Parameters<typeof api.warehouse.storeTransfers.create>[0];
+
 export function useCreateStoreTransfer() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (data: {
-      destinationStoreId?: string;
-      notes?: string | null;
-      overrideReason?: string | null;
-      overrideComments?: string | null;
-      assortmentExpansions?: Array<{ productId: string; expandPermanently: boolean }>;
-      lines: Array<{ productLotId: string; quantity: number }>;
-    }) => api.warehouse.storeTransfers.create(data),
+    mutationFn: (data: CreateStoreTransferInput) => api.warehouse.storeTransfers.create(data),
     onSuccess: () => qc.invalidateQueries({ queryKey: warehouseKeys.transfers() }),
   });
 }

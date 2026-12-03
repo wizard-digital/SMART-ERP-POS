@@ -35,11 +35,20 @@ describe('EVIDENCE — Internal Supply SSOT no-duplicate', () => {
     'samplepos.client/src/components/inventory/TransferApprovalWorkspaceHeader.tsx',
   );
   const fulfill = read('samplepos.client/src/pages/inventory/TransferApprovalsPage.tsx');
+  const warehouseHook = read('samplepos.client/src/hooks/useWarehouse.ts');
+  const commandCenter = read('samplepos.client/src/hooks/useInventoryCommandCenter.ts');
+  const networkKpis = read('samplepos.client/src/hooks/useWarehouseNetworkKpis.ts');
+  const storeDashboard = read('samplepos.client/src/hooks/useStoreDashboard.ts');
+  const transfersPage = read('samplepos.client/src/pages/inventory/StoreTransfersPage.tsx');
+  const reqEnabled = read('samplepos.client/src/hooks/useRequisitionEngineEnabled.ts');
+  const issueEnabled = read('samplepos.client/src/hooks/useInternalIssueEngineEnabled.ts');
 
   it('one write surface for REQUEST / Store Issue', () => {
     gate(
       'REQUISITION_FLAG_ONLY',
       api.includes('/** Flag only') &&
+        api.includes('requisitions:') &&
+        api.includes("('requisitions/enabled')") &&
         !api.includes("apiClient.post<ApiResponse>('requisitions'") &&
         !api.includes('requisitions/${id}/approve') &&
         reqRoutes.includes("writeSurface: 'inventory/store-transfers'") &&
@@ -49,13 +58,43 @@ describe('EVIDENCE — Internal Supply SSOT no-duplicate', () => {
     );
     gate(
       'STORE_ISSUE_CLIENT_SSOT',
-      issuePage.includes('api.storeIssues.') &&
+      api.includes('storeIssues:') &&
+        api.includes("('store-issues/enabled')") &&
+        issuePage.includes('api.storeIssues.') &&
         !issuePage.includes('api.kitchenProduction.list') &&
         !issuePage.includes('api.kitchenProduction.create') &&
         picker.includes('api.storeIssues.availability') &&
         !api.includes('listIssues:') &&
         !api.includes('createIssue:'),
       'Store Issue UI + client use api.storeIssues only (no kitchenProduction aliases)',
+    );
+    gate(
+      'TRANSFER_CREATE_CLIENT_SURFACE',
+      api.includes('forceWorkflowMode?:') &&
+        api.includes('uomId?: string | null') &&
+        api.includes('conversionFactor?: number | string | null') &&
+        warehouseHook.includes('CreateStoreTransferInput') &&
+        warehouseHook.includes('Parameters<typeof api.warehouse.storeTransfers.create>') &&
+        transfersPage.includes("forceWorkflowMode: requisitionHub ? 'REQUEST'") &&
+        transfersPage.includes('uomId: l.uomId') &&
+        transfersPage.includes('conversionFactor: l.conversionFactor') &&
+        reqEnabled.includes('api.requisitions.getEnabled') &&
+        issueEnabled.includes('api.storeIssues.getEnabled'),
+      'api + useCreateStoreTransfer expose UoM/REQUEST; enable hooks call live surfaces',
+    );
+    gate(
+      'OPEN_STATUS_KPI_SSOT',
+      statusSsot.includes('PARTIALLY_APPROVED') &&
+        statusSsot.includes('PARTIALLY_DISPATCHED') &&
+        statusSsot.includes('PARTIALLY_RECEIVED') &&
+        statusSsot.includes('OPEN_STORE_TRANSFER_STATUS_SET') &&
+        commandCenter.includes('OPEN_STORE_TRANSFER_STATUS_SET') &&
+        networkKpis.includes('OPEN_STORE_TRANSFER_STATUS_SET') &&
+        storeDashboard.includes('OPEN_STORE_TRANSFER_STATUS_SET') &&
+        !commandCenter.includes("new Set(['DRAFT', 'APPROVED', 'DISPATCHED', 'IN_TRANSIT'])") &&
+        !networkKpis.includes("new Set(['DRAFT', 'APPROVED', 'DISPATCHED', 'IN_TRANSIT'])") &&
+        !storeDashboard.includes("new Set(['DRAFT', 'APPROVED', 'DISPATCHED', 'IN_TRANSIT'])"),
+      'Command center + network KPIs + store dashboard use OPEN_STORE_TRANSFER_STATUS_SET (incl PARTIAL*)',
     );
   });
 
@@ -100,6 +139,9 @@ afterAll(() => {
   const payload = {
     suite: 'INTERNAL_SUPPLY_SSOT_NO_DUPLICATE',
     passed,
+    companionReverify: 'PROOF_INTERNAL_SUPPLY_CLIENT_SURFACE_REVERIFY.json',
+    contract:
+      'One REQUEST write surface (store-transfers), one Store Issue client, one desk path, one status vocabulary. Accurate parity/scan lives in companion reverify.',
     gates,
     generatedAt: new Date().toISOString(),
   };
@@ -115,8 +157,9 @@ afterAll(() => {
       '',
       `- Passed: **${passed}**`,
       `- Gates: ${gates.filter((g) => g.ok).length}/${gates.length}`,
+      `- Companion accuracy pack: \`PROOF_INTERNAL_SUPPLY_CLIENT_SURFACE_REVERIFY.json\``,
       '',
-      'One REQUEST write surface (store-transfers), one Store Issue client, one desk path, one status vocabulary.',
+      payload.contract,
       '',
       ...gates.map((g) => `- [${g.ok ? 'x' : ' '}] ${g.id}: ${g.detail}`),
       '',

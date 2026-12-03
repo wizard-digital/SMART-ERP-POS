@@ -13,8 +13,9 @@ import {
 } from './useWarehouse';
 import type { StoreLocation } from '../../../shared/types/warehouseNetwork';
 import type { StoreTransfer } from '../../../shared/types/storeTransfer';
+import { OPEN_STORE_TRANSFER_STATUS_SET } from '../../../shared/utils/storeTransferStatusSsot';
 
-const OPEN_STATUSES = new Set(['DRAFT', 'APPROVED', 'DISPATCHED', 'IN_TRANSIT']);
+const OPEN_STATUSES = OPEN_STORE_TRANSFER_STATUS_SET;
 const EXPIRY_WINDOW_DAYS = 30;
 
 export interface StoreStockRow {

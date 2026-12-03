@@ -43,6 +43,8 @@ describe('TRANSFER_MUOM_SSOT', () => {
     );
     const pdf = read('SamplePOS.Server/src/modules/documents/bodies/storeTransferBody.ts');
     const poUom = read('shared/utils/po-line-uom.ts');
+    const api = read('samplepos.client/src/utils/api.ts');
+    const warehouseHook = read('samplepos.client/src/hooks/useWarehouse.ts');
 
     gate(
       'MIG_652',
@@ -92,6 +94,34 @@ describe('TRANSFER_MUOM_SSOT', () => {
         page.includes('uomName: l.uomName') &&
         page.includes('conversionFactor: l.conversionFactor'),
       'Create payload forwards UoM snapshot',
+    );
+    const createStart = api.indexOf('create:', api.indexOf('storeTransfers:'));
+    const createEnd = api.indexOf('previewAssortment:', createStart);
+    const createBlock = createStart >= 0 && createEnd > createStart ? api.slice(createStart, createEnd) : '';
+    const schemaStart = routes.indexOf('CreateTransferSchema');
+    const schemaEnd = routes.indexOf('TransferStageLineSchema', schemaStart);
+    const schemaBlock =
+      schemaStart >= 0 && schemaEnd > schemaStart ? routes.slice(schemaStart, schemaEnd) : '';
+    const parityFields = [
+      'forceWorkflowMode',
+      'uomId',
+      'uomName',
+      'conversionFactor',
+      'productLotId',
+      'quantity',
+    ] as const;
+    const missingApi = parityFields.filter((f) => !createBlock.includes(f));
+    const missingSchema = parityFields.filter((f) => !schemaBlock.includes(f));
+
+    gate(
+      'CLIENT_CREATE_TYPES',
+      missingApi.length === 0 &&
+        missingSchema.length === 0 &&
+        createBlock.includes("forceWorkflowMode?: 'REQUEST'") &&
+        warehouseHook.includes('CreateStoreTransferInput') &&
+        warehouseHook.includes('Parameters<typeof api.warehouse.storeTransfers.create>') &&
+        !/lines:\s*Array<\{\s*productLotId:\s*string;\s*quantity:\s*number;\s*\}>/.test(warehouseHook),
+      'Create field parity route↔api + hook derives api type (no qty-only hole)',
     );
     gate(
       'APPROVE_FREEZE',
