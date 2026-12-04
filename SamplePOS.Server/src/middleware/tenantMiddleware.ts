@@ -25,6 +25,7 @@ import {
 import { tenantMigrationService } from '../modules/system/tenantMigrationService.js';
 import type { Tenant, TenantDbRow } from '../../../shared/types/tenant.js';
 import { normalizeTenant } from '../../../shared/types/tenant.js';
+import { extractTenantSubdomain } from '../../../shared/utils/platformHostSsot.js';
 import logger from '../utils/logger.js';
 import NodeCache from 'node-cache';
 import { distributedCache } from '../services/distributedCache.js';
@@ -82,7 +83,7 @@ async function resolveTenant(req: Request, res: Response, next: NextFunction): P
 
   // 1. From subdomain (safe — derived from DNS, not user-controlled headers)
   const host = req.hostname || req.headers.host || '';
-  const subdomain = extractSubdomain(host);
+  const subdomain = extractTenantSubdomain(host);
   if (subdomain && subdomain !== 'www' && subdomain !== 'api') {
     tenantSlug = subdomain;
   }
@@ -181,37 +182,6 @@ export function verifyTenantAccess(req: Request, res: Response, next: NextFuncti
   }
 
   next();
-}
-
-/**
- * Extract subdomain from hostname
- * Examples:
- *   'acme-shop.smart-erp.com' → 'acme-shop'
- *   'localhost' → undefined
- *   'smart-erp.com' → undefined
- */
-function extractSubdomain(host: string): string | undefined {
-  // Remove port
-  const hostname = host.split(':')[0];
-
-  // Localhost — no subdomain
-  if (hostname === 'localhost' || hostname === '127.0.0.1') {
-    return undefined;
-  }
-
-  // IP addresses — no subdomain (e.g. 209.38.203.138)
-  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(hostname)) {
-    return undefined;
-  }
-
-  const parts = hostname.split('.');
-
-  // Need at least 3 parts for a subdomain (sub.domain.tld)
-  if (parts.length >= 3) {
-    return parts[0];
-  }
-
-  return undefined;
 }
 
 /**
