@@ -51,15 +51,16 @@ describe('plan SSOT reverify (mismatch scan)', () => {
   it('every report catalog path gated; no orphan App gates for unknown paths', () => {
     const app = read('samplepos.client/src/App.tsx');
     const gated = [...app.matchAll(/ReportFeatureGate path="([^"]+)"/g)].map((m) => m[1]);
-    const catalogPaths = new Set(PLAN_REPORT_CATALOG.map((r) => r.path));
+    const pathReports = PLAN_REPORT_CATALOG.filter((r) => r.path);
+    const catalogPaths = new Set(pathReports.map((r) => r.path as string));
 
-    for (const r of PLAN_REPORT_CATALOG) {
-      gate(`CATALOG_GATED_${r.id}`, gated.includes(r.path), r.path);
+    for (const r of pathReports) {
+      gate(`CATALOG_GATED_${r.id}`, gated.includes(r.path as string), r.path as string);
     }
     for (const p of gated) {
       gate(`GATE_IN_CATALOG_${p}`, catalogPaths.has(p), `${p} ∈ catalog`);
     }
-    gate('GATE_COUNT', gated.length === PLAN_REPORT_CATALOG.length, `${gated.length}===${PLAN_REPORT_CATALOG.length}`);
+    gate('GATE_COUNT', gated.length === pathReports.length, `${gated.length}===${pathReports.length}`);
   });
 
   it('client access path is config SSOT not PLAN_LIMITS for allow/deny', () => {

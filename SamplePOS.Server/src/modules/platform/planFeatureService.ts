@@ -3,7 +3,7 @@
  *
  * Benchmarks: Stripe Products/Entitlements, Salesforce Editions, HubSpot hubs.
  * - platform_plans: named plans (system + custom)
- * - platform_plan_features: entitlement keys (module ids + report.*)
+ * - platform_plan_features: entitlement keys (module ids + report.* + setting.*)
  * - base_tier: quantity limits from PLAN_LIMITS
  */
 
@@ -16,7 +16,13 @@ import {
   resolveReportAccess,
 } from '../../../../shared/capabilities/planReportCatalog.js';
 import {
+  defaultSettingIdsForTier,
+  PLAN_SETTING_CATALOG,
+  resolveSettingAccess,
+} from '../../../../shared/capabilities/planSettingCatalog.js';
+import {
   REPORT_NONE_SENTINEL,
+  SETTING_NONE_SENTINEL,
   SYSTEM_BASE_TIERS,
   assertPlanLimitsClosedUnderCatalog,
   assertReportCatalogUnique,
@@ -30,7 +36,7 @@ import logger from '../../utils/logger.js';
 
 const SYSTEM_TIERS: TenantBaseTier[] = [...SYSTEM_BASE_TIERS];
 
-export { REPORT_NONE_SENTINEL };
+export { REPORT_NONE_SENTINEL, SETTING_NONE_SENTINEL };
 
 export interface PlatformPlanRow {
   slug: string;
@@ -62,10 +68,10 @@ function assertSharedCatalogSsot(): void {
   if (missing.length) {
     throw new Error(`PLAN_LIMITS drift vs PLAN_FEATURE_CATALOG: ${missing.join(', ')}`);
   }
-  const { dupIds, dupPaths } = assertReportCatalogUnique();
-  if (dupIds.length || dupPaths.length) {
+  const { dupIds, dupPaths, dupHubKeys } = assertReportCatalogUnique();
+  if (dupIds.length || dupPaths.length || dupHubKeys.length) {
     throw new Error(
-      `PLAN_REPORT_CATALOG not unique: ids=${dupIds.join(',')} paths=${dupPaths.join(',')}`,
+      `PLAN_REPORT_CATALOG not unique: ids=${dupIds.join(',')} paths=${dupPaths.join(',')} hubs=${dupHubKeys.join(',')}`,
     );
   }
 }
@@ -224,10 +230,14 @@ export async function hydratePlanFeatureCache(masterPool: pg.Pool): Promise<void
 
 function coldFeatures(plan: string): string[] {
   const tier = isBaseTier(plan) ? plan : 'FREE';
-  return [...defaultFeatures(tier), ...defaultReportIdsForTier(tier)];
+  return [
+    ...defaultFeatures(tier),
+    ...defaultReportIdsForTier(tier),
+    ...defaultSettingIdsForTier(tier),
+  ];
 }
 
-/** All entitlements for a plan slug (modules + report.*). */
+/** All entitlements for a plan slug (modules + report.* + setting.*). */
 export function getPlanFeatures(plan: string): string[] {
   const slug = plan || 'FREE';
   if (entitlementCache) {
@@ -288,6 +298,12 @@ export function planHasFeature(plan: string, feature: string): boolean {
 export function planHasReport(plan: string, reportId: string): boolean {
   return resolveReportAccess(getPlanFeatures(plan), reportId, getPlanBaseTier(plan));
 }
+
+/** Setting/capability unlock: explicit setting.* OR tier defaults when none stored. */
+export function planHasSetting(plan: string, capabilityId: string): boolean {
+  return resolveSettingAccess(getPlanFeatures(plan), capabilityId, getPlanBaseTier(plan));
+}
+
 export function plansThatIncludeFeature(feature: string): string[] {
   const slugs = metaCache
     ? [...metaCache.keys()]
@@ -355,6 +371,7 @@ export function __setPlanFeatureCacheForTests(
 export async function listPlanFeatureMatrix(masterPool: pg.Pool): Promise<{
   catalog: typeof PLAN_FEATURE_CATALOG;
   reportCatalog: typeof PLAN_REPORT_CATALOG;
+  settingCatalog: typeof PLAN_SETTING_CATALOG;
   plans: Record<string, string[]>;
   planMeta: PlatformPlanRow[];
 }> {
@@ -362,6 +379,7 @@ export async function listPlanFeatureMatrix(masterPool: pg.Pool): Promise<{
   return {
     catalog: PLAN_FEATURE_CATALOG,
     reportCatalog: PLAN_REPORT_CATALOG,
+    settingCatalog: PLAN_SETTING_CATALOG,
     plans: getAllPlanFeatures(),
     planMeta: listCachedPlans(),
   };
@@ -410,9 +428,15 @@ export async function createPlatformPlan(
   );
 
   const cloneSource = (input.cloneFrom || input.baseTier).trim().toUpperCase();
-  let seed = getPlanFeatures(cloneSource).filter((f) => f !== REPORT_NONE_SENTINEL);
+  let seed = getPlanFeatures(cloneSource).filter(
+    (f) => f !== REPORT_NONE_SENTINEL && f !== SETTING_NONE_SENTINEL,
+  );
   if (seed.length === 0) {
-    seed = [...defaultFeatures(input.baseTier), ...defaultReportIdsForTier(input.baseTier)];
+    seed = [
+      ...defaultFeatures(input.baseTier),
+      ...defaultReportIdsForTier(input.baseTier),
+      ...defaultSettingIdsForTier(input.baseTier),
+    ];
   }
   for (const feature of seed) {
     await masterPool.query(

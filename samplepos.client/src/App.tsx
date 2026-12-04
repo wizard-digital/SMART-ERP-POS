@@ -129,6 +129,7 @@ const FinancialStatementsPage = lazyWithRetry(() => import('./pages/accounting/F
 const BalanceSheetPage = lazyWithRetry(() => import('./pages/accounting/BalanceSheetPage'));
 const AccountingIntegrationDashboard = lazyWithRetry(() => import('./pages/accounting/AccountingIntegrationDashboard'));
 const ExpensesPage = lazyWithRetry(() => import('./pages/accounting/ExpensesPage'));
+const ComprehensiveInvoicesPage = lazyWithRetry(() => import('./pages/accounting/ComprehensiveInvoicesPage'));
 const ExpenseCategoriesPage = lazyWithRetry(() => import('./pages/accounting/ExpenseCategoriesPage'));
 const SupplierPaymentsPage = lazyWithRetry(() => import('./pages/accounting/SupplierPaymentsPage'));
 const CustomerPaymentsPage = lazyWithRetry(() => import('./pages/accounting/CustomerPaymentsPage'));
@@ -224,6 +225,7 @@ const DownPaymentClearingPage = lazyWithRetry(() => import('./pages/accounting/D
 import { PlatformAuthProvider, usePlatformAuth } from './contexts/PlatformAuthContext';
 const PlatformLoginPage = lazyWithRetry(() => import('./pages/platform/PlatformLoginPage'));
 import PlatformLayout from './components/platform/PlatformLayout';
+import PlatformHostGuard from './components/platform/PlatformHostGuard';
 const PlatformDashboardPage = lazyWithRetry(() => import('./pages/platform/PlatformDashboardPage'));
 const TenantsPage = lazyWithRetry(() => import('./pages/platform/TenantsPage'));
 const PlansPage = lazyWithRetry(() => import('./pages/platform/PlansPage'));
@@ -427,14 +429,23 @@ function App() {
               <Route path="/login" element={<LoginPage />} />
               <Route path="/quick-login" element={<QuickLoginScreen />} />
 
-              {/* Platform (Super Admin) Routes — own auth context */}
-              <Route path="/platform/login" element={<PlatformLoginPage />} />
+              {/* Platform (Super Admin) — apex host only (never tenant subdomains) */}
+              <Route
+                path="/platform/login"
+                element={
+                  <PlatformHostGuard>
+                    <PlatformLoginPage />
+                  </PlatformHostGuard>
+                }
+              />
               <Route
                 path="/platform"
                 element={
-                  <PlatformProtectedRoute>
-                    <PlatformLayout />
-                  </PlatformProtectedRoute>
+                  <PlatformHostGuard>
+                    <PlatformProtectedRoute>
+                      <PlatformLayout />
+                    </PlatformProtectedRoute>
+                  </PlatformHostGuard>
                 }
               >
                 <Route index element={<PlatformDashboardPage />} />
@@ -472,7 +483,7 @@ function App() {
                     element={
                       <ProtectedRoute
                         requiredPermissions={['restaurant.read', 'restaurant.order']}
-                        requiredFeature="pos"
+                        requiredFeature="restaurant"
                       >
                         <RestaurantPosPage />
                       </ProtectedRoute>
@@ -484,7 +495,7 @@ function App() {
                     element={
                       <ProtectedRoute
                         requiredPermissions={['restaurant.kitchen']}
-                        requiredFeature="pos"
+                        requiredFeature="restaurant"
                       >
                         <KitchenDisplayPage />
                       </ProtectedRoute>
@@ -496,7 +507,7 @@ function App() {
                     element={
                       <ProtectedRoute
                         requiredPermissions={['restaurant.manage']}
-                        requiredFeature="pos"
+                        requiredFeature="restaurant"
                       >
                         <RestaurantStationsPage />
                       </ProtectedRoute>
@@ -508,7 +519,7 @@ function App() {
                     element={
                       <ProtectedRoute
                         requiredPermissions={['restaurant.manage']}
-                        requiredFeature="pos"
+                        requiredFeature="restaurant"
                       >
                         <RestaurantPrinterDiagnosticsPage />
                       </ProtectedRoute>
@@ -520,7 +531,7 @@ function App() {
                     element={
                       <ProtectedRoute
                         requiredPermissions={['restaurant.manage']}
-                        requiredFeature="pos"
+                        requiredFeature="restaurant"
                       >
                         <RestaurantOrderTagsPage />
                       </ProtectedRoute>
@@ -532,7 +543,7 @@ function App() {
                     element={
                       <ProtectedRoute
                         requiredPermissions={['restaurant.manage']}
-                        requiredFeature="pos"
+                        requiredFeature="restaurant"
                       >
                         <RestaurantRecipesPage />
                       </ProtectedRoute>
@@ -548,7 +559,7 @@ function App() {
                           'kitchen.production.create',
                           'kitchen.production.post',
                         ]}
-                        requiredFeature="pos"
+                        requiredFeature="restaurant"
                       >
                         <KitchenHubPage />
                       </ProtectedRoute>
@@ -564,7 +575,7 @@ function App() {
                           'kitchen.production.create',
                           'kitchen.production.post',
                         ]}
-                        requiredFeature="pos"
+                        requiredFeature="restaurant"
                       >
                         <KitchenProductionPage />
                       </ProtectedRoute>
@@ -580,7 +591,7 @@ function App() {
                           'kitchen.production.create',
                           'kitchen.production.post',
                         ]}
-                        requiredFeature="pos"
+                        requiredFeature="restaurant"
                       >
                         <KitchenBuffetSessionsPage />
                       </ProtectedRoute>
@@ -596,7 +607,7 @@ function App() {
                           'kitchen.production.create',
                           'kitchen.production.post',
                         ]}
-                        requiredFeature="pos"
+                        requiredFeature="restaurant"
                       >
                         <KitchenWastePage />
                       </ProtectedRoute>
@@ -615,7 +626,7 @@ function App() {
                           'inventory.adjust',
                           'inventory.read',
                         ]}
-                        requiredFeature="pos"
+                        requiredFeature="inventory"
                       >
                         <KitchenStoreIssuePage />
                       </ProtectedRoute>
@@ -627,7 +638,7 @@ function App() {
                     element={
                       <ProtectedRoute
                         requiredPermissions={['kitchen.production.read']}
-                        requiredFeature="pos"
+                        requiredFeature="restaurant"
                       >
                         <KitchenAnalyticsPage />
                       </ProtectedRoute>
@@ -658,7 +669,7 @@ function App() {
                   <Route
                     path="/sales"
                     element={
-                      <ProtectedRoute requiredPermissions={['sales.read']} requiredFeature="pos">
+                      <ProtectedRoute requiredPermissions={['sales.read']} requiredFeature="sales">
                         <SalesPage />
                       </ProtectedRoute>
                     }
@@ -670,7 +681,7 @@ function App() {
                     element={
                       <ProtectedRoute
                         requiredPermissions={['targets.read', 'targets.manage', 'targets.approve']}
-                        requiredFeature="pos"
+                        requiredFeature="sales"
                       >
                         <SalesTargetsFeatureGate>
                           <SalesTargetsPage />
@@ -683,7 +694,7 @@ function App() {
                     element={
                       <ProtectedRoute
                         requiredPermissions={['targets.read', 'targets.manage', 'targets.approve']}
-                        requiredFeature="pos"
+                        requiredFeature="sales"
                       >
                         <SalesTargetsFeatureGate>
                           <SalesTargetDetailPage />
@@ -714,7 +725,7 @@ function App() {
                   <Route
                     path="/suppliers"
                     element={
-                      <ProtectedRoute requiredPermissions={['suppliers.read']} requiredFeature="customers">
+                      <ProtectedRoute requiredPermissions={['suppliers.read']} requiredFeature="suppliers">
                         <SuppliersPage />
                       </ProtectedRoute>
                     }
@@ -724,7 +735,7 @@ function App() {
                   <Route
                     path="/quotations"
                     element={
-                      <ProtectedRoute requiredPermissions={['quotations.read']} requiredFeature="invoices">
+                      <ProtectedRoute requiredPermissions={['quotations.read']} requiredFeature="quotations">
                         <QuotationsPage />
                       </ProtectedRoute>
                     }
@@ -732,7 +743,7 @@ function App() {
                   <Route
                     path="/quotations/new"
                     element={
-                      <ProtectedRoute requiredPermissions={['quotations.create']} requiredFeature="invoices">
+                      <ProtectedRoute requiredPermissions={['quotations.create']} requiredFeature="quotations">
                         <NewQuotationPage />
                       </ProtectedRoute>
                     }
@@ -740,7 +751,7 @@ function App() {
                   <Route
                     path="/quotations/:quoteNumber/edit"
                     element={
-                      <ProtectedRoute requiredPermissions={['quotations.update']} requiredFeature="invoices">
+                      <ProtectedRoute requiredPermissions={['quotations.update']} requiredFeature="quotations">
                         <EditQuotationPage />
                       </ProtectedRoute>
                     }
@@ -748,7 +759,7 @@ function App() {
                   <Route
                     path="/quotations/:quoteNumber/convert"
                     element={
-                      <ProtectedRoute requiredPermissions={['sales.create']} requiredFeature="invoices">
+                      <ProtectedRoute requiredPermissions={['sales.create']} requiredFeature="quotations">
                         <QuoteConversionPage />
                       </ProtectedRoute>
                     }
@@ -756,7 +767,7 @@ function App() {
                   <Route
                     path="/quotations/:quoteNumber"
                     element={
-                      <ProtectedRoute requiredPermissions={['quotations.read']} requiredFeature="invoices">
+                      <ProtectedRoute requiredPermissions={['quotations.read']} requiredFeature="quotations">
                         <QuoteDetailPage />
                       </ProtectedRoute>
                     }
@@ -894,6 +905,20 @@ function App() {
                   {/* Removed duplicates — redirect to canonical pages */}
                   <Route path="/accounting/customer-financial" element={<Navigate to="/accounting/aged-balances" replace />} />
                   <Route path="/accounting/invoice-integration" element={<Navigate to="/accounting/general-ledger" replace />} />
+                  {/* Invoices module — first-class AR surface (catalog `invoices`). */}
+                  <Route
+                    path="/invoices"
+                    element={
+                      <ProtectedRoute
+                        requiredPermissions={['customers.read', 'sales.read']}
+                        requiredFeature="invoices"
+                      >
+                        <Layout>
+                          <ComprehensiveInvoicesPage />
+                        </Layout>
+                      </ProtectedRoute>
+                    }
+                  />
                   {/* Ops expenses — plan feature `expenses` (not accounting); cashiers with expenses.* still need the plan module. */}
                   <Route
                     path="/expenses"
@@ -929,7 +954,7 @@ function App() {
                       </ProtectedRoute>
                     }
                   />
-                  <Route path="/accounting/invoices" element={<Navigate to="/accounting/aged-balances" replace />} />
+                  <Route path="/accounting/invoices" element={<Navigate to="/invoices" replace />} />
                   <Route
                     path="/accounting/customer-payments"
                     element={
@@ -943,7 +968,7 @@ function App() {
                   <Route
                     path="/accounting/supplier-payments"
                     element={
-                      <ProtectedRoute requiredPermissions={['accounting.read']} requiredFeature="accounting">
+                      <ProtectedRoute requiredPermissions={['accounting.read']} requiredFeature="purchase_orders">
                         <AccountingLayout>
                           <SupplierPaymentsPage />
                         </AccountingLayout>
@@ -953,7 +978,7 @@ function App() {
                   <Route
                     path="/accounting/credit-debit-notes"
                     element={
-                      <ProtectedRoute requiredPermissions={['accounting.read']} requiredFeature="accounting">
+                      <ProtectedRoute requiredPermissions={['accounting.read']} requiredFeature="invoices">
                         <AccountingLayout>
                           <CreditDebitNotesPage />
                         </AccountingLayout>
@@ -1586,7 +1611,7 @@ function App() {
                   <Route
                     path="/delivery"
                     element={
-                      <ProtectedRoute requiredPermissions={['delivery.read']} requiredFeature="invoices">
+                      <ProtectedRoute requiredPermissions={['delivery.read']} requiredFeature="distribution">
                         <DeliveryPage />
                       </ProtectedRoute>
                     }
@@ -1596,7 +1621,7 @@ function App() {
                   <Route
                     path="/delivery-notes"
                     element={
-                      <ProtectedRoute requiredPermissions={['delivery.read']} requiredFeature="invoices">
+                      <ProtectedRoute requiredPermissions={['delivery.read']} requiredFeature="distribution">
                         <DeliveryNotesPage />
                       </ProtectedRoute>
                     }
@@ -1606,7 +1631,7 @@ function App() {
                   <Route
                     path="/distribution/sales-orders"
                     element={
-                      <ProtectedRoute requiredPermissions={['orders.read']} requiredFeature="invoices">
+                      <ProtectedRoute requiredPermissions={['orders.read']} requiredFeature="distribution">
                         <DistSalesOrderListPage />
                       </ProtectedRoute>
                     }
@@ -1614,7 +1639,7 @@ function App() {
                   <Route
                     path="/distribution/sales-orders/new"
                     element={
-                      <ProtectedRoute requiredPermissions={['orders.create']} requiredFeature="invoices">
+                      <ProtectedRoute requiredPermissions={['orders.create']} requiredFeature="distribution">
                         <DistSalesOrderCreatePage />
                       </ProtectedRoute>
                     }
@@ -1622,7 +1647,7 @@ function App() {
                   <Route
                     path="/distribution/sales-orders/:id/edit"
                     element={
-                      <ProtectedRoute requiredPermissions={['orders.create']} requiredFeature="invoices">
+                      <ProtectedRoute requiredPermissions={['orders.create']} requiredFeature="distribution">
                         <DistSalesOrderEditPage />
                       </ProtectedRoute>
                     }
@@ -1630,7 +1655,7 @@ function App() {
                   <Route
                     path="/distribution/sales-orders/:id"
                     element={
-                      <ProtectedRoute requiredPermissions={['orders.read']} requiredFeature="invoices">
+                      <ProtectedRoute requiredPermissions={['orders.read']} requiredFeature="distribution">
                         <DistSalesOrderDetailPage />
                       </ProtectedRoute>
                     }
@@ -1638,7 +1663,7 @@ function App() {
                   <Route
                     path="/distribution/invoices"
                     element={
-                      <ProtectedRoute requiredPermissions={['accounting.read']} requiredFeature="invoices">
+                      <ProtectedRoute requiredPermissions={['accounting.read']} requiredFeature="distribution">
                         <DistInvoiceListPage />
                       </ProtectedRoute>
                     }
@@ -1646,7 +1671,7 @@ function App() {
                   <Route
                     path="/distribution/clearing"
                     element={
-                      <ProtectedRoute requiredPermissions={['accounting.post']} requiredFeature="invoices">
+                      <ProtectedRoute requiredPermissions={['accounting.post']} requiredFeature="distribution">
                         <DistClearingPage />
                       </ProtectedRoute>
                     }
@@ -1916,7 +1941,7 @@ function App() {
                   <Route
                     path="/inventory/goods-receipts"
                     element={
-                      <ProtectedRoute requiredPermissions={['purchasing.read']} requiredFeature="purchase_orders">
+                      <ProtectedRoute requiredPermissions={['purchasing.read']} requiredFeature="inventory">
                         <InventoryLayout>
                           <ReceivingWorkbench />
                         </InventoryLayout>

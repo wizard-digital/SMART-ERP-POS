@@ -2,6 +2,27 @@ import { Request, Response } from 'express';
 import { systemSettingsService } from './systemSettingsService.js';
 import { pool as globalPool } from '../../db/pool.js';
 import { asyncHandler } from '../../middleware/errorHandler.js';
+import { TENANT_CAPABILITY_CATALOG } from '../../../../shared/capabilities/tenantCapabilityCatalog.js';
+import { planHasSetting } from '../platform/planFeatureService.js';
+
+/** Capability settings that may only turn ON when the plan includes setting.<id>. */
+function assertPlanAllowsCapabilityEnables(
+  plan: string | undefined,
+  updates: Record<string, unknown>,
+): void {
+  const slug = String(plan || 'FREE');
+  for (const def of TENANT_CAPABILITY_CATALOG) {
+    if (!def.settingsKey || def.lifecycle !== 'live') continue;
+    if (updates[def.settingsKey] !== true) continue;
+    if (!planHasSetting(slug, def.id)) {
+      const err = new Error(
+        `Plan '${slug}' does not include setting '${def.label}'. Contact your platform administrator.`,
+      ) as Error & { statusCode?: number };
+      err.statusCode = 403;
+      throw err;
+    }
+  }
+}
 
 export const systemSettingsController = {
     /**
@@ -22,6 +43,7 @@ export const systemSettingsController = {
         const pool = req.tenantPool || globalPool;
         const userId = req.user?.id;
         const updates = req.body;
+        assertPlanAllowsCapabilityEnables(req.tenant?.plan, updates);
 
         const result = await systemSettingsService.updateSettings(
             pool,

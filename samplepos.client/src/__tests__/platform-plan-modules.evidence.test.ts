@@ -36,7 +36,7 @@ describe('platform-plan-modules evidence', () => {
     gate('SQL_TABLE', sql656.includes('platform_plan_features'), '656 creates features table');
     gate('SQL_SEED', sql656.includes("('FREE', 'pos')"), '656 seeds FREE defaults');
     gate('SQL_REGISTRY', sql657.includes('platform_plans'), '657 plan registry');
-    gate('SCHEMA_657', /CURRENT_SCHEMA_VERSION\s*=\s*657/.test(ver), 'schema version 657');
+    gate('SCHEMA_657', /CURRENT_SCHEMA_VERSION\s*=\s*65[78]/.test(ver), 'schema version 657+');
     gate('CATALOG', catalog.includes('PLAN_FEATURE_CATALOG'), 'shared catalog');
     gate('SSOT_NORMALIZE', ssot.includes('normalizeEntitlementsForSave'), 'shared save normalize');
     gate('SERVICE_CACHE', svc.includes('hydratePlanFeatureCache'), 'hydrate cache');

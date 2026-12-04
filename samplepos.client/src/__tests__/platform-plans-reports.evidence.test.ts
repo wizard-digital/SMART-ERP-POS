@@ -29,11 +29,12 @@ describe('platform-plans-reports evidence', () => {
     const app = read('samplepos.client/src/App.tsx');
 
     gate('SQL_PLANS', sql.includes('CREATE TABLE IF NOT EXISTS platform_plans'), 'platform_plans table');
-    gate('SCHEMA_657', /CURRENT_SCHEMA_VERSION\s*=\s*657/.test(ver), 'schema 657');
+    gate('SCHEMA_657', /CURRENT_SCHEMA_VERSION\s*=\s*65[78]/.test(ver), 'schema 657+');
     gate('CREATE_PLAN', svc.includes('createPlatformPlan'), 'createPlatformPlan service');
     gate('ROUTE_POST', routes.includes("router.post('/plans'"), 'POST /plans');
     gate('UI_CREATE', page.includes('New plan') && page.includes('Create plan'), 'create plan UI');
     gate('UI_REPORTS_TAB', page.includes("setTab('reports')") || page.includes("'reports'"), 'Reports tab');
+    gate('UI_SETTINGS_TAB', page.includes("setTab('settings')") || page.includes("'settings'"), 'Settings tab');
     gate('REPORT_CATALOG', catalog.includes('PLAN_REPORT_CATALOG'), 'report catalog');
     gate('REPORT_GATE', gateUi.includes('ReportFeatureGate'), 'ReportFeatureGate');
     gate(
@@ -41,7 +42,7 @@ describe('platform-plans-reports evidence', () => {
       app.includes('ReportFeatureGate') && app.includes('/reports/inventory/valuation'),
       'App wraps catalogued reports',
     );
-    gate('CATALOG_SIZE', PLAN_REPORT_CATALOG.length >= 10, `${PLAN_REPORT_CATALOG.length} reports`);
+    gate('CATALOG_SIZE', PLAN_REPORT_CATALOG.length >= 47, `${PLAN_REPORT_CATALOG.length} reports`);
 
     // Precision: explicit matrix denies others
     const ents = ['pos', 'reports', 'report.sales_analysis'];

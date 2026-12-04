@@ -64,8 +64,8 @@ export const TENANT_BUSINESS_PACK_CATALOG: readonly TenantBusinessPackDef[] = [
     label: 'Restaurant',
     description:
       'Tables, KOT, and Store Issue via Restaurant mode. History includes kitchen disbursements.',
-    requiredPlanFeatures: ['pos'],
-    recommendedPlan: 'STARTER',
+    requiredPlanFeatures: ['pos', 'restaurant', 'inventory'],
+    recommendedPlan: 'PROFESSIONAL',
     settings: {
       isMultistoreEnabled: false,
       requisitionEngineEnabled: false,
@@ -82,7 +82,7 @@ export const TENANT_BUSINESS_PACK_CATALOG: readonly TenantBusinessPackDef[] = [
     label: 'Inventory distribution',
     description:
       'Multistore + requisitions + internal disbursement. Sale history hidden. No restaurant.',
-    requiredPlanFeatures: ['inventory'],
+    requiredPlanFeatures: ['inventory', 'distribution', 'suppliers'],
     recommendedPlan: 'PROFESSIONAL',
     settings: {
       isMultistoreEnabled: true,

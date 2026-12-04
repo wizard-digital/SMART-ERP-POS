@@ -1,0 +1,54 @@
+{
+  "proof": "PLAN_ENTITLEMENT_DRIFT_FIX",
+  "verdict": "FIXED",
+  "found": [
+    {
+      "id": "UNCATALOGUED_PATH_ALLOW_OPEN",
+      "severity": "resolveReportAccessByPath returned true for unknown paths (fail-open)",
+      "fix": "fail-closed; /reports/orders allows report.orders OR report.cancelled_orders_report"
+    },
+    {
+      "id": "HUB_GENERATE_CLIENT_BYPASS",
+      "severity": "Hub cards hidden but handleGenerateReport did not re-check planAllowsHub",
+      "fix": "planAllowsHub(selectedReport) before generate/navigate"
+    },
+    {
+      "id": "HUB_GENERATE_API_BYPASS",
+      "severity": "POST /api/reports/generate only required module reports, not report.*",
+      "fix": "generateReport checks planHasReport via hubKey"
+    },
+    {
+      "id": "CANCELLED_ORDERS_MISMATCH",
+      "severity": "CANCELLED_ORDERS_REPORT navigated to /reports/orders gated only by report.orders",
+      "fix": "path OR cancelled; OrdersReportPage mode gated; API requireReport per mode"
+    },
+    {
+      "id": "SETTING_NONE_ON_MODULES_ONLY_SAVE",
+      "severity": "normalizeEntitlementsForSave always wrote setting._none → modules-only save denied all settings",
+      "fix": "setting._none only when payload had setting intent"
+    },
+    {
+      "id": "DEDICATED_REPORT_API_PARTIAL",
+      "severity": "inventory/orders/category APIs lacked report.* middleware",
+      "fix": "requireReport on valuation/recon/analytics/margins/store-issues/orders/cancelled/category-intelligence"
+    }
+  ],
+  "residual": [
+    {
+      "id": "REMAINING_REPORT_GETS",
+      "detail": "Many legacy GET /api/reports/* still module-only (not every endpoint mapped yet); hub generate + dedicated paths above are closed"
+    },
+    {
+      "id": "SETTING_ALREADY_ON_AFTER_PLAN_REVOKE",
+      "detail": "planHasSetting blocks turning engines ON; already-enabled system_settings flags can stay on until AND’d into engine resolvers"
+    },
+    {
+      "id": "ACCOUNTING_FS_MODULE_ONLY",
+      "detail": "BS/FS/P&L under accounting module by design (not report.*)"
+    }
+  ],
+  "audit": { "script": "SamplePOS.Server/scripts/_audit-plan-entitlement-drift.mjs", "bugCount": 0 },
+  "evidence": {
+    "clientVitest": "platform-plans-reports-settings + platform-plans-reports PASS"
+  }
+}

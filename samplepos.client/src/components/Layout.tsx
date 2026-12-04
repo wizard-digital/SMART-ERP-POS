@@ -82,7 +82,7 @@ function LayoutChrome({ children }: LayoutProps) {
       icon: '🍽️',
       color: 'text-amber-700',
       permissions: ['restaurant.read', 'restaurant.order'],
-      feature: 'pos',
+      feature: 'restaurant',
       requiresRestaurant: true,
     },
     {
@@ -91,7 +91,7 @@ function LayoutChrome({ children }: LayoutProps) {
       icon: '👨‍🍳',
       color: 'text-orange-700',
       permissions: ['restaurant.kitchen'],
-      feature: 'pos',
+      feature: 'restaurant',
       requiresRestaurant: true,
     },
     {
@@ -100,7 +100,7 @@ function LayoutChrome({ children }: LayoutProps) {
       icon: '🖨️',
       color: 'text-stone-700',
       permissions: ['restaurant.manage'],
-      feature: 'pos',
+      feature: 'restaurant',
       requiresRestaurant: true,
     },
     {
@@ -109,7 +109,7 @@ function LayoutChrome({ children }: LayoutProps) {
       icon: '📟',
       color: 'text-stone-600',
       permissions: ['restaurant.manage'],
-      feature: 'pos',
+      feature: 'restaurant',
       requiresRestaurant: true,
     },
     {
@@ -118,7 +118,7 @@ function LayoutChrome({ children }: LayoutProps) {
       icon: '🥗',
       color: 'text-lime-700',
       permissions: ['restaurant.manage'],
-      feature: 'pos',
+      feature: 'restaurant',
       requiresRestaurant: true,
     },
     {
@@ -131,7 +131,7 @@ function LayoutChrome({ children }: LayoutProps) {
         'kitchen.production.create',
         'kitchen.production.post',
       ],
-      feature: 'pos',
+      feature: 'restaurant',
       // Restaurant-domain capability — must not appear on pure retail tenants
       requiresRestaurant: true,
     },
@@ -141,14 +141,14 @@ function LayoutChrome({ children }: LayoutProps) {
       icon: '🏷️',
       color: 'text-amber-700',
       permissions: ['restaurant.manage'],
-      feature: 'pos',
+      feature: 'restaurant',
       requiresRestaurant: true,
     },
     { name: 'Orders Queue', path: '/orders-queue', icon: '📋', color: 'text-orange-600', permissions: ['orders.read', 'orders.pay'], feature: 'pos' },
     { name: 'Inventory', path: '/inventory', icon: '📦', color: 'text-purple-600', permissions: ['inventory.read'], feature: 'inventory' },
     { name: 'Customers', path: '/customers', icon: '👥', color: 'text-yellow-600', permissions: ['customers.read'], feature: 'customers' },
-    { name: 'Suppliers', path: '/suppliers', icon: '🏢', color: 'text-indigo-600', permissions: ['suppliers.read'], feature: 'customers' },
-    { name: 'Sales', path: '/sales', icon: '💰', color: 'text-emerald-600', permissions: ['sales.read'], feature: 'pos' },
+    { name: 'Suppliers', path: '/suppliers', icon: '🏢', color: 'text-indigo-600', permissions: ['suppliers.read'], feature: 'suppliers' },
+    { name: 'Sales', path: '/sales', icon: '💰', color: 'text-emerald-600', permissions: ['sales.read'], feature: 'sales' },
     /** Manage-only + tenant flag; cashiers see progress on Sales when enabled */
     {
       name: 'Sales Targets',
@@ -156,14 +156,24 @@ function LayoutChrome({ children }: LayoutProps) {
       icon: '🎯',
       color: 'text-emerald-700',
       permissions: ['targets.manage', 'targets.approve'],
-      feature: 'pos',
+      feature: 'sales',
       requiresSalesTargets: true,
     },
-    { name: 'Quotations', path: '/quotations', icon: '💼', color: 'text-blue-500', permissions: ['quotations.read'], feature: 'invoices' },
+    { name: 'Invoices', path: '/invoices', icon: '🧾', color: 'text-sky-700', permissions: ['customers.read', 'sales.read'], feature: 'invoices' },
+    { name: 'Quotations', path: '/quotations', icon: '💼', color: 'text-blue-500', permissions: ['quotations.read'], feature: 'quotations' },
     { name: 'CRM', path: '/crm', icon: '🤝', color: 'text-violet-600', permissions: ['crm.read'], feature: 'crm' },
     { name: 'HR & Payroll', path: '/hr', icon: '📇', color: 'text-pink-600', permissions: ['hr.read'], feature: 'hr' },
-    { name: 'Sales Orders', path: '/distribution/sales-orders', icon: '📦', color: 'text-indigo-600', permissions: ['orders.read'], feature: 'invoices' },
-    { name: 'Dispatch', path: '/delivery', icon: '🚚', color: 'text-teal-600', permissions: ['delivery.read'], feature: 'invoices' },
+    {
+      name: 'Purchase Orders',
+      path: '/inventory/purchase-orders',
+      icon: '📝',
+      color: 'text-amber-700',
+      permissions: ['purchasing.read'],
+      feature: 'purchase_orders',
+    },
+    { name: 'Sales Orders', path: '/distribution/sales-orders', icon: '📦', color: 'text-indigo-600', permissions: ['orders.read'], feature: 'distribution' },
+    { name: 'Dispatch', path: '/delivery', icon: '🚚', color: 'text-teal-600', permissions: ['delivery.read'], feature: 'distribution' },
+    { name: 'Expenses', path: '/expenses', icon: '💵', color: 'text-lime-700', permissions: ['expenses.read', 'expenses.create'], feature: 'expenses' },
     { name: 'Pricing', path: '/pricing', icon: '🏷️', color: 'text-rose-600', permissions: ['settings.read'], feature: 'pricing' },
     { name: 'Accounting', path: '/accounting', icon: '🧾', color: 'text-orange-600', permissions: ['accounting.read'], feature: 'accounting' },
     { name: 'Reports', path: '/reports', icon: '📈', color: 'text-cyan-600', permissions: ['reports.read', 'reports.sales_view', 'reports.financial_view'], feature: 'reports' },
@@ -195,7 +205,7 @@ function LayoutChrome({ children }: LayoutProps) {
   const allNavItems = useMemo(() => {
     // Default Cashier grant set → minimal nav. Extra Role Management ticks → full permission nav.
     if (isCashierLockdownActive({ role: user?.role, permissions })) {
-      return resolveCashierNavItems(restaurantEnabled, permissions).map((item) => ({
+      return resolveCashierNavItems(restaurantEnabled, permissions, planFeatures).map((item) => ({
         name: item.name,
         path: item.path,
         icon: item.icon,
@@ -213,8 +223,15 @@ function LayoutChrome({ children }: LayoutProps) {
       // Waiters: Restaurant FOH only — never Kitchen Display / Stations / Recipes / Order tags.
       const authz = createClientAuthorization(user, permissions);
       return WAITER_NAV_ITEMS.filter((item) => {
+        if (tenantLoading) return false;
+        if (item.path === '/restaurant') {
+          return planFeaturesAllowModule(planFeatures, 'restaurant');
+        }
         if (item.path === '/customers') {
-          return !!authz?.hasPermission('customers.read');
+          return (
+            !!authz?.hasPermission('customers.read') &&
+            planFeaturesAllowModule(planFeatures, 'customers')
+          );
         }
         return true;
       }).map((item) => ({

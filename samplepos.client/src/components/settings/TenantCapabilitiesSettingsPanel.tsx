@@ -10,6 +10,7 @@ import {
   snapshotFlagsFromSettings,
   type TenantCapabilityDef,
 } from '@shared/capabilities';
+import { useSettingAccessAllows } from '../../hooks/useSettingAccess';
 
 export type CapabilitySettingsSlice = {
   isMultistoreEnabled?: boolean;
@@ -53,7 +54,10 @@ export default function TenantCapabilitiesSettingsPanel({
   onSave,
   isSaving,
 }: Props) {
-  const rows = listTenantCapabilities({ settingsPanel: 'optional_modules' });
+  const planAllowsSetting = useSettingAccessAllows();
+  const rows = listTenantCapabilities({ settingsPanel: 'optional_modules' }).filter((def) =>
+    planAllowsSetting(def.id),
+  );
   const multistoreOn = Boolean(settings.isMultistoreEnabled);
 
   return (
@@ -61,9 +65,9 @@ export default function TenantCapabilitiesSettingsPanel({
       <div>
         <h3 className="text-lg font-semibold text-gray-900">Modules &amp; engines</h3>
         <p className="mt-1 text-sm text-gray-500">
-          Each live switch saves immediately into this tenant&apos;s settings only. Planned
-          engines appear for roadmap visibility and stay off until a later phase. Multistore
-          is controlled under Warehouse / Multistore below (or above) — not duplicated here.
+          Each live switch saves immediately into this tenant&apos;s settings only. Only
+          engines included in your plan appear here. Multistore is controlled under Warehouse
+          / Multistore — not duplicated here.
         </p>
         <p className="mt-2 text-xs text-gray-500" data-capability-multistore-status="true">
           Multistore foundation:{' '}
@@ -75,6 +79,13 @@ export default function TenantCapabilitiesSettingsPanel({
           )}
         </p>
       </div>
+
+      {rows.length === 0 && (
+        <p className="text-sm text-gray-500" data-settings-plan-empty="true">
+          No optional engines are included in this plan. Contact your platform administrator
+          if you need additional settings unlocked.
+        </p>
+      )}
 
       {rows.map((def) => {
         const planned = def.lifecycle === 'planned';

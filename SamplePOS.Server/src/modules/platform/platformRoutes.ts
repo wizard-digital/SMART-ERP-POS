@@ -7,8 +7,12 @@
 import { Router } from 'express';
 import { platformController, requireSuperAdmin } from './platformController.js';
 import { strictRateLimit, apiRateLimit } from '../../middleware/security.js';
+import { requirePlatformHost } from '../../middleware/requirePlatformHost.js';
 
 const router = Router();
+
+// Apex-only: reject platform API on tenant subdomains (e.g. jrs.*.com/api/platform)
+router.use(requirePlatformHost);
 
 // Apply rate limiting to ALL platform routes (prevent brute-force enumeration)
 router.use(apiRateLimit);

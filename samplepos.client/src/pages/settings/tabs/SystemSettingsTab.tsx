@@ -32,6 +32,7 @@ import {
     buildCapabilityTogglePatch,
     snapshotFlagsFromSettings,
 } from '@shared/capabilities';
+import { useSettingAccess } from '../../../hooks/useSettingAccess';
 
 interface TaxRate {
     name: string;
@@ -989,6 +990,7 @@ function InventorySettings({
     isSaving,
 }: SettingsComponentProps) {
     const queryClient = useQueryClient();
+    const planAllowsMultistore = useSettingAccess('multistore');
     const [formData, setFormData] = useState({
         isMultistoreEnabled: settings.isMultistoreEnabled ?? false,
         transferPolicyRequireApprovalAll: settings.transferPolicyRequireApprovalAll ?? true,
@@ -1037,7 +1039,8 @@ function InventorySettings({
 
     return (
         <form onSubmit={handleSubmit} className="space-y-6">
-            <div>
+            {planAllowsMultistore && (
+            <div data-capability-id="multistore">
                 <h3 className="text-lg font-semibold text-gray-900 mb-4">Warehouse Network</h3>
                 <label className="flex items-center gap-2 text-sm">
                     <input
@@ -1064,6 +1067,7 @@ function InventorySettings({
                     Required for inter-store transfers, per-store stock, and warehouse dashboards.
                 </p>
             </div>
+            )}
 
             <TransferPolicySettingsPanel
                 requireApprovalAll={formData.transferPolicyRequireApprovalAll}

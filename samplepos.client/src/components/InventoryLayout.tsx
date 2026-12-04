@@ -24,6 +24,7 @@ import {
 
 import { useRestaurantModeForRouting } from '../hooks/useRestaurantEnabled';
 import { RestaurantModeBoot } from './auth/RestaurantModeBoot';
+import { usePlanFeatures } from '../hooks/useFeatureAccess';
 
 import {
 
@@ -35,6 +36,7 @@ import {
 
   filterInventoryNavByPermissions,
   filterInventoryNavByTenantFlags,
+  filterInventoryNavByPlanFeatures,
 
   isInventoryMoreNavActive,
 
@@ -99,6 +101,7 @@ export default function InventoryLayout({ children }: InventoryLayoutProps) {
   const { isMultistoreEnabled } = useMultistoreEnabled();
   const { data: requisitionEngineEnabled = false } = useRequisitionEngineEnabled();
   const { data: internalIssueEngineEnabled = false } = useInternalIssueEngineEnabled();
+  const planFeatures = usePlanFeatures();
 
   const [moreOpen, setMoreOpen] = useState(false);
 
@@ -107,17 +110,21 @@ export default function InventoryLayout({ children }: InventoryLayoutProps) {
   const primaryTabs = useMemo(
     () =>
       filterInventoryNavByPermissions(
-        filterInventoryNavByTenantFlags(INVENTORY_PRIMARY_NAV, {
-          isMultistoreEnabled,
-          restaurantEnabled: !!restaurantEnabled,
-          requisitionEngineEnabled,
-          internalIssueEngineEnabled,
-        }),
+        filterInventoryNavByPlanFeatures(
+          filterInventoryNavByTenantFlags(INVENTORY_PRIMARY_NAV, {
+            isMultistoreEnabled,
+            restaurantEnabled: !!restaurantEnabled,
+            requisitionEngineEnabled,
+            internalIssueEngineEnabled,
+          }),
+          planFeatures,
+        ),
         permissions,
         user?.role,
       ),
     [
       isMultistoreEnabled,
+      planFeatures,
       restaurantEnabled,
       requisitionEngineEnabled,
       internalIssueEngineEnabled,
@@ -129,17 +136,21 @@ export default function InventoryLayout({ children }: InventoryLayoutProps) {
   const staticMoreTabs = useMemo(
     () =>
       filterInventoryNavByPermissions(
-        filterInventoryNavByTenantFlags(INVENTORY_MORE_NAV, {
-          isMultistoreEnabled,
-          restaurantEnabled: !!restaurantEnabled,
-          requisitionEngineEnabled,
-          internalIssueEngineEnabled,
-        }),
+        filterInventoryNavByPlanFeatures(
+          filterInventoryNavByTenantFlags(INVENTORY_MORE_NAV, {
+            isMultistoreEnabled,
+            restaurantEnabled: !!restaurantEnabled,
+            requisitionEngineEnabled,
+            internalIssueEngineEnabled,
+          }),
+          planFeatures,
+        ),
         permissions,
         user?.role,
       ),
     [
       isMultistoreEnabled,
+      planFeatures,
       restaurantEnabled,
       requisitionEngineEnabled,
       internalIssueEngineEnabled,

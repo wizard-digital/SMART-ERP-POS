@@ -50,16 +50,32 @@ export {
   isPlanReportId,
   getPlanReport,
   getPlanReportByPath,
+  getPlanReportByHubKey,
   normalizePlanReportIds,
   defaultReportIdsForTier,
   resolveReportAccess,
   resolveReportAccessByPath,
+  resolveReportAccessByHubKey,
   type PlanReportDef,
 } from './planReportCatalog.js';
 
 export {
+  PLAN_SETTING_CATALOG,
+  PLAN_SETTING_IDS,
+  PLAN_SETTING_PREFIX,
+  isPlanSettingId,
+  getPlanSetting,
+  getPlanSettingByCapability,
+  normalizePlanSettingIds,
+  defaultSettingIdsForTier,
+  resolveSettingAccess,
+  type PlanSettingDef,
+} from './planSettingCatalog.js';
+
+export {
   SYSTEM_BASE_TIERS,
   REPORT_NONE_SENTINEL,
+  SETTING_NONE_SENTINEL,
   isSystemBaseTier,
   asSystemBaseTier,
   assertPlanLimitsClosedUnderCatalog,
@@ -72,3 +88,14 @@ export {
   minimumDefaultTierForFeature,
   type SystemBaseTier,
 } from './planEntitlementSsot.js';
+
+export {
+  PLAN_NESTED_SURFACE_GATES,
+  PLAN_MODULE_REQUIRES,
+  INVENTORY_NAV_PLAN_FEATURE,
+  ACCOUNTING_NAV_PLAN_FEATURE,
+  CASHIER_NAV_PLAN_FEATURE,
+  nestedFeatureForPath,
+  missingModuleCompanions,
+  expandPlanModuleCompanions,
+} from './planModuleSurfaceSsot.js';

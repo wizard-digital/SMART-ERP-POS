@@ -118,10 +118,11 @@ describe('plan SSOT no-drift lock', () => {
     );
 
     const gated = [...app.matchAll(/ReportFeatureGate path="([^"]+)"/g)].map((m) => m[1]);
-    for (const r of PLAN_REPORT_CATALOG) {
-      gate(`GATE_${r.id}`, gated.includes(r.path), r.path);
+    const pathReports = PLAN_REPORT_CATALOG.filter((r) => r.path);
+    for (const r of pathReports) {
+      gate(`GATE_${r.id}`, gated.includes(r.path as string), r.path as string);
     }
-    gate('GATE_EQ', gated.length === PLAN_REPORT_CATALOG.length, `${gated.length}`);
+    gate('GATE_EQ', gated.length === pathReports.length, `${gated.length}`);
     gate(
       'BOOT_FATAL',
       server.includes('FATAL: plan entitlement cache hydrate failed'),
@@ -138,15 +139,19 @@ describe('plan SSOT no-drift lock', () => {
     );
     gate(
       'HUB_SHARED_HOOK',
-      reports.includes('useReportPathAllows') && !reports.includes('resolveReportAccessByPath'),
-      'Reports hub uses shared hook only',
+      reports.includes('useReportPathAllows') &&
+        reports.includes('useReportHubAllows') &&
+        !reports.includes('resolveReportAccessByPath') &&
+        !reports.includes('resolveReportAccessByHubKey'),
+      'Reports hub uses shared hooks only',
     );
     gate(
       'HUB_SHORTCUTS_GATED',
       reports.includes("planAllowsPath('/reports/business-performance')") &&
         reports.includes("planAllowsPath('/reports/tax-compliance')") &&
-        reports.includes('REPORT_OPTION_PLAN_PATH'),
-      'hub shortcuts + option cards filtered by plan path',
+        reports.includes('planAllowsHub') &&
+        !reports.includes('REPORT_OPTION_PLAN_PATH'),
+      'hub shortcuts by path + option cards by hubKey',
     );
     gate(
       'LAYOUT_REPORT_PATH',
@@ -154,12 +159,12 @@ describe('plan SSOT no-drift lock', () => {
       'nav report deep-links check report entitlements',
     );
     gate(
-      'NO_BASIC_REPORTS_ALIAS',
-      !readFileSync(
+      'BASIC_REPORTS_PARENT_ALIAS',
+      readFileSync(
         path.join(root, 'shared/capabilities/planEntitlementSsot.ts'),
         'utf8',
       ).includes("feature === 'reports' && features.includes('basic_reports')"),
-      'basic_reports ≠ reports (no silent alias)',
+      'basic_reports unlocks reports parent checks (item report.* still apply)',
     );
     gate(
       'HOOK_SHARED_ALLOW',

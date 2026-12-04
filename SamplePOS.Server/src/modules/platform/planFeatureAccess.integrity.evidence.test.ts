@@ -20,6 +20,7 @@ import {
   normalizePlanFeatureIds,
 } from '../../../../shared/capabilities/planFeatureCatalog.js';
 import { defaultReportIdsForTier } from '../../../../shared/capabilities/planReportCatalog.js';
+import { defaultSettingIdsForTier } from '../../../../shared/capabilities/planSettingCatalog.js';
 import { requireFeature } from '../../middleware/requireFeature.js';
 import {
   __setPlanFeatureCacheForTests,
@@ -83,14 +84,18 @@ describe('plan feature access integrity (SSOT evidence)', () => {
     console.log(`PLAN_FEATURE_ACCESS_EVIDENCE ${passed}/${gates.length} PASS`);
   });
 
-  it('cold defaults match PLAN_LIMITS modules + default report packs', () => {
+  it('cold defaults match PLAN_LIMITS modules + default report + setting packs', () => {
     __setPlanFeatureCacheForTests(null);
     for (const plan of ['FREE', 'STARTER', 'PROFESSIONAL', 'ENTERPRISE'] as const) {
-      const expected = [...PLAN_LIMITS[plan].features, ...defaultReportIdsForTier(plan)].sort();
+      const expected = [
+        ...PLAN_LIMITS[plan].features,
+        ...defaultReportIdsForTier(plan),
+        ...defaultSettingIdsForTier(plan),
+      ].sort();
       gate(
         `COLD_${plan}`,
         JSON.stringify([...getPlanFeatures(plan)].sort()) === JSON.stringify(expected),
-        `${plan} cold cache == PLAN_LIMITS + default reports`,
+        `${plan} cold cache == PLAN_LIMITS + default reports + default settings`,
       );
     }
     const catalog = new Set(PLAN_FEATURE_IDS);
@@ -109,6 +114,8 @@ describe('plan feature access integrity (SSOT evidence)', () => {
 
     gate('FREE_POS_ALLOW', 'next' in runMiddleware('pos', 'FREE'), 'FREE allows pos');
     gate('FREE_CUSTOMERS_ALLOW', 'next' in runMiddleware('customers', 'FREE'), 'FREE allows customers');
+    // basic_reports on FREE aliases to reports parent gate (suite on/off)
+    gate('FREE_REPORTS_VIA_BASIC', 'next' in runMiddleware('reports', 'FREE'), 'FREE basic_reports unlocks reports API');
 
     for (const blocked of [
       'inventory',
@@ -117,9 +124,13 @@ describe('plan feature access integrity (SSOT evidence)', () => {
       'crm',
       'pricing',
       'hr',
-      'reports',
       'invoices',
       'expenses',
+      'suppliers',
+      'sales',
+      'quotations',
+      'distribution',
+      'restaurant',
     ] as const) {
       const r = runMiddleware(blocked, 'FREE');
       gate(
@@ -239,9 +250,34 @@ describe('plan feature access integrity (SSOT evidence)', () => {
     );
     gate(
       'SUPPLIERS_UI',
-      layout.includes("feature: 'customers'") &&
-        /path="\/suppliers"[\s\S]{0,250}requiredFeature="customers"/.test(app),
-      'Suppliers UI+route use customers (matches API)',
+      layout.includes("feature: 'suppliers'") &&
+        /path="\/suppliers"[\s\S]{0,250}requiredFeature="suppliers"/.test(app),
+      'Suppliers UI+route use dedicated suppliers module',
+    );
+    gate(
+      'RESTAURANT_UI',
+      layout.includes("feature: 'restaurant'") &&
+        /path="\/restaurant"[\s\S]{0,250}requiredFeature="restaurant"/.test(app),
+      'Restaurant UI+route use restaurant module',
+    );
+    gate(
+      'DISTRIBUTION_UI',
+      layout.includes("feature: 'distribution'") &&
+        /path="\/distribution\/sales-orders"[\s\S]{0,250}requiredFeature="distribution"/.test(app),
+      'Distribution UI+route use distribution module',
+    );
+    gate(
+      'SALES_UI',
+      layout.includes("path: '/sales'") &&
+        layout.includes("feature: 'sales'") &&
+        /path="\/sales"[\s\S]{0,250}requiredFeature="sales"/.test(app),
+      'Sales UI+route use sales module',
+    );
+    gate(
+      'QUOTATIONS_UI',
+      layout.includes("feature: 'quotations'") &&
+        /path="\/quotations"[\s\S]{0,250}requiredFeature="quotations"/.test(app),
+      'Quotations UI+route use quotations module',
     );
 
     // Every requireFeature('x') in server.ts must be a catalog id

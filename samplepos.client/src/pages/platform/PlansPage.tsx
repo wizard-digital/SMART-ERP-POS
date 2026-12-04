@@ -1,5 +1,5 @@
 /**
- * Platform Plans — create named plans; assign modules and individual reports.
+ * Platform Plans — create named plans; assign modules, reports, and settings.
  * Pattern: Stripe Products/Entitlements + Salesforce Editions.
  */
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
@@ -11,7 +11,7 @@ import {
 import { entitlementsForEditor, SYSTEM_BASE_TIERS } from '@shared/capabilities';
 import { RefreshCw, AlertCircle, Save, Package, Plus, X } from 'lucide-react';
 
-type Tab = 'modules' | 'reports';
+type Tab = 'modules' | 'reports' | 'settings';
 
 const GROUP_LABEL: Record<string, string> = {
   commerce: 'Commerce',
@@ -19,9 +19,11 @@ const GROUP_LABEL: Record<string, string> = {
   finance: 'Finance',
   people: 'People',
   platform: 'Platform',
-  sales: 'Sales reports',
-  operations: 'Operations reports',
-  tax: 'Tax reports',
+  sales: 'Sales',
+  operations: 'Operations',
+  tax: 'Tax',
+  restaurant: 'Restaurant',
+  treasury: 'Treasury',
 };
 
 const BASE_TIERS = SYSTEM_BASE_TIERS;
@@ -159,6 +161,17 @@ export default function PlansPage() {
     return map;
   }, [matrix]);
 
+  const settingGroups = useMemo(() => {
+    const catalog = matrix?.settingCatalog ?? [];
+    const map = new Map<string, typeof catalog>();
+    for (const f of catalog) {
+      const list = map.get(f.group) || [];
+      list.push(f);
+      map.set(f.group, list);
+    }
+    return map;
+  }, [matrix]);
+
   return (
     <div className="space-y-6">
       <div className="flex items-start justify-between gap-4 flex-wrap">
@@ -168,8 +181,8 @@ export default function PlansPage() {
             Plans &amp; entitlements
           </h1>
           <p className="text-sm text-slate-500 mt-1 max-w-2xl">
-            Create named plans, then choose which modules and which reports each plan unlocks.
-            Tenants only receive what you assign here (API + UI).
+            Create named plans, then choose modules, individual reports, and Settings engines
+            each plan unlocks. Tenants only receive what you assign here (API + UI).
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -241,7 +254,8 @@ export default function PlansPage() {
                 {selectedMeta?.name || selectedSlug}
               </div>
               <div className="text-xs text-slate-500">
-                {selectedMeta?.description || 'Select modules and reports for this plan'}
+                {selectedMeta?.description ||
+                  'Select modules, reports, and settings for this plan'}
               </div>
             </div>
             <div className="flex items-center gap-2">
@@ -259,6 +273,13 @@ export default function PlansPage() {
                   className={`px-3 py-1.5 ${tab === 'reports' ? 'bg-slate-900 text-white' : 'bg-white text-slate-600'}`}
                 >
                   Reports
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTab('settings')}
+                  className={`px-3 py-1.5 ${tab === 'settings' ? 'bg-slate-900 text-white' : 'bg-white text-slate-600'}`}
+                >
+                  Settings
                 </button>
               </div>
               <button
@@ -283,7 +304,7 @@ export default function PlansPage() {
               onToggle={toggle}
               lockedId="pos"
             />
-          ) : (
+          ) : tab === 'reports' ? (
             <EntitlementTable
               groups={reportGroups}
               groupLabel={GROUP_LABEL}
@@ -291,6 +312,15 @@ export default function PlansPage() {
               onToggle={toggle}
               idKey="id"
               subtitleKey="path"
+            />
+          ) : (
+            <EntitlementTable
+              groups={settingGroups}
+              groupLabel={GROUP_LABEL}
+              draft={draft}
+              onToggle={toggle}
+              idKey="id"
+              subtitleKey="description"
             />
           )}
         </section>

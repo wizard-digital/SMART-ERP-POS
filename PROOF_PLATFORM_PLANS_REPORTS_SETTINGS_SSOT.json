@@ -1,0 +1,47 @@
+{
+  "proof": "PLATFORM_PLANS_REPORTS_SETTINGS_SSOT",
+  "verdict": "PASS",
+  "benchmark": {
+    "stripe": "lookup_key features ↔ product attach ↔ customer entitlement check",
+    "salesforce": "edition/plan feature matrix + packaging closed under edition",
+    "hubspot": "hub×tier ladder; L1 subscription ≠ L2 account toggles ≠ seats/RBAC",
+    "detail": "PROOF_PLATFORM_PLANS_BENCHMARK.md"
+  },
+  "fingerprint": {
+    "moduleCount": 21,
+    "reportCount": 56,
+    "settingCount": 10,
+    "limitsClosed": true,
+    "reportUnique": true
+  },
+  "counts": {
+    "reportOptionsHubCards": 47,
+    "planReportCatalog": 56,
+    "catalogHubKeys": 47,
+    "dedicatedPathReports": 14,
+    "hubKeysMissingFromCatalog": 0,
+    "settingCatalog": 10,
+    "tenantCapabilitySettingsPanels": 10,
+    "moduleCatalog": 21
+  },
+  "semantics": {
+    "reports": "PLAN_REPORT_CATALOG covers every ReportsPage REPORT_OPTIONS hubKey + every App ReportFeatureGate path; hub cards filter via resolveReportAccessByHubKey; dedicated routes via ReportFeatureGate",
+    "settings": "PLAN_SETTING_CATALOG is derived from TENANT_CAPABILITY_CATALOG (no duplicate defs); PlansPage Settings tab ticks setting.*; tenant Settings panel + multistore + PATCH /system-settings enable are plan-gated"
+  },
+  "evidence": {
+    "clientVitest": {
+      "artifact": "PROOF_GATES_ARTIFACTS/plan-reports-settings-vitest.json",
+      "passed": 2,
+      "failed": 0,
+      "success": true
+    },
+    "serverJest": {
+      "planReportEntitlement": "471/471",
+      "planSsotReverify": "64/64",
+      "planSsotNoDrift": "40/40",
+      "suitesPassed": 3,
+      "testsPassed": 14
+    },
+    "audit": "missingAppRoutesFromCatalog=[] catalogReports=56"
+  }
+}

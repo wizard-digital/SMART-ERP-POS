@@ -77,7 +77,7 @@ import {
 } from '../config/inventoryReportCatalog';
 import { useRestaurantEnabled } from '../hooks/useRestaurantEnabled';
 import { useInternalIssueEngineEnabled } from '../hooks/useInternalIssueEngineEnabled';
-import { useReportPathAllows } from '../hooks/useReportAccess';
+import { useReportHubAllows, useReportPathAllows } from '../hooks/useReportAccess';
 /** Inclusive equal-length window immediately before [start, end] (YYYY-MM-DD). */
 function equalLengthPriorRange(startYmd: string, endYmd: string): { start: string; end: string } {
   const parse = (s: string) => {
@@ -1085,6 +1085,7 @@ export default function ReportsPage() {
   const { data: restaurantEnabled = false } = useRestaurantEnabled();
   const { data: internalIssueEngineEnabled = false } = useInternalIssueEngineEnabled();
   const planAllowsPath = useReportPathAllows();
+  const planAllowsHub = useReportHubAllows();
   /** Clearance markdown is ADMIN-only — UI mirrors server; inventory.adjust cannot unlock it. */
   const canClearanceMarkdown = canPerformLotWriteDown(user?.role);
   const [selectedReport, setSelectedReport] = useState<ReportType | null>(null);
@@ -1323,6 +1324,11 @@ export default function ReportsPage() {
   const handleGenerateReport = async () => {
     if (!selectedReport) {
       setError('Please select a report type');
+      return;
+    }
+
+    if (!planAllowsHub(selectedReport)) {
+      setError('This report is not included in your plan.');
       return;
     }
 
@@ -5735,26 +5741,17 @@ export default function ReportsPage() {
     );
   };
 
-  /** Catalogued deep-link reports → same paths as ReportFeatureGate / planReportCatalog. */
-  const REPORT_OPTION_PLAN_PATH: Partial<Record<ReportType, string>> = {
-    TAX_COMPLIANCE: '/reports/tax-compliance',
-    LIQUIDITY_MOVEMENTS: '/reports/liquidity-movements',
-    SALES_REPORT: '/reports/sales-analysis',
-    REORDER_RECOMMENDATIONS: '/reports/reorder',
-  };
-
-  // Group reports by category — hide cards denied by plan report entitlements
+  // Group reports by category — hide cards denied by plan report.* entitlements (hubKey SSOT)
   const groupedReports = useMemo(() => {
     return REPORT_OPTIONS.reduce((acc, report) => {
-      const path = REPORT_OPTION_PLAN_PATH[report.value];
-      if (path && !planAllowsPath(path)) return acc;
+      if (!planAllowsHub(report.value)) return acc;
       if (!acc[report.category]) {
         acc[report.category] = [];
       }
       acc[report.category].push(report);
       return acc;
     }, {} as Record<string, ReportOption[]>);
-  }, [planAllowsPath]);
+  }, [planAllowsHub]);
 
   const categoryColors = {
     Sales: 'from-blue-500 to-blue-600',

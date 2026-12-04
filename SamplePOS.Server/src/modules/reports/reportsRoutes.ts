@@ -10,6 +10,7 @@ import { liquidityMovementsReportController } from './liquidityMovementsReportCo
 import { inventoryReportsController } from './inventory/inventoryReportsController.js';
 import { authenticate } from '../../middleware/auth.js';
 import { requirePermission } from '../../rbac/middleware.js';
+import { requireReport } from '../../middleware/requireFeature.js';
 import { asyncHandler } from '../../middleware/errorHandler.js';
 import { demandForecastService } from './demandForecastService.js';
 import { demandForecastRepository } from './demandForecastRepository.js';
@@ -53,12 +54,14 @@ export function createReportsRouter(pool: Pool) {
   router.get(
     '/inventory/valuation',
     requirePermission('reports.read'),
+    requireReport('/reports/inventory/valuation'),
     asyncHandler(async (req, res) => inventoryReportsController.getValuation(req, res, p(req)))
   );
   // Reconciliation = accounting control (subledger vs GL 1300)
   router.get(
     '/inventory/reconciliation',
     requirePermission('reports.read'),
+    requireReport('/reports/inventory/reconciliation'),
     asyncHandler(async (req, res) =>
       inventoryReportsController.getReconciliation(req, res, p(req))
     )
@@ -67,18 +70,21 @@ export function createReportsRouter(pool: Pool) {
   router.get(
     '/inventory/analytics',
     requirePermission('reports.read'),
+    requireReport('/reports/inventory/analytics'),
     asyncHandler(async (req, res) => inventoryReportsController.getAnalytics(req, res, p(req)))
   );
   // Margins = commercial insight (cost vs price)
   router.get(
     '/inventory/margins',
     requirePermission('reports.read'),
+    requireReport('/reports/inventory/margins'),
     asyncHandler(async (req, res) => inventoryReportsController.getMargins(req, res, p(req)))
   );
   // Store issue audit = posted GI + reverse list (who / why / reverse rate)
   router.get(
     '/inventory/store-issues',
     requirePermission('reports.read'),
+    requireReport('/reports/inventory/store-issues'),
     asyncHandler(async (req, res) => inventoryReportsController.getStoreIssues(req, res, p(req)))
   );
 
@@ -470,11 +476,13 @@ export function createReportsRouter(pool: Pool) {
   router.get(
     '/orders-report',
     requirePermission('reports.read'),
+    requireReport('report.orders'),
     asyncHandler(async (req, res) => reportsController.getOrdersReport(req, res, p(req)))
   );
   router.get(
     '/cancelled-orders',
     requirePermission('reports.read'),
+    requireReport('report.cancelled_orders_report'),
     asyncHandler(async (req, res) => reportsController.getCancelledOrdersReport(req, res, p(req)))
   );
 
@@ -482,6 +490,7 @@ export function createReportsRouter(pool: Pool) {
   router.get(
     '/category-intelligence',
     requirePermission('reports.financial_view'),
+    requireReport('/reports/category-intelligence'),
     asyncHandler(async (req, res) => reportsController.getCategoryIntelligenceReport(req, res, p(req)))
   );
 

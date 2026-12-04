@@ -20,6 +20,7 @@ import {
 } from '../../components/adaptive';
 import { Columns3, Download, FileText, Loader2, RefreshCw } from 'lucide-react';
 import { ReportBackLink } from '../../components/reports/ReportBackLink';
+import { useReportAccess } from '../../hooks/useReportAccess';
 import {
   catalogForMode,
   defaultsForMode,
@@ -121,6 +122,8 @@ export default function OrdersReportPage() {
   const saved = useMemo(() => loadLayout(), []);
   const fetchGen = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
+  const allowOrders = useReportAccess('report.orders');
+  const allowCancelled = useReportAccess('report.cancelled_orders_report');
 
   const urlMode: OrdersReportMode =
     searchParams.get('mode') === 'cancelled' ? 'cancelled' : 'all';
@@ -142,13 +145,27 @@ export default function OrdersReportPage() {
   const [error, setError] = useState<string | null>(null);
   const [meta, setMeta] = useState<{ recordCount?: number }>({});
 
-  // URL is SSOT for mode when landing from Reports launcher
+  // URL is SSOT for mode when landing from Reports launcher — respect plan entitlements.
   useEffect(() => {
-    const next = searchParams.get('mode') === 'cancelled' ? 'cancelled' : 'all';
+    let next: OrdersReportMode =
+      searchParams.get('mode') === 'cancelled' ? 'cancelled' : 'all';
+    if (next === 'cancelled' && !allowCancelled) {
+      next = allowOrders ? 'all' : 'cancelled';
+    }
+    if (next === 'all' && !allowOrders) {
+      next = allowCancelled ? 'cancelled' : 'all';
+    }
     setMode((prev) => (prev === next ? prev : next));
-  }, [searchParams]);
+    if (next === 'cancelled' && searchParams.get('mode') !== 'cancelled') {
+      setSearchParams({ mode: 'cancelled' }, { replace: true });
+    } else if (next === 'all' && searchParams.get('mode') === 'cancelled' && !allowCancelled) {
+      setSearchParams({}, { replace: true });
+    }
+  }, [searchParams, allowOrders, allowCancelled, setSearchParams]);
 
   const setModeAndUrl = (next: OrdersReportMode) => {
+    if (next === 'cancelled' && !allowCancelled) return;
+    if (next === 'all' && !allowOrders) return;
     setMode(next);
     if (next === 'cancelled') {
       setSearchParams({ mode: 'cancelled' }, { replace: true });
@@ -490,6 +507,7 @@ export default function OrdersReportPage() {
               Report
             </div>
             <div className="grid gap-2 sm:grid-cols-2">
+              {allowOrders && (
               <button
                 type="button"
                 onClick={() => setModeAndUrl('all')}
@@ -504,6 +522,8 @@ export default function OrdersReportPage() {
                   Pending, completed, and cancelled
                 </div>
               </button>
+              )}
+              {allowCancelled && (
               <button
                 type="button"
                 onClick={() => setModeAndUrl('cancelled')}
@@ -520,6 +540,7 @@ export default function OrdersReportPage() {
                   Reasons, canceller, and timing
                 </div>
               </button>
+              )}
             </div>
 
             <div className="mt-4 grid gap-4 lg:grid-cols-3">

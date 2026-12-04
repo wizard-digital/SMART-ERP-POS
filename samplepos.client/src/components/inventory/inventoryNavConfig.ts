@@ -11,6 +11,10 @@ import {
 } from '@shared/utils/warehouseRbac';
 import { TRANSFER_PERMISSION_KEYS } from '@shared/types/transferWorkflow';
 import { legacyRoleGrantsPermission } from '@shared/authorization/legacyRoleFallback';
+import {
+  INTERNAL_SUPPLY_ACCESS_PERMISSIONS,
+  shouldAbsorbNavIdIntoInternalSupply,
+} from '@shared/domain/internalSupplyWorkbenchSsot';
 
 export type InventoryMoreNavGroup = 'master' | 'procurement' | 'operations' | 'audit';
 
@@ -27,6 +31,23 @@ export interface InventoryNavItem {
   requiredPermissions?: readonly string[];
   /** Kitchen/store-issue family — hidden unless restaurant_mode_enabled. */
   restaurantOnly?: boolean;
+  /**
+   * Store Issue — visible when Restaurant OR Internal issue engine is on.
+   * Restaurant tenants keep access without the new flag (OR).
+   */
+  storeIssueAccess?: boolean;
+  /** Requisition hub — hidden unless requisition engine effective (flag ∧ Multistore). */
+  requisitionEngineOnly?: boolean;
+  /**
+   * Absorbed by Internal Supply workbench when requisition engine is on
+   * (avoid duplicate Store Network tabs for the same custody flow).
+   */
+  hideWhenInternalSupplyWorkbench?: boolean;
+  /**
+   * Plan L1 module required in addition to inventory hub access.
+   * Hide the tab when the tenant plan does not include this feature (SSOT).
+   */
+  requiredPlanFeature?: string;
 }
 
 export const INVENTORY_MORE_GROUP_LABELS: Record<InventoryMoreNavGroup, string> = {
@@ -41,6 +62,8 @@ export const STORE_NETWORK_ROUTE_PREFIXES = [
   '/inventory/store-network',
   '/inventory/stores/',
   '/inventory/store-transfers',
+  '/inventory/internal-supply',
+  '/inventory/requisitions',
   '/inventory/stock-counts',
   '/inventory/transfer-approvals',
   '/inventory/quarantine',
@@ -63,6 +86,7 @@ export const INVENTORY_PRIMARY_NAV: InventoryNavItem[] = [
     label: 'Purchase Orders',
     path: '/inventory/purchase-orders',
     icon: '📝',
+    requiredPlanFeature: 'purchase_orders',
   },
   { id: 'adjustments', label: 'Adjustments', path: '/inventory/adjustments', icon: '⚖️' },
   {
@@ -108,8 +132,14 @@ export const INVENTORY_MORE_NAV: InventoryNavItem[] = [
     path: '/kitchen/store-issues',
     icon: '📤',
     group: 'operations',
-    description: 'Issue store goods to kitchen/bar expense without a recipe (account 5150)',
-    restaurantOnly: true,
+    description:
+      'Issue store goods to expense (5150) — kitchen/bar or department disbursement after custody',
+    storeIssueAccess: true,
+    /**
+     * Absorbed into Internal supply Issue when workbench Issue section is live
+     * (see shouldAbsorbNavIdIntoInternalSupply) — never hide without a replacement.
+     */
+    hideWhenInternalSupplyWorkbench: true,
     requiredPermissions: [
       'kitchen.production.read',
       'kitchen.production.create',
@@ -141,6 +171,7 @@ export const INVENTORY_MORE_NAV: InventoryNavItem[] = [
     group: 'audit',
     matchPrefix: '/reports',
     description: 'Valuation, reconciliation, margins, and store network KPIs',
+    requiredPlanFeature: 'reports',
   },
 ];
 
@@ -173,6 +204,17 @@ export const STORE_NETWORK_NAV: InventoryNavItem[] = [
     ],
   },
   {
+    id: 'internal-supply',
+    label: 'Internal supply',
+    path: '/inventory/internal-supply/requests',
+    icon: '📋',
+    multistoreOnly: true,
+    requisitionEngineOnly: true,
+    description:
+      'One desk: request → fulfill → issue (Multistore transfers + Store Issue; no second engine)',
+    requiredPermissions: [...INTERNAL_SUPPLY_ACCESS_PERMISSIONS],
+  },
+  {
     id: 'stock-counts',
     label: 'Stock Counts',
     path: '/inventory/stock-counts',
@@ -191,6 +233,8 @@ export const STORE_NETWORK_NAV: InventoryNavItem[] = [
     label: 'Approvals',
     path: '/inventory/transfer-approvals',
     icon: '✅',
+    /** When requisition engine on → Internal supply Fulfill; keep for non-requisition Multistore */
+    hideWhenInternalSupplyWorkbench: true,
     requiredPermissions: [
       TRANSFER_PERMISSION_KEYS.APPROVE,
       TRANSFER_PERMISSION_KEYS.DISPATCH,
@@ -248,6 +292,13 @@ export function isStoreNetworkNavActive(pathname: string, path: string): boolean
       pathname === '/inventory/store-network'
     );
   }
+  if (path.startsWith('/inventory/internal-supply')) {
+    return (
+      pathname.startsWith('/inventory/internal-supply') ||
+      pathname.startsWith('/inventory/requisitions') ||
+      pathname.startsWith('/inventory/transfer-approvals')
+    );
+  }
   return pathname === path || pathname.startsWith(`${path}/`);
 }
 
@@ -294,15 +345,55 @@ export function filterInventoryNavByPermissions(
   return tabs.filter((tab) => canSeeNavItem(tab, permissions, userRole));
 }
 
-/** Hide multistore / restaurant-only inventory tabs when those flags are off. */
+/** Hide multistore / restaurant / store-issue / requisition tabs when those flags are off. */
 export function filterInventoryNavByTenantFlags(
   tabs: InventoryNavItem[],
-  flags: { isMultistoreEnabled: boolean; restaurantEnabled: boolean },
+  flags: {
+    isMultistoreEnabled: boolean;
+    restaurantEnabled: boolean;
+    requisitionEngineEnabled?: boolean;
+    internalIssueEngineEnabled?: boolean;
+  },
 ): InventoryNavItem[] {
+  const supplyFlags = {
+    isMultistoreEnabled: flags.isMultistoreEnabled,
+    requisitionEngineEnabled: Boolean(flags.requisitionEngineEnabled),
+    restaurantEnabled: flags.restaurantEnabled,
+    internalIssueEngineEnabled: flags.internalIssueEngineEnabled,
+  };
   return tabs.filter((tab) => {
     if (tab.multistoreOnly && !flags.isMultistoreEnabled) return false;
     if (tab.restaurantOnly && !flags.restaurantEnabled) return false;
+    if (
+      tab.storeIssueAccess &&
+      !flags.restaurantEnabled &&
+      !flags.internalIssueEngineEnabled
+    ) {
+      return false;
+    }
+    if (tab.requisitionEngineOnly && !flags.requisitionEngineEnabled) return false;
+    if (
+      tab.hideWhenInternalSupplyWorkbench &&
+      shouldAbsorbNavIdIntoInternalSupply(tab.id, supplyFlags)
+    ) {
+      return false;
+    }
     return true;
+  });
+}
+
+/** Hide nested tabs the tenant plan does not entitle (fail-closed). */
+export function filterInventoryNavByPlanFeatures(
+  tabs: InventoryNavItem[],
+  planFeatures: readonly string[] | null | undefined,
+): InventoryNavItem[] {
+  return tabs.filter((tab) => {
+    if (!tab.requiredPlanFeature) return true;
+    // Lazy import avoided — call shared allow with reports←basic_reports alias
+    const feats = planFeatures ?? [];
+    if (feats.includes(tab.requiredPlanFeature)) return true;
+    if (tab.requiredPlanFeature === 'reports' && feats.includes('basic_reports')) return true;
+    return false;
   });
 }
 

@@ -78,8 +78,10 @@ describe('plan report entitlement integrity (SSOT evidence)', () => {
 
   it('catalog paths are closed under App ReportFeatureGate', () => {
     const app = read('samplepos.client/src/App.tsx');
+    const pathReports = PLAN_REPORT_CATALOG.filter((r) => r.path);
     gate('CATALOG_NONEMPTY', PLAN_REPORT_CATALOG.length >= 14, `${PLAN_REPORT_CATALOG.length} reports`);
-    for (const r of PLAN_REPORT_CATALOG) {
+    gate('HUB_OR_PATH', PLAN_REPORT_CATALOG.every((r) => r.path || r.hubKey), 'every report has path or hubKey');
+    for (const r of pathReports) {
       const wrapped =
         app.includes(`ReportFeatureGate path="${r.path}"`) ||
         app.includes(`ReportFeatureGate path={'${r.path}'}`);
@@ -154,10 +156,10 @@ describe('plan report entitlement integrity (SSOT evidence)', () => {
       gate(`ALIGN_${rid}`, viaSvc === viaShared, `planHasReport===resolve (${viaSvc})`);
     }
 
-    // Path resolve matches id resolve
-    for (const r of PLAN_REPORT_CATALOG) {
+    // Path resolve matches id resolve (path-bearing reports only)
+    for (const r of PLAN_REPORT_CATALOG.filter((x) => x.path)) {
       const byId = resolveReportAccess(ents, r.id, 'STARTER');
-      const byPath = resolveReportAccessByPath(ents, r.path, 'STARTER');
+      const byPath = resolveReportAccessByPath(ents, r.path as string, 'STARTER');
       gate(`PATH_${r.id}`, byId === byPath, `${r.path} path≡id`);
     }
 
@@ -212,7 +214,7 @@ describe('plan report entitlement integrity (SSOT evidence)', () => {
     const ver = read('SamplePOS.Server/src/constants/schemaVersion.ts');
 
     gate('SQL_REGISTRY', sql.includes('platform_plans'), '657 platform_plans');
-    gate('SCHEMA_657', /CURRENT_SCHEMA_VERSION\s*=\s*657/.test(ver), 'schema 657');
+    gate('SCHEMA_657', /CURRENT_SCHEMA_VERSION\s*=\s*65[78]/.test(ver), 'schema 657+');
     gate('SVC_CREATE', svc.includes('createPlatformPlan'), 'createPlatformPlan');
     gate('SVC_REPLACE', svc.includes('normalizeEntitlementsForSave'), 'save uses shared entitlement SSOT');
     gate('CTRL_CREATE', ctrl.includes('createPlatformPlan'), 'controller create');
@@ -225,12 +227,15 @@ describe('plan report entitlement integrity (SSOT evidence)', () => {
     gate('GATE_HOOK', gateUi.includes('useReportPathAccess') && hook.includes('resolveReportAccess'), 'gate→hook→shared');
     gate(
       'HUB_FILTER',
-      hub.includes('useReportPathAllows') && hub.includes('planAllowsPath'),
-      'hub filters via shared report hook',
+      hub.includes('useReportPathAllows') &&
+        hub.includes('planAllowsPath') &&
+        hub.includes('useReportHubAllows') &&
+        hub.includes('planAllowsHub'),
+      'hub filters via shared path + hubKey hooks',
     );
 
-    // Every report path in catalog resolves via getPlanReportByPath
-    for (const r of PLAN_REPORT_CATALOG) {
+    // Every dedicated path in catalog resolves via getPlanReportByPath
+    for (const r of PLAN_REPORT_CATALOG.filter((x) => x.path)) {
       gate(`BY_PATH_${r.id}`, getPlanReportByPath(r.path)?.id === r.id, `path map ${r.path}`);
     }
 

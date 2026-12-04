@@ -1,0 +1,64 @@
+{
+  "proof": "PLAN_ENTITLEMENT_E2E_REVERIFY",
+  "verdict": "PASS",
+  "when": "2026-04-03",
+  "audits": {
+    "driftScript": {
+      "file": "SamplePOS.Server/scripts/_audit-plan-entitlement-drift.mjs",
+      "bugCount": 0,
+      "hubCards": 47,
+      "catalogHubKeys": 47,
+      "appGates": 14,
+      "catalogPaths": 14,
+      "settings": 10
+    },
+    "catalogGap": {
+      "file": "SamplePOS.Server/scripts/_audit-report-catalog-gap.mjs",
+      "catalogReports": 56,
+      "missingAppRoutesFromCatalog": [],
+      "catalogNotInApp": [],
+      "hubNavMissingFromCatalog_nonRoute": [
+        "/reports/generate",
+        "/reports/orders?mode=cancelled",
+        "/reports/product-categories"
+      ],
+      "note": "generate = hub POST; cancelled = query mode on /reports/orders (OR entitlement); product-categories = API helper not a page"
+    }
+  },
+  "serverEvidence": {
+    "suites": 7,
+    "tests": 26,
+    "gates": {
+      "planEntitlementE2E": "74/74",
+      "planFeatureAccess": "167/167",
+      "planReportEntitlement": "471/471",
+      "planSsotReverify": "64/64",
+      "planSsotNoDrift": "40/40",
+      "planModuleFullSurface": "20/20",
+      "planSidebarModuleSsot": "60/60"
+    },
+    "status": "PASS"
+  },
+  "clientEvidence": {
+    "files": 4,
+    "tests": 5,
+    "status": "PASS"
+  },
+  "driftFixedDuringReverify": [
+    {
+      "id": "COLD_PACK_SETTINGS",
+      "detail": "planFeatureAccess COLD_* expected modules+reports only; coldFeatures now also seeds defaultSettingIdsForTier — evidence updated"
+    },
+    {
+      "id": "SCHEMA_658",
+      "detail": "platform-plan-modules evidence locked schema 657; CURRENT_SCHEMA_VERSION is 658 — gate widened to 657+"
+    }
+  ],
+  "consistency": {
+    "modulesReportsSettingsCatalogsClosed": true,
+    "hubToCatalog": "47/47",
+    "pathToAppGate": "14/14",
+    "settingToCapability": "10/10",
+    "liveE2ECreateCustomizeResolve": true
+  }
+}

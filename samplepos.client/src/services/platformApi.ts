@@ -125,8 +125,18 @@ export interface PlanReportDef {
   id: string;
   label: string;
   description: string;
-  path: string;
+  path: string | null;
+  hubKey?: string | null;
   group: string;
+}
+
+export interface PlanSettingDef {
+  id: string;
+  capabilityId: string;
+  label: string;
+  description: string;
+  group: string;
+  lifecycle: string;
 }
 
 export interface PlatformPlanMeta {
@@ -142,6 +152,7 @@ export interface PlatformPlanMeta {
 export interface PlanFeatureMatrix {
   catalog: PlanFeatureDef[];
   reportCatalog: PlanReportDef[];
+  settingCatalog: PlanSettingDef[];
   plans: Record<string, string[]>;
   planMeta: PlatformPlanMeta[];
 }

@@ -4452,6 +4452,31 @@ export const reportsController = {
       });
     }
 
+    // Plan report.* entitlement (hubKey = REPORT_OPTIONS.value). Module gate alone is not enough.
+    const tenant = req.tenant;
+    if (tenant) {
+      const { planHasReport, getPlanBaseTier, getPlanFeatures } = await import(
+        '../platform/planFeatureService.js'
+      );
+      const { resolveReportAccessByHubKey, getPlanReportByHubKey } = await import(
+        '../../../../shared/capabilities/planReportCatalog.js'
+      );
+      const plan = String(tenant.plan || 'FREE');
+      const hub = String(reportType);
+      const def = getPlanReportByHubKey(hub);
+      const allowed = def
+        ? planHasReport(plan, def.id)
+        : resolveReportAccessByHubKey(getPlanFeatures(plan), hub, getPlanBaseTier(plan));
+      if (!allowed) {
+        return res.status(403).json({
+          success: false,
+          error: `Report '${hub}' is not included in your ${plan} plan.`,
+          error_code: 'ERR_PLAN_FEATURE_BLOCKED',
+          details: { feature: hub, currentPlan: plan },
+        });
+      }
+    }
+
     // Create a proxy request object with custom query and params properties
     let queryParams: Record<string, unknown> = {};
     const requestParams: Record<string, string> = { ...req.params };

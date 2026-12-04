@@ -43,7 +43,7 @@ describe('planFeatureService (cold cache = PLAN_LIMITS + default reports)', () =
   });
 
   it('planHasReport uses default packs when no explicit report.* injected', () => {
-    expect(planHasReport('FREE', 'report.sales_analysis')).toBe(false);
+    expect(planHasReport('FREE', 'report.sales_analysis')).toBe(true);
     expect(planHasReport('STARTER', 'report.sales_analysis')).toBe(true);
     expect(planHasReport('PROFESSIONAL', 'report.tax_compliance')).toBe(true);
   });
@@ -88,8 +88,10 @@ describe('planFeatureCatalog', () => {
   });
 
   it('defaultReportIdsForTier is non-empty for STARTER+', () => {
-    expect(defaultReportIdsForTier('FREE').length).toBe(0);
-    expect(defaultReportIdsForTier('STARTER').length).toBeGreaterThan(0);
+    expect(defaultReportIdsForTier('FREE').length).toBeGreaterThan(0);
+    expect(defaultReportIdsForTier('STARTER').length).toBeGreaterThan(
+      defaultReportIdsForTier('FREE').length,
+    );
     expect(defaultReportIdsForTier('ENTERPRISE').length).toBeGreaterThanOrEqual(
       defaultReportIdsForTier('PROFESSIONAL').length,
     );

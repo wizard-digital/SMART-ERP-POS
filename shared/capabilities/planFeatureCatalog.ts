@@ -1,9 +1,10 @@
 /**
  * Plan feature catalog — modules a platform admin can assign to FREE/STARTER/…
  *
- * PLAN_LIMITS in shared/types/tenant.ts remains the default seed + quantity limits.
- * Live assignment is stored in platform_plan_features (master DB) and resolved via
- * planFeatureService on the server.
+ * Benchmarked against the live tenant sidebar + App/server requireFeature map:
+ * each first-class product surface is its own entitlement so tenants only get
+ * modules we assign (fail-closed). PLAN_LIMITS remains the default seed;
+ * live assignment is platform_plan_features → planFeatureService.
  */
 
 export interface PlanFeatureDef {
@@ -15,18 +16,37 @@ export interface PlanFeatureDef {
 }
 
 export const PLAN_FEATURE_CATALOG: readonly PlanFeatureDef[] = [
-  { id: 'pos', label: 'POS', description: 'Point of sale checkout', group: 'commerce' },
+  // Commerce — counter + sell cycle
+  { id: 'pos', label: 'POS', description: 'Point of sale checkout and order queue', group: 'commerce' },
+  { id: 'restaurant', label: 'Restaurant', description: 'FOH, kitchen display, recipes, kitchen production', group: 'commerce' },
+  {
+    id: 'sales',
+    label: 'Sales',
+    description: 'Sales history and sales targets (POS checkout remains under POS)',
+    group: 'commerce',
+  },
   { id: 'customers', label: 'Customers', description: 'Customer master and balances', group: 'commerce' },
-  { id: 'basic_reports', label: 'Basic reports', description: 'Core operational reports', group: 'commerce' },
-  { id: 'reports', label: 'Reports', description: 'Full report suite', group: 'commerce' },
+  { id: 'quotations', label: 'Quotations', description: 'Quotes and quote conversion', group: 'commerce' },
   { id: 'invoices', label: 'Invoices', description: 'AR invoices and billing', group: 'commerce' },
+  { id: 'distribution', label: 'Distribution', description: 'Sales orders, dispatch, and delivery notes', group: 'commerce' },
   { id: 'crm', label: 'CRM', description: 'CRM / customer pipeline', group: 'commerce' },
   { id: 'pricing', label: 'Pricing', description: 'Price lists and rules', group: 'commerce' },
-  { id: 'inventory', label: 'Inventory', description: 'Stock, lots, warehouses', group: 'inventory' },
-  { id: 'purchase_orders', label: 'Purchase orders', description: 'Procurement POs and receiving', group: 'inventory' },
-  { id: 'accounting', label: 'Accounting', description: 'GL, journals, financials', group: 'finance' },
+  { id: 'basic_reports', label: 'Basic reports', description: 'Core operational reports', group: 'commerce' },
+  { id: 'reports', label: 'Reports', description: 'Full report suite', group: 'commerce' },
+
+  // Inventory / procurement
+  { id: 'inventory', label: 'Inventory', description: 'Stock, lots, warehouses, internal supply', group: 'inventory' },
+  { id: 'suppliers', label: 'Suppliers', description: 'Supplier master and vendor management', group: 'inventory' },
+  { id: 'purchase_orders', label: 'Purchase orders', description: 'Procurement POs, receiving, supplier payments', group: 'inventory' },
+
+  // Finance
+  { id: 'accounting', label: 'Accounting', description: 'GL, journals, banking, treasury, financials', group: 'finance' },
   { id: 'expenses', label: 'Expenses', description: 'Expense capture and posting', group: 'finance' },
+
+  // People
   { id: 'hr', label: 'HR / Payroll', description: 'Employees, leave, payroll', group: 'people' },
+
+  // Platform meta entitlements
   { id: 'edge_sync', label: 'Edge sync', description: 'Offline / edge device sync', group: 'platform' },
   { id: 'api_access', label: 'API access', description: 'External API integrations', group: 'platform' },
   { id: 'custom_domain', label: 'Custom domain', description: 'Tenant custom domain support', group: 'platform' },

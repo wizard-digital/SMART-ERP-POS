@@ -17,12 +17,21 @@ import {
   isPlanReportId,
   normalizePlanReportIds,
 } from './planReportCatalog.js';
+import {
+  PLAN_SETTING_IDS,
+  defaultSettingIdsForTier,
+  isPlanSettingId,
+  normalizePlanSettingIds,
+} from './planSettingCatalog.js';
+import { expandPlanModuleCompanions } from './planModuleSurfaceSsot.js';
 
 export const SYSTEM_BASE_TIERS = ['FREE', 'STARTER', 'PROFESSIONAL', 'ENTERPRISE'] as const;
 export type SystemBaseTier = (typeof SYSTEM_BASE_TIERS)[number];
 
 /** Stored when reports module is on but zero reports selected (explicit deny-all). */
 export const REPORT_NONE_SENTINEL = 'report._none';
+/** Stored when zero settings selected (explicit deny-all optional engines). */
+export const SETTING_NONE_SENTINEL = 'setting._none';
 
 export function isSystemBaseTier(value: string): value is SystemBaseTier {
   return (SYSTEM_BASE_TIERS as readonly string[]).includes(value);
@@ -45,71 +54,106 @@ export function assertPlanLimitsClosedUnderCatalog(): string[] {
   return missing;
 }
 
-/** True if report catalog ids are unique and paths unique. */
-export function assertReportCatalogUnique(): { dupIds: string[]; dupPaths: string[] } {
+/** True if report catalog ids are unique and dedicated paths unique (null hub-only paths ignored). */
+export function assertReportCatalogUnique(): {
+  dupIds: string[];
+  dupPaths: string[];
+  dupHubKeys: string[];
+} {
   const ids = new Set<string>();
   const paths = new Set<string>();
+  const hubs = new Set<string>();
   const dupIds: string[] = [];
   const dupPaths: string[] = [];
+  const dupHubKeys: string[] = [];
   for (const r of PLAN_REPORT_CATALOG) {
     if (ids.has(r.id)) dupIds.push(r.id);
     ids.add(r.id);
-    if (paths.has(r.path)) dupPaths.push(r.path);
-    paths.add(r.path);
+    if (r.path) {
+      if (paths.has(r.path)) dupPaths.push(r.path);
+      paths.add(r.path);
+    }
+    if (r.hubKey) {
+      if (hubs.has(r.hubKey)) dupHubKeys.push(r.hubKey);
+      hubs.add(r.hubKey);
+    }
   }
-  return { dupIds, dupPaths };
+  return { dupIds, dupPaths, dupHubKeys };
 }
 
 /**
- * Normalize entitlements for persistence (modules + reports).
+ * Normalize entitlements for persistence (modules + reports + settings).
  * Enforces: known ids only, pos present, reports parent when reports selected,
- * report._none when reports module on and zero reports.
+ * report._none / setting._none when parent on and zero items selected.
  */
 export function normalizeEntitlementsForSave(features: readonly string[]): string[] {
-  const cleaned = features.filter((f) => f !== REPORT_NONE_SENTINEL);
-  const { modules, reports } = partitionPlanEntitlements(cleaned);
+  const inputHadSettingIntent = features.some(
+    (f) => f === SETTING_NONE_SENTINEL || String(f).startsWith('setting.'),
+  );
+  const cleaned = features.filter(
+    (f) => f !== REPORT_NONE_SENTINEL && f !== SETTING_NONE_SENTINEL,
+  );
+  const settingRaw = cleaned.filter((f) => f.startsWith('setting.'));
+  const withoutSettings = cleaned.filter((f) => !f.startsWith('setting.'));
+  const { modules, reports } = partitionPlanEntitlements(withoutSettings);
   const reportNorm = normalizePlanReportIds(reports);
+  const settingNorm = normalizePlanSettingIds(settingRaw);
   let moduleNorm = normalizePlanFeatureIds(modules);
   if (moduleNorm.length === 0) {
     throw new Error('Select at least one module');
   }
   if (!moduleNorm.includes('pos')) moduleNorm = ['pos', ...moduleNorm];
+  // Expand companions so assigned modules are fully usable (no hollow entitlements).
+  moduleNorm = normalizePlanFeatureIds(expandPlanModuleCompanions(moduleNorm));
   const hasReportsModule =
     moduleNorm.includes('reports') || moduleNorm.includes('basic_reports');
   if (reportNorm.length > 0 && !hasReportsModule) {
     moduleNorm.push('reports');
   }
-  return [
-    ...moduleNorm,
-    ...(reportNorm.length > 0 ? reportNorm : hasReportsModule ? [REPORT_NONE_SENTINEL] : []),
-  ];
+  const out = [...moduleNorm];
+  if (reportNorm.length > 0) out.push(...reportNorm);
+  else if (hasReportsModule) out.push(REPORT_NONE_SENTINEL);
+  // Settings: only deny-all when caller explicitly cleared settings (had setting.* or setting._none).
+  // Modules-only API payloads omit settings → tier defaults via resolveSettingAccess.
+  if (settingNorm.length > 0) out.push(...settingNorm);
+  else if (inputHadSettingIntent) out.push(SETTING_NONE_SENTINEL);
+  return out;
 }
 
 /**
- * Editor expand: strip deny-all marker; if reports module on and no report.* rows,
- * show tier default reports so Save does not accidentally wipe defaults.
+ * Editor expand: strip deny-all markers; if reports/settings have no explicit rows,
+ * show tier defaults so Save does not accidentally wipe defaults.
  */
 export function entitlementsForEditor(
   ents: readonly string[],
   baseTier: string,
 ): string[] {
-  const cleaned = ents.filter((e) => e !== REPORT_NONE_SENTINEL);
-  const hasExplicit = cleaned.some((e) => e.startsWith('report.'));
-  if (hasExplicit) return cleaned;
-  if (cleaned.includes('reports') || cleaned.includes('basic_reports')) {
-    return [...cleaned, ...defaultReportIdsForTier(asSystemBaseTier(baseTier))];
+  const tier = asSystemBaseTier(baseTier);
+  let cleaned = ents.filter((e) => e !== REPORT_NONE_SENTINEL && e !== SETTING_NONE_SENTINEL);
+  const hasExplicitReports = cleaned.some((e) => e.startsWith('report.'));
+  if (
+    !hasExplicitReports &&
+    (cleaned.includes('reports') || cleaned.includes('basic_reports'))
+  ) {
+    cleaned = [...cleaned, ...defaultReportIdsForTier(tier)];
+  }
+  const hasExplicitSettings = cleaned.some((e) => e.startsWith('setting.'));
+  if (!hasExplicitSettings) {
+    cleaned = [...cleaned, ...defaultSettingIdsForTier(tier)];
   }
   return cleaned;
 }
 
-/** Reject unknown entitlement ids (except deny-all sentinel). */
+/** Reject unknown entitlement ids (except deny-all sentinels). */
 export function findUnknownEntitlements(features: readonly string[]): string[] {
   const unknown: string[] = [];
   for (const raw of features) {
     const id = String(raw ?? '').trim();
-    if (!id || id === REPORT_NONE_SENTINEL) continue;
+    if (!id || id === REPORT_NONE_SENTINEL || id === SETTING_NONE_SENTINEL) continue;
     if (id.startsWith('report.')) {
       if (!isPlanReportId(id)) unknown.push(id);
+    } else if (id.startsWith('setting.')) {
+      if (!isPlanSettingId(id)) unknown.push(id);
     } else if (!isPlanFeatureId(id)) {
       unknown.push(id);
     }
@@ -120,30 +164,37 @@ export function findUnknownEntitlements(features: readonly string[]): string[] {
 export function planSsotFingerprint(): {
   moduleCount: number;
   reportCount: number;
+  settingCount: number;
   limitsClosed: boolean;
   reportUnique: boolean;
 } {
   const missing = assertPlanLimitsClosedUnderCatalog();
-  const { dupIds, dupPaths } = assertReportCatalogUnique();
+  const { dupIds, dupPaths, dupHubKeys } = assertReportCatalogUnique();
   return {
     moduleCount: PLAN_FEATURE_CATALOG.length,
     reportCount: PLAN_REPORT_IDS.length,
+    settingCount: PLAN_SETTING_IDS.length,
     limitsClosed: missing.length === 0,
-    reportUnique: dupIds.length === 0 && dupPaths.length === 0,
+    reportUnique: dupIds.length === 0 && dupPaths.length === 0 && dupHubKeys.length === 0,
   };
 }
 
 /**
  * Module access from a planFeatures array — single client/server semantics.
  * Fail-closed: missing/empty list denies (never “allow all”).
- * Note: `basic_reports` and `reports` are distinct catalog ids (no silent alias).
+ *
+ * Report suite parent: route/API gates use id `reports`. Catalog also has
+ * `basic_reports` (FREE). Either parent unlocks `reports` checks so FREE is
+ * not a hollow module. Individual report.* rows still apply via ReportFeatureGate.
  */
 export function planFeaturesAllowModule(
   features: readonly string[] | null | undefined,
   feature: string,
 ): boolean {
   if (!feature || !Array.isArray(features) || features.length === 0) return false;
-  return features.includes(feature);
+  if (features.includes(feature)) return true;
+  if (feature === 'reports' && features.includes('basic_reports')) return true;
+  return false;
 }
 
 /** Display hint only: lowest SYSTEM base tier whose PLAN_LIMITS default includes the module. */
