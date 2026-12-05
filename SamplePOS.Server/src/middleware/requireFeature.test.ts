@@ -11,7 +11,7 @@
 
 import { jest } from '@jest/globals';
 import type { Request, Response, NextFunction } from 'express';
-import { requireFeature } from './requireFeature.js';
+import { requireFeature, requireFeatureExceptEnabled } from './requireFeature.js';
 import { PLAN_LIMITS, type TenantPlan } from '../../../shared/types/tenant.js';
 
 // ── Helpers ─────────────────────────────────────────────────
@@ -107,15 +107,15 @@ describe('requireFeature middleware', () => {
             expect(res.statusCode).toBe(403);
         });
 
-        it('should BLOCK reports (not in FREE — only basic_reports)', () => {
+        it('should ALLOW reports via basic_reports parent (FREE is not a hollow reports module)', () => {
             const mw = requireFeature('reports');
             const res = mockRes();
             const next = mockNext();
 
             mw(mockReq(tenant), res, next);
 
-            expect(next).not.toHaveBeenCalled();
-            expect(res.statusCode).toBe(403);
+            expect(next).toHaveBeenCalled();
+            expect(res.statusCode).toBe(200);
         });
 
         it('should BLOCK purchase_orders (not in FREE)', () => {
@@ -232,6 +232,7 @@ describe('requireFeature middleware', () => {
                 error_code: 'ERR_PLAN_FEATURE_BLOCKED',
                 details: {
                     feature: 'accounting',
+                    requiredAny: ['accounting'],
                     currentPlan: 'FREE',
                     baseTier: 'FREE',
                     requiredPlans: expect.arrayContaining(['PROFESSIONAL', 'ENTERPRISE']),
@@ -251,6 +252,41 @@ describe('requireFeature middleware', () => {
             const requiredPlans = details.requiredPlans as string[];
             expect(requiredPlans).not.toContain('FREE');
             expect(requiredPlans).not.toContain('STARTER');
+        });
+    });
+
+    describe('requireFeatureExceptEnabled', () => {
+        it('allows GET /enabled even when module is off the plan', () => {
+            const mw = requireFeatureExceptEnabled('restaurant');
+            const res = mockRes();
+            const next = mockNext();
+            const req = {
+                ...mockReq({ id: 't1', slug: 'jrs', plan: 'MODULE_PLAN' }),
+                method: 'GET',
+                path: '/enabled',
+                url: '/enabled',
+            } as unknown as Request;
+
+            mw(req, res, next);
+
+            expect(next).toHaveBeenCalled();
+        });
+
+        it('still blocks non-enabled routes when module is off the plan', () => {
+            const mw = requireFeatureExceptEnabled('restaurant');
+            const res = mockRes();
+            const next = mockNext();
+            const req = {
+                ...mockReq({ id: 't1', slug: 'jrs', plan: 'MODULE_PLAN' }),
+                method: 'GET',
+                path: '/tables',
+                url: '/tables',
+            } as unknown as Request;
+
+            mw(req, res, next);
+
+            expect(next).not.toHaveBeenCalled();
+            expect(res.statusCode).toBe(403);
         });
     });
 

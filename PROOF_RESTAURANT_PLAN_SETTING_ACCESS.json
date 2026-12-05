@@ -1,0 +1,35 @@
+{
+  "title": "Restaurant access — hollow setting.* allowlist + jazz mode",
+  "verdict": "PASS",
+  "rootCause": [
+    "PROFESSIONAL platform_plan_features had setting.multistore/requisition/internal_issue/loss_quarantine but NOT setting.restaurant — resolveSettingAccess fail-closed hid Restaurant Settings and blocked enable API",
+    "the-jazz-bar (ENTERPRISE) had restaurant_mode_enabled=false so FOH nav/API treated restaurant as off"
+  ],
+  "fixes": [
+    "resolveSettingAccess: plan module 'restaurant' unlocks setting.restaurant; child engines unlock when parent module entitled",
+    "normalizeEntitlementsForSave: when restaurant module + any setting.* saved, auto-add restaurant setting companions",
+    "prod: UPDATE jazz restaurant_mode_enabled=true; INSERT PROFESSIONAL setting.restaurant + kitchen_production + restaurant_allow_oversell"
+  ],
+  "evidence": {
+    "jest": "SamplePOS.Server/src/modules/platform/restaurantSettingAccess.integrity.evidence.test.ts — 4/4 pass",
+    "prodBefore": {
+      "jazzMode": false,
+      "professionalSettingRestaurant": 0,
+      "professionalSettingAllowlist": [
+        "setting.internal_issue",
+        "setting.loss_quarantine",
+        "setting.multistore",
+        "setting.requisition"
+      ]
+    },
+    "prodAfter": {
+      "jazzMode": true,
+      "professionalRestaurantSettings": [
+        "restaurant",
+        "setting.kitchen_production",
+        "setting.restaurant",
+        "setting.restaurant_allow_oversell"
+      ]
+    }
+  }
+}

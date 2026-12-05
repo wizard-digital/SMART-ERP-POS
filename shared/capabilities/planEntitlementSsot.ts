@@ -19,9 +19,12 @@ import {
 } from './planReportCatalog.js';
 import {
   PLAN_SETTING_IDS,
+  RESTAURANT_SETTING_COMPANIONS,
   defaultSettingIdsForTier,
+  findHollowModuleSettingViolations,
   isPlanSettingId,
   normalizePlanSettingIds,
+  repairHollowModuleSettings,
 } from './planSettingCatalog.js';
 import { expandPlanModuleCompanions } from './planModuleSurfaceSsot.js';
 
@@ -113,11 +116,29 @@ export function normalizeEntitlementsForSave(features: readonly string[]): strin
   const out = [...moduleNorm];
   if (reportNorm.length > 0) out.push(...reportNorm);
   else if (hasReportsModule) out.push(REPORT_NONE_SENTINEL);
+  // Restaurant module + setting._none is illegal (hollow module). Refuse the deny-all.
+  if (moduleNorm.includes('restaurant') && inputHadSettingIntent && settingNorm.length === 0) {
+    throw new Error(
+      'Cannot clear all settings while the restaurant module is assigned — remove restaurant first, or keep setting.restaurant',
+    );
+  }
+  // When an explicit setting.* allowlist is saved with restaurant module, keep restaurant
+  // Settings toggles entitled (warehouse-only ticks must not hollow the restaurant module).
+  if (moduleNorm.includes('restaurant') && settingNorm.length > 0) {
+    for (const sid of RESTAURANT_SETTING_COMPANIONS) {
+      if (!settingNorm.includes(sid)) settingNorm.push(sid);
+    }
+  }
   // Settings: only deny-all when caller explicitly cleared settings (had setting.* or setting._none).
   // Modules-only API payloads omit settings → tier defaults via resolveSettingAccess.
   if (settingNorm.length > 0) out.push(...settingNorm);
   else if (inputHadSettingIntent) out.push(SETTING_NONE_SENTINEL);
-  return out;
+  const repaired = repairHollowModuleSettings(out);
+  const hollow = findHollowModuleSettingViolations(repaired);
+  if (hollow.length) {
+    throw new Error(`Hollow plan module settings: ${hollow.join('; ')}`);
+  }
+  return repaired;
 }
 
 /**

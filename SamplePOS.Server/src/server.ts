@@ -95,7 +95,11 @@ import { tenantConfigRoutes } from './modules/tenant/tenantConfigRoutes.js';
 import { tenantMiddleware } from './middleware/tenantMiddleware.js';
 import { tenantRateLimit } from './middleware/tenantRateLimit.js';
 import { idempotencyMiddleware } from './middleware/idempotency.js';
-import { requireFeature } from './middleware/requireFeature.js';
+import {
+  requireAnyFeature,
+  requireFeature,
+  requireFeatureExceptEnabled,
+} from './middleware/requireFeature.js';
 import notificationRoutes from './modules/notifications/notificationRoutes.js';
 import { ensureVapidKeys } from './modules/notifications/vapidKeys.js';
 import type { TenantPlan } from '../../shared/types/tenant.js';
@@ -365,25 +369,54 @@ app.use('/api/enterprise-accounting', requireFeature('accounting'), enterpriseAc
 // ── Expenses (plan: STARTER+) ───────────────────────────────
 app.use('/api/expenses', requireFeature('expenses'), expenseRoutes);
 
-// ── Documents (always available) ─────────────────────────────
+// ── Documents (shared attachments — any entitled business module) ──
 // PDF renderer MUST register before file-upload documentRoutes so
 // GET /api/documents/:type/:id is not swallowed by GET /:id metadata.
-app.use('/api/documents', createDocumentRoutes(pool));
-app.use('/api/documents', documentRoutes);
+app.use(
+  '/api/documents',
+  requireAnyFeature([
+    'pos',
+    'inventory',
+    'expenses',
+    'invoices',
+    'customers',
+    'purchase_orders',
+    'suppliers',
+    'accounting',
+    'hr',
+  ]),
+  createDocumentRoutes(pool),
+);
+app.use(
+  '/api/documents',
+  requireAnyFeature([
+    'pos',
+    'inventory',
+    'expenses',
+    'invoices',
+    'customers',
+    'purchase_orders',
+    'suppliers',
+    'accounting',
+    'hr',
+  ]),
+  documentRoutes,
+);
 
 // ── Reports (plan: STARTER+ for general, PROFESSIONAL+ for financial) ──
 app.use('/api/reports', requireFeature('reports'), businessReportRoutes);
 
-// ── Products (always available — core POS dependency) ────────
-app.use('/api/products', productRoutes);
+// ── Products (shared catalog — POS / inventory / restaurant) ─
+app.use('/api/products', requireAnyFeature(['pos', 'inventory', 'restaurant']), productRoutes);
 
 // ── Customers (plan: STARTER+) ──────────────────────────────
 app.use('/api/customers', requireFeature('customers'), customerRoutes);
-app.use('/api/suppliers', requireFeature('customers'), supplierRoutes);
+app.use('/api/suppliers', requireFeature('suppliers'), supplierRoutes);
 
 // ── POS & Sales (plan: FREE+) ───────────────────────────────
+// Sale posting is part of POS checkout; Sales *history/targets* UI is the `sales` module.
 app.use('/api/sales', requireFeature('pos'), salesRoutes);
-app.use('/api/sales-targets', requireFeature('pos'), salesTargetRoutes);
+app.use('/api/sales-targets', requireFeatureExceptEnabled('sales'), salesTargetRoutes);
 app.use('/api/orders', requireFeature('pos'), ordersRoutes);
 app.use('/api/pos/hold', requireFeature('pos'), createHoldRoutes(pool));
 app.use('/api/pos/sync-offline-sales', requireFeature('pos'), createOfflineSyncRoutes(pool));
@@ -406,7 +439,11 @@ app.use('/api/stock-movements', requireFeature('inventory'), stockMovementRoutes
 // ── Purchase Orders (plan: PROFESSIONAL+) ───────────────────
 app.use('/api/purchase-orders', requireFeature('purchase_orders'), purchaseOrderRoutes);
 app.use('/api/supplier-payments', requireFeature('purchase_orders'), createSupplierPaymentRoutes(pool));
-app.use('/api/ar-payments', arPaymentRoutes);
+app.use(
+  '/api/ar-payments',
+  requireAnyFeature(['invoices', 'customers', 'accounting']),
+  arPaymentRoutes,
+);
 
 // ── Invoices & Credit Notes (plan: STARTER+) ────────────────
 app.use('/api/invoices', requireFeature('invoices'), invoiceRoutes);
@@ -429,9 +466,9 @@ app.use('/api/rbac', createRbacRoutes(pool));
 app.use('/api/import', importRoutes);
 
 // ── Quotations & Delivery (plan: STARTER+) ──────────────────
-app.use('/api', requireFeature('invoices'), quotationRoutes);
-app.use('/api/delivery', requireFeature('invoices'), deliveryRoutes);
-app.use('/api/delivery-notes', requireFeature('invoices'), deliveryNoteRoutes);
+app.use('/api', requireFeature('quotations'), quotationRoutes);
+app.use('/api/delivery', requireFeature('distribution'), deliveryRoutes);
+app.use('/api/delivery-notes', requireFeature('distribution'), deliveryNoteRoutes);
 
 // ── CRM & HR (plan: STARTER+) ──────────────────────────────
 app.use('/api/crm', requireFeature('crm'), crmRoutes);
@@ -440,7 +477,7 @@ app.use('/api/hr', requireFeature('hr'), hrRoutes);
 console.log('  HR & Payroll module loaded');
 
 // ── Distribution Module (SAP-style document flow) ──────────
-app.use('/api/distribution', requireFeature('invoices'), distRoutes);
+app.use('/api/distribution', requireFeature('distribution'), distRoutes);
 
 // ── SAP-gap feature modules (plan: PROFESSIONAL+) ──────────
 app.use('/api/cost-centers', requireFeature('accounting'), costCenterRoutes);
@@ -448,13 +485,13 @@ app.use('/api/period-control', requireFeature('accounting'), periodControlRoutes
 app.use('/api/grir-clearing', requireFeature('accounting'), grirClearingRoutes);
 app.use('/api/dunning', requireFeature('accounting'), dunningRoutes);
 app.use('/api/withholding-tax', requireFeature('accounting'), whtRoutes);
-app.use('/api/vat-remittance', requireFeature('accounting'), vatRemittanceRoutes);
-app.use('/api/bad-debt', requireFeature('accounting'), badDebtRoutes);
+app.use('/api/vat-remittance', requireFeatureExceptEnabled('accounting'), vatRemittanceRoutes);
+app.use('/api/bad-debt', requireFeatureExceptEnabled('accounting'), badDebtRoutes);
 app.use('/api/ownership', requireFeature('accounting'), ownershipRoutes);
-app.use('/api/treasury', requireFeature('accounting'), treasuryRoutes);
-app.use('/api/restaurant', requireFeature('pos'), restaurantRoutes);
-app.use('/api/kitchen-production', requireFeature('pos'), kitchenProductionRoutes);
-app.use('/api/print-jobs', requireFeature('pos'), printJobsRoutes);
+app.use('/api/treasury', requireFeatureExceptEnabled('accounting'), treasuryRoutes);
+app.use('/api/restaurant', requireFeatureExceptEnabled('restaurant'), restaurantRoutes);
+app.use('/api/kitchen-production', requireFeatureExceptEnabled('restaurant'), kitchenProductionRoutes);
+app.use('/api/print-jobs', requireAnyFeature(['pos', 'restaurant']), printJobsRoutes);
 app.use('/api/assets', requireFeature('accounting'), assetRoutes);
 app.use('/api/je-approval', requireFeature('accounting'), jeApprovalRoutes);
 app.use('/api/payment-program', requireFeature('accounting'), paymentProgramRoutes);

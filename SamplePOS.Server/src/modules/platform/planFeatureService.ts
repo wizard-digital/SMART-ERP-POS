@@ -18,6 +18,7 @@ import {
 import {
   defaultSettingIdsForTier,
   PLAN_SETTING_CATALOG,
+  repairHollowModuleSettings,
   resolveSettingAccess,
 } from '../../../../shared/capabilities/planSettingCatalog.js';
 import {
@@ -212,6 +213,28 @@ export async function hydratePlanFeatureCache(masterPool: pg.Pool): Promise<void
     if (!nextEnt.has(slug)) nextEnt.set(slug, []);
   }
 
+  // Never leave hollow/orphan restaurant module↔setting rows in cache or DB.
+  for (const [slug, raw] of nextEnt) {
+    const repaired = repairHollowModuleSettings(raw);
+    nextEnt.set(slug, repaired);
+    for (const feature of repaired) {
+      if (raw.includes(feature)) continue;
+      await masterPool.query(
+        `INSERT INTO platform_plan_features (plan, feature, updated_by)
+         VALUES ($1, $2, 'hollow-module-repair')
+         ON CONFLICT (plan, feature) DO NOTHING`,
+        [slug, feature],
+      );
+    }
+    for (const feature of raw) {
+      if (repaired.includes(feature)) continue;
+      await masterPool.query(
+        `DELETE FROM platform_plan_features WHERE plan = $1 AND feature = $2`,
+        [slug, feature],
+      );
+    }
+  }
+
   // Enforce: every system tier exists in registry after hydrate
   for (const tier of SYSTEM_TIERS) {
     if (!nextMeta.has(tier)) {
@@ -239,13 +262,21 @@ function coldFeatures(plan: string): string[] {
 
 /** All entitlements for a plan slug (modules + report.* + setting.*). */
 export function getPlanFeatures(plan: string): string[] {
-  const slug = plan || 'FREE';
+  const slug = String(plan || 'FREE').trim().toUpperCase() || 'FREE';
   if (entitlementCache) {
     // Hydrated: unknown slug is fail-closed empty (never silent FREE pack)
-    if (entitlementCache.has(slug)) return [...(entitlementCache.get(slug) || [])];
+    if (entitlementCache.has(slug)) {
+      return repairHollowModuleSettings(entitlementCache.get(slug) || []);
+    }
+    // Case / whitespace drift between tenants.plan and platform_plans.slug
+    for (const [key, feats] of entitlementCache) {
+      if (String(key).trim().toUpperCase() === slug) {
+        return repairHollowModuleSettings(feats || []);
+      }
+    }
     return [];
   }
-  return coldFeatures(slug);
+  return repairHollowModuleSettings(coldFeatures(slug));
 }
 
 export function getPlanMeta(plan: string): PlatformPlanRow | null {

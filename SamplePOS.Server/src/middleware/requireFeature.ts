@@ -33,14 +33,19 @@ function denyPlanFeature(
   requiredAny: string[],
 ): void {
   const tenant = req.tenant!;
-  logger.info('Feature blocked by plan', {
-    tenantId: tenant.id,
-    slug: tenant.slug,
-    plan,
-    baseTier: getPlanBaseTier(plan),
-    feature: featureLabel,
-    requiredAny,
-  });
+  // Keep feature/slug in the message — console transport strips metadata objects.
+  logger.info(
+    `Feature blocked by plan feature=${featureLabel} slug=${tenant.slug} plan=${plan}`,
+    {
+      tenantId: tenant.id,
+      slug: tenant.slug,
+      plan,
+      baseTier: getPlanBaseTier(plan),
+      feature: featureLabel,
+      requiredAny,
+      path: req.originalUrl || req.url,
+    },
+  );
   res.status(403).json({
     success: false,
     error: `Feature '${featureLabel}' is not available on your ${plan} plan. Please upgrade to access this module.`,
@@ -55,6 +60,11 @@ function denyPlanFeature(
   });
 }
 
+function isEnabledFlagPath(req: Request): boolean {
+  const raw = String(req.path || req.url || '').split('?')[0];
+  return req.method === 'GET' && (raw === '/enabled' || raw.endsWith('/enabled'));
+}
+
 export function requireFeature(feature: string) {
   return (req: Request, res: Response, next: NextFunction): void => {
     const tenant = req.tenant;
@@ -65,7 +75,7 @@ export function requireFeature(feature: string) {
       return;
     }
 
-    const plan = String(tenant.plan || 'FREE');
+    const plan = String(tenant.plan || 'FREE').trim().toUpperCase();
     const features = getPlanFeatures(plan);
     if (!planFeaturesAllowModule(features, feature)) {
       denyPlanFeature(req, res, plan, feature, [feature]);
@@ -73,6 +83,22 @@ export function requireFeature(feature: string) {
     }
 
     next();
+  };
+}
+
+/**
+ * Same as requireFeature, but GET /enabled always passes.
+ * Layout/hooks must read tenant flags on custom plans that omit the parent module
+ * (e.g. MODULE_PLAN without restaurant) without spamming ERR_PLAN_FEATURE_BLOCKED.
+ */
+export function requireFeatureExceptEnabled(feature: string) {
+  const gated = requireFeature(feature);
+  return (req: Request, res: Response, next: NextFunction): void => {
+    if (isEnabledFlagPath(req)) {
+      next();
+      return;
+    }
+    gated(req, res, next);
   };
 }
 
@@ -94,7 +120,7 @@ export function requireAnyFeature(featuresAny: readonly string[]) {
       denyPlanFeature(req, res, String(tenant.plan || 'FREE'), label || 'unknown', []);
       return;
     }
-    const plan = String(tenant.plan || 'FREE');
+    const plan = String(tenant.plan || 'FREE').trim().toUpperCase();
     const features = getPlanFeatures(plan);
     const ok = required.some((f) => planFeaturesAllowModule(features, f));
     if (!ok) {

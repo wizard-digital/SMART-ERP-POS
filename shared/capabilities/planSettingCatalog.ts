@@ -8,6 +8,7 @@
 
 import {
   TENANT_CAPABILITY_CATALOG,
+  getTenantCapability,
   type TenantCapabilityDef,
   type TenantCapabilityId,
 } from './tenantCapabilityCatalog.js';
@@ -65,6 +66,70 @@ export function normalizePlanSettingIds(ids: readonly string[]): string[] {
 }
 
 /**
+ * Settings that MUST travel with the restaurant plan module.
+ * Warehouse-only setting.* allowlists must never hollow Restaurant.
+ */
+export const RESTAURANT_SETTING_COMPANIONS = [
+  'setting.restaurant',
+  'setting.kitchen_production',
+  'setting.restaurant_allow_oversell',
+] as const;
+
+const SETTING_NONE = 'setting._none';
+
+/** Violations where restaurant module ↔ setting.* are inconsistent (hollow or orphan). */
+export function findHollowModuleSettingViolations(
+  entitlements: readonly string[],
+): string[] {
+  const ents = entitlements.map((e) => String(e));
+  const violations: string[] = [];
+  const hasModule = ents.includes('restaurant');
+  const orphanSettings = RESTAURANT_SETTING_COMPANIONS.filter((sid) => ents.includes(sid));
+  if (!hasModule && orphanSettings.length > 0) {
+    violations.push(
+      `restaurant settings without restaurant module: ${orphanSettings.join(', ')}`,
+    );
+    return violations;
+  }
+  if (!hasModule) return violations;
+  if (ents.includes(SETTING_NONE)) {
+    violations.push('restaurant module cannot coexist with setting._none');
+  }
+  const explicit = ents.filter(
+    (e) => e.startsWith(PLAN_SETTING_PREFIX) && e !== SETTING_NONE,
+  );
+  if (explicit.length > 0) {
+    for (const sid of RESTAURANT_SETTING_COMPANIONS) {
+      if (!ents.includes(sid)) {
+        violations.push(`restaurant module requires ${sid} when setting.* allowlist is present`);
+      }
+    }
+  }
+  return violations;
+}
+
+/**
+ * Repair stored/cached entitlements so restaurant module ↔ settings stay consistent.
+ * - No restaurant module → strip restaurant setting.* (no orphan toggles on custom plans)
+ * - Restaurant module + setting._none → drop deny-all (tier defaults)
+ * - Restaurant module + any setting.* allowlist → inject restaurant companions
+ */
+export function repairHollowModuleSettings(entitlements: readonly string[]): string[] {
+  const out = entitlements.map((e) => String(e)).filter(Boolean);
+  const restaurantCompanions = new Set<string>(RESTAURANT_SETTING_COMPANIONS);
+  if (!out.includes('restaurant')) {
+    return out.filter((e) => !restaurantCompanions.has(e));
+  }
+  // setting._none + restaurant is illegal — drop deny-all so tier defaults apply
+  const withoutNone = out.filter((e) => e !== SETTING_NONE);
+  const hasExplicit = withoutNone.some((e) => e.startsWith(PLAN_SETTING_PREFIX));
+  if (!hasExplicit) return withoutNone;
+  const set = new Set(withoutNone);
+  for (const sid of RESTAURANT_SETTING_COMPANIONS) set.add(sid);
+  return [...set];
+}
+
+/**
  * Default settings unlocked when a plan has no explicit setting.* rows.
  * FREE: none (optional engines off by default).
  * STARTER+: sales_targets optional; PROFESSIONAL+: restaurant-related available to toggle.
@@ -88,13 +153,31 @@ export function resolveSettingAccess(
   capabilityId: string,
   baseTier: 'FREE' | 'STARTER' | 'PROFESSIONAL' | 'ENTERPRISE' = 'FREE',
 ): boolean {
-  const def = BY_CAP.get(capabilityId);
-  if (!def) return false;
-  const ents = entitlements.map((e) => String(e));
-  if (ents.includes('setting._none')) return false;
-  if (ents.includes(def.id)) return true;
-  const explicit = ents.filter((e) => e.startsWith(PLAN_SETTING_PREFIX) && e !== 'setting._none');
+  const setting = BY_CAP.get(capabilityId);
+  if (!setting) return false;
+  const cap = getTenantCapability(capabilityId);
+  // Always evaluate against repaired entitlements — stale hollow rows cannot deny access.
+  const ents = repairHollowModuleSettings(entitlements);
+  // Plan module feature unlocks the matching Settings capability (no hollow restaurant module).
+  if (cap?.kind === 'module' && ents.includes(capabilityId)) return true;
+  // Child engines unlock when every required parent is plan-entitled (module or setting.*).
+  if (cap && cap.requires.length > 0) {
+    const parentsOk = cap.requires.every((reqId) => {
+      const parent = getTenantCapability(reqId);
+      if (!parent) return false;
+      if (ents.includes(`${PLAN_SETTING_PREFIX}${reqId}`)) return true;
+      if (parent.kind === 'module' && ents.includes(reqId)) return true;
+      return false;
+    });
+    if (parentsOk) return true;
+  }
+  // True deny-all only when still present after repair (no restaurant module case).
+  if (ents.includes(SETTING_NONE)) return false;
+  if (ents.includes(setting.id)) return true;
+  const explicit = ents.filter(
+    (e) => e.startsWith(PLAN_SETTING_PREFIX) && e !== SETTING_NONE,
+  );
   if (explicit.length > 0) return false;
   // No explicit setting.* rows → tier defaults (same pattern as reports)
-  return defaultSettingIdsForTier(baseTier).includes(def.id);
+  return defaultSettingIdsForTier(baseTier).includes(setting.id);
 }

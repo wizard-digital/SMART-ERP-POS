@@ -63,12 +63,15 @@ export {
   PLAN_SETTING_CATALOG,
   PLAN_SETTING_IDS,
   PLAN_SETTING_PREFIX,
+  RESTAURANT_SETTING_COMPANIONS,
   isPlanSettingId,
   getPlanSetting,
   getPlanSettingByCapability,
   normalizePlanSettingIds,
   defaultSettingIdsForTier,
   resolveSettingAccess,
+  findHollowModuleSettingViolations,
+  repairHollowModuleSettings,
   type PlanSettingDef,
 } from './planSettingCatalog.js';
 

@@ -502,13 +502,32 @@ export default function SuppliersPage() {
     );
   }
 
-  // Error state
+  // Error state — surface plan/RBAC deny distinctly from transport failures
   if (error) {
+    const errMsg =
+      error instanceof Error && error.message
+        ? error.message
+        : 'Failed to load suppliers. Please try again.';
+    const isPlanOrPerm =
+      /not available on your|Insufficient permissions|Access denied|ERR_PLAN_FEATURE/i.test(
+        errMsg,
+      );
     return (
       <Layout>
         <div className="p-6">
           <div className="bg-red-50 border border-red-200 rounded-lg p-4">
-            <p className="text-red-800">Failed to load suppliers. Please try again.</p>
+            <p className="text-red-800">
+              {isPlanOrPerm
+                ? errMsg
+                : 'Failed to load suppliers. Please try again.'}
+            </p>
+            {isPlanOrPerm && (
+              <p className="mt-2 text-sm text-red-700">
+                Custom plans only unlock modules that are explicitly assigned. Ask a
+                platform admin to include <span className="font-semibold">suppliers</span>{' '}
+                (and companions such as purchase orders) on this plan.
+              </p>
+            )}
             <button
               onClick={() => refetch()}
               className="mt-2 px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700"
@@ -2563,11 +2582,15 @@ function SupplierDetailModal({
                             onChange={(e) => {
                               const next = e.target.value;
                               setMultiPayMethod(next);
-                              const books = methodNeedsPayFrom(next) ? accountsForMethod(next) : [];
+                              // Always resolve against method-eligible books so Airtel/MoMo
+                              // never keep a stale bank (103x) id from a prior Bank Transfer.
+                              const books = accountsForMethod(next);
                               setMultiPayBankAccountId(
-                                books.length === 1
-                                  ? books[0].id
-                                  : pickDefaultPayFromAccount(payFromAccounts, next) || '',
+                                methodNeedsPayFrom(next)
+                                  ? books.length === 1
+                                    ? books[0].id
+                                    : pickDefaultPayFromAccount(payFromAccounts, next) || ''
+                                  : '',
                               );
                             }}
                             className="w-full border border-purple-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-purple-500 bg-white"
@@ -3146,9 +3169,13 @@ function SupplierDetailModal({
                     onChange={(e) => {
                       const next = e.target.value;
                       setPaymentMethod(next);
-                      const books = methodNeedsPayFrom(next) ? accountsForMethod(next) : [];
+                      const books = accountsForMethod(next);
                       setPaymentBankAccountId(
-                        books.length === 1 ? books[0].id : pickDefaultPayFromAccount(payFromAccounts, next) || '',
+                        methodNeedsPayFrom(next)
+                          ? books.length === 1
+                            ? books[0].id
+                            : pickDefaultPayFromAccount(payFromAccounts, next) || ''
+                          : '',
                       );
                     }}
                     className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-purple-500 focus:border-transparent"

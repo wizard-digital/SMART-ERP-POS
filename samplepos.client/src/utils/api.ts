@@ -1655,6 +1655,7 @@ export const api = {
     getEnabled: () =>
       apiClient.get<ApiResponse<{ enabled: boolean; allowOversell?: boolean }>>(
         'restaurant/enabled',
+        { silentForbidden: true, silentErrorToast: true },
       ),
 
     listTables: (params?: { includeInactive?: boolean }, config?: AxiosRequestConfig) =>
