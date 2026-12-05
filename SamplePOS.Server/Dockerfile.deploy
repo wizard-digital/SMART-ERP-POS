@@ -3,7 +3,8 @@
 # so that ../shared/ is accessible during TypeScript compilation.
 
 FROM node:22-alpine AS base
-RUN apk add --no-cache dumb-init postgresql16-client su-exec
+# Alpine edge/current no longer ships postgresql16-client; 17+ clients talk to our PG15 server.
+RUN apk add --no-cache dumb-init postgresql17-client su-exec
 
 # Install production dependencies
 FROM base AS deps
