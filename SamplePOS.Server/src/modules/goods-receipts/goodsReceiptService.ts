@@ -46,6 +46,12 @@ import type { CorrectionEligibilityResult } from '../corrections/correctionEligi
 import { BusinessError, ValidationError } from '../../middleware/errorHandler.js';
 import { lotService, receiveOpeningLot } from '../inventory-lot/lotService.js';
 import { isLikelyGrnBillDigitShiftTypo } from '../../../../shared/domain/grnBillPromptSsot.js';
+import {
+  assertCrossTenantDraftCancellable,
+  assertCrossTenantReceiptPostable,
+  lockLinkedCrossTenantImport,
+  postCrossTenantReceiptToGL,
+} from '../cross-tenant-transfer/crossTenantGrnPostingHook.js';
 
 // Alert shape consumed by controller for finalize response
 export interface CostPriceChangeAlert {
@@ -231,7 +237,7 @@ export const goodsReceiptService = {
    * Note: GR remains DRAFT until finalize(), which updates inventory and cost layers
    */
   async createGR(
-    pool: Pool,
+    pool: Pool | PoolClient,
     data: Omit<CreateGRData, 'notes'> & { notes?: string | null; supplierId?: string | null } & {
       items: Array<{
         poItemId?: string | null;
@@ -243,10 +249,13 @@ export const goodsReceiptService = {
         batchNumber?: string | null;
         expiryDate?: string | null;
         uomId?: string | null;
+        targetStoreLocationId?: string | null;
       }>;
     }
   ): Promise<CreateGRResult> {
-    const txResult = await UnitOfWork.run(pool, async (client) => {
+    // runOrJoin: a Pool opens its own transaction; a PoolClient joins the caller's
+    // transaction (cross-tenant import creates the GRN draft atomically with its lines).
+    const txResult = await UnitOfWork.runOrJoin(pool, async (client) => {
       let purchaseOrderId = data.purchaseOrderId || null;
       let manualPO = null;
 
@@ -526,6 +535,12 @@ export const goodsReceiptService = {
 
       if (gr.purchaseOrderId) {
         await assertPOAllowsReceiving(client, gr.purchaseOrderId);
+      }
+
+      // Cross-tenant partner transfer GRN (no PO/supplier): verification must be complete.
+      const linkedCrossTenantImport = await lockLinkedCrossTenantImport(client, id);
+      if (linkedCrossTenantImport) {
+        assertCrossTenantReceiptPostable(linkedCrossTenantImport);
       }
 
       // Must have items
@@ -1004,6 +1019,16 @@ export const goodsReceiptService = {
           undefined, // pool — not needed when txClient is provided
           client,    // atomic: GL commits/rolls back with inventory
         );
+      } else if (linkedCrossTenantImport) {
+        // Partner transfer: DR 1300 Inventory / CR 1350 Inter-Entity Transfer Clearing
+        // (no supplier, no GR/IR, no AP). Also moves the import to RECEIVED_POSTED.
+        await postCrossTenantReceiptToGL(client, linkedCrossTenantImport, {
+          id,
+          grNumber: grNumber || id,
+          grDate: gr.receivedDate || getBusinessDate(),
+          userId: receivedBy || null,
+          glInventoryAmount,
+        });
       }
 
       assertInventoryCouplingUnchanged(
@@ -1099,12 +1124,12 @@ export const goodsReceiptService = {
 
   /** Update a GR item (DRAFT only) */
   async updateGRItem(
-    pool: Pool,
+    pool: Pool | PoolClient,
     grId: string,
     itemId: string,
     data: UpdateGRItemData
   ): Promise<GoodsReceiptItem> {
-    return UnitOfWork.run(pool, async (client) => {
+    return UnitOfWork.runOrJoin(pool, async (client) => {
       const existing = await goodsReceiptRepository.getGRItemWithParent(client, itemId);
       if (!existing) throw new Error(`Goods receipt item ${itemId} not found`);
       const { item, gr } = existing;
@@ -1331,7 +1356,7 @@ export const goodsReceiptService = {
    * Add a new item to a DRAFT goods receipt
    */
   async addGRItem(
-    pool: Pool,
+    pool: Pool | PoolClient,
     grId: string,
     data: {
       productId: string;
@@ -1340,9 +1365,10 @@ export const goodsReceiptService = {
       unitCost: number;
       batchNumber?: string | null;
       expiryDate?: string | null;
+      targetStoreLocationId?: string | null;
     }
   ): Promise<GoodsReceiptItem> {
-    return UnitOfWork.run(pool, async (client) => {
+    return UnitOfWork.runOrJoin(pool, async (client) => {
       const grResult = await goodsReceiptRepository.getGRById(client, grId);
       if (!grResult) throw new Error(`Goods receipt ${grId} not found`);
       const { gr } = grResult;
@@ -1378,6 +1404,7 @@ export const goodsReceiptService = {
         unitCost: data.unitCost,
         batchNumber: data.batchNumber || null,
         expiryDate: data.expiryDate || null,
+        targetStoreLocationId: data.targetStoreLocationId ?? null,
       }]);
 
       return items[0];
@@ -1388,11 +1415,11 @@ export const goodsReceiptService = {
    * Remove an item from a DRAFT goods receipt
    */
   async removeGRItem(
-    pool: Pool,
+    pool: Pool | PoolClient,
     grId: string,
     itemId: string
   ): Promise<void> {
-    return UnitOfWork.run(pool, async (client) => {
+    return UnitOfWork.runOrJoin(pool, async (client) => {
       const grResult = await goodsReceiptRepository.getGRById(client, grId);
       if (!grResult) throw new Error(`Goods receipt ${grId} not found`);
       const { gr, items } = grResult;
@@ -1435,13 +1462,19 @@ export const goodsReceiptService = {
   /**
    * Cancel a DRAFT goods receipt (Odoo cancel open picking — no stock/GL impact).
    */
-  async cancelGR(pool: Pool, id: string): Promise<GoodsReceipt> {
-    return UnitOfWork.run(pool, async (client) => {
+  async cancelGR(pool: Pool | PoolClient, id: string): Promise<GoodsReceipt> {
+    return UnitOfWork.runOrJoin(pool, async (client) => {
       const grResult = await goodsReceiptRepository.getGRById(client, id);
       if (!grResult) throw new Error(`Goods receipt ${id} not found`);
 
       if (grResult.gr.status !== 'DRAFT') {
         throw new Error('Only draft goods receipts can be cancelled');
+      }
+
+      // Partner-transfer drafts are owned by the import workflow (cancel/reject the transfer there).
+      const linkedCrossTenantImport = await lockLinkedCrossTenantImport(client, id);
+      if (linkedCrossTenantImport) {
+        assertCrossTenantDraftCancellable(linkedCrossTenantImport);
       }
 
       return goodsReceiptRepository.cancelGR(client, id);

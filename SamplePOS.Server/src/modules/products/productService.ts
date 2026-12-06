@@ -137,10 +137,12 @@ export async function convertQuantity(
  *
  * Transaction: Wraps product creation and UoM setup in atomic transaction
  */
-export async function createProduct(data: CreateProduct, dbPool?: pg.Pool): Promise<Product> {
+export async function createProduct(data: CreateProduct, dbPool?: pg.Pool | pg.PoolClient): Promise<Product> {
+  // A PoolClient joins the caller's transaction (UnitOfWork.runOrJoin) — used by workflows
+  // that must create the product atomically with their own document (cross-tenant import).
   const pool = dbPool || globalPool;
   // Business rule: Check if SKU already exists
-  const existing = await productRepository.findProductBySku(data.sku, pool);
+  const existing = await productRepository.findProductBySku(data.sku, pool as pg.Pool);
   if (existing) {
     throw new Error(`Product with SKU ${data.sku} already exists`);
   }
@@ -202,8 +204,8 @@ export async function createProduct(data: CreateProduct, dbPool?: pg.Pool): Prom
     sellingPrice: normalized.sellingPrice ? new Decimal(normalized.sellingPrice).toNumber() : normalized.sellingPrice,
   };
 
-  // Transaction: Create product atomically
-  return UnitOfWork.run(pool, async (client) => {
+  // Transaction: Create product atomically (or join the caller's transaction)
+  return UnitOfWork.runOrJoin(pool, async (client) => {
     const product = await productRepository.createProduct(productData, client as unknown as pg.Pool);
     if (!product.id) {
       throw new Error('Product create did not return an id');

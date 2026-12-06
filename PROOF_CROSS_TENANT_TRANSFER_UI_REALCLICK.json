@@ -1,0 +1,869 @@
+{
+  "artifact": "PROOF_CROSS_TENANT_TRANSFER_UI_REALCLICK",
+  "generatedAt": "2026-12-06T18:38:39.026Z",
+  "method": "Playwright (chromium, headless) real clicks/typing against local Vite 5173 + tsx dev server 3001; peer tenant acme-store driven through the same server modules (importService/dispatchService) via a temp harness outside the repo; no mocks",
+  "run": 26,
+  "harness": [
+    "%TEMP%\\ct_peer\\ui_proof.cjs",
+    "%TEMP%\\ct_peer\\peer.ts"
+  ],
+  "verdict": "PASS",
+  "uiTenant": {
+    "slug": "default",
+    "tenantId": "62d27a6e-fed1-4c8d-b783-7aecf7544d05"
+  },
+  "peerTenant": {
+    "slug": "acme-store",
+    "tenantId": "3fa4b6f0-acc2-4ece-8c38-d501869144f6"
+  },
+  "dispatchNumber": "XT-2026-00018",
+  "importId": "30fc2ffa-6eed-4fc5-99c1-17967f18a268",
+  "exportedTransferUuid": "3c18d957-bb73-4203-8943-22ec86bf3756",
+  "peerTransferUuid": "1324df40-8859-40b5-aba6-a5fbf8507f24",
+  "stepCount": 32,
+  "steps": [
+    {
+      "n": 1,
+      "step": "login",
+      "url": "http://localhost:5173/settings/security",
+      "at": "2026-12-06T12:10:08.689Z"
+    },
+    {
+      "n": 2,
+      "step": "identity-card",
+      "tenantId": "62d27a6e-fed1-4c8d-b783-7aecf7544d05",
+      "fingerprint": "32b83dae4f8806fd3e8129a792d8c8f65babc77e9b1362da152df52110c83558",
+      "keyVersion": 1,
+      "shot": "C:\\Users\\Chase\\AppData\\Local\\Temp\\ct_peer\\out\\01-settings-identity.png",
+      "at": "2026-12-06T12:10:09.482Z"
+    },
+    {
+      "n": 3,
+      "step": "partner-registered",
+      "registeredViaUi": false,
+      "partnerStatus": "ACTIVE",
+      "shot": "C:\\Users\\Chase\\AppData\\Local\\Temp\\ct_peer\\out\\02-settings-partner-row.png",
+      "at": "2026-12-06T12:10:09.684Z"
+    },
+    {
+      "n": 4,
+      "step": "mappings-reset",
+      "deactivated": 4,
+      "shot": "C:\\Users\\Chase\\AppData\\Local\\Temp\\ct_peer\\out\\03-settings-mappings.png",
+      "at": "2026-12-06T12:10:13.752Z"
+    },
+    {
+      "n": 5,
+      "step": "policy-roundtrip",
+      "afterAuto": true,
+      "afterManager": true,
+      "at": "2026-12-06T12:10:17.373Z"
+    },
+    {
+      "n": 6,
+      "step": "peer-registered-default",
+      "alreadyRegistered": "471ce9fd-836b-47cb-9527-7ea9708c0fde",
+      "status": "ACTIVE",
+      "at": "2026-12-06T12:10:21.74Z"
+    },
+    {
+      "n": 7,
+      "step": "dispatch-draft",
+      "dispatchNumber": "XT-2026-00018",
+      "st": "DRAFT",
+      "shot": "C:\\Users\\Chase\\AppData\\Local\\Temp\\ct_peer\\out\\05-dispatch-draft.png",
+      "at": "2026-12-06T12:10:25.23Z"
+    },
+    {
+      "n": 8,
+      "step": "dialog",
+      "type": "confirm",
+      "message": "Dispatch XT-2026-00018? Stock leaves your inventory now (FEFO lots) and the manifest is signed. This cannot be undone without a partner return.",
+      "at": "2026-12-06T12:10:25.299Z"
+    },
+    {
+      "n": 9,
+      "step": "dispatch-posted",
+      "st": "DISPATCH AUTHORIZED",
+      "hasJournal": true,
+      "hasManifestHash": true,
+      "shot": "C:\\Users\\Chase\\AppData\\Local\\Temp\\ct_peer\\out\\06-dispatch-posted.png",
+      "at": "2026-12-06T12:10:26.301Z"
+    },
+    {
+      "n": 10,
+      "step": "dispatch-exported",
+      "file": "XT-2026-00018.sptx",
+      "transferUuid": "3c18d957-bb73-4203-8943-22ec86bf3756",
+      "lines": 2,
+      "destination": "3fa4b6f0-acc2-4ece-8c38-d501869144f6",
+      "at": "2026-12-06T12:10:26.948Z"
+    },
+    {
+      "n": 11,
+      "step": "peer-import",
+      "created": true,
+      "importId": "64590750-a5b9-485b-ab39-2b3c4317ac3e",
+      "status": "RECEIVED_POSTED",
+      "goodsReceiptId": "e3f29d31-e7e4-4d28-bde2-9df0e4ec54d2",
+      "ackFile": "XT-2026-00018-ack.sptx",
+      "lines": [
+        {
+          "sku": "PRD-MR7D3NK8-3KJ4",
+          "match": "MATCHED_MAPPING",
+          "resolution": "RESOLVED",
+          "accepted": 3
+        },
+        {
+          "sku": "PRD-MR77J6HE-7L9A",
+          "match": "MATCHED_MAPPING",
+          "resolution": "RESOLVED",
+          "accepted": 2
+        }
+      ],
+      "at": "2026-12-06T12:10:32.153Z"
+    },
+    {
+      "n": 12,
+      "step": "ack-imported",
+      "toast": "XT-2026-00018 acknowledged by Acme Store",
+      "st": "ACKNOWLEDGED",
+      "shot": "C:\\Users\\Chase\\AppData\\Local\\Temp\\ct_peer\\out\\07-dispatch-acknowledged.png",
+      "at": "2026-12-06T12:10:33.631Z"
+    },
+    {
+      "n": 13,
+      "step": "ack-tampered-rejected",
+      "toast": "Invalid request\nAcknowledgement integrity hash does not match",
+      "at": "2026-12-06T12:10:34.878Z"
+    },
+    {
+      "n": 14,
+      "step": "peer-dispatch",
+      "dispatchId": "1324df40-8859-40b5-aba6-a5fbf8507f24",
+      "dispatchNumber": "XT-2026-00014",
+      "status": "DISPATCH_AUTHORIZED",
+      "totalCost": 157.75,
+      "transferUuid": "1324df40-8859-40b5-aba6-a5fbf8507f24",
+      "fileName": "XT-2026-00014.sptx",
+      "lines": [
+        {
+          "sku": "ACME-RICE-5KG"
+        },
+        {
+          "sku": "ACME-OIL-1L"
+        },
+        {
+          "sku": "ACME-SPICE-MIX"
+        },
+        {
+          "sku": "ACME-FRESH-BSV6CA"
+        }
+      ],
+      "at": "2026-12-06T12:10:39.768Z"
+    },
+    {
+      "n": 15,
+      "step": "inbound-tampered-blocked",
+      "errors": "✕ Integrity check failed: manifest hash does not match (package altered or corrupted)\n✕ Digital signature is invalid — the manifest was not signed by the registered partner key or was tampered with",
+      "importDisabled": true,
+      "shot": "C:\\Users\\Chase\\AppData\\Local\\Temp\\ct_peer\\out\\08-inbound-tampered.png",
+      "at": "2026-12-06T12:10:41.771Z"
+    },
+    {
+      "n": 16,
+      "step": "inbound-imported",
+      "importId": "30fc2ffa-6eed-4fc5-99c1-17967f18a268",
+      "status": "PRODUCT REVIEW REQUIRED",
+      "shot": "C:\\Users\\Chase\\AppData\\Local\\Temp\\ct_peer\\out\\10-inbound-imported.png",
+      "at": "2026-12-06T12:10:43.343Z"
+    },
+    {
+      "n": 17,
+      "step": "inbound-reimport-idempotent",
+      "sameRecord": true,
+      "toast": "XT-2026-00014 was already imported — opening the existing record",
+      "at": "2026-12-06T12:10:44.231Z"
+    },
+    {
+      "n": 18,
+      "step": "inbound-line-matches",
+      "lineMatches": [
+        "Missing from catalogue",
+        "Matched by barcode",
+        "Matched by barcode",
+        "Missing from catalogue"
+      ],
+      "at": "2026-12-06T12:10:44.243Z"
+    },
+    {
+      "n": 19,
+      "step": "inbound-map-uom-guard",
+      "uomGuardToast": "Invalid request\nSender base unit \"EA\" differs from local base unit \"tb\". Confirm the UoM mismatch to proceed; a UOM_MISMATCH discrepancy will be recorded for approval.",
+      "at": "2026-12-06T12:10:51.334Z"
+    },
+    {
+      "n": 20,
+      "step": "inbound-held-line-released",
+      "lineNo": 3,
+      "ruleToast": "Action Not Allowed\nExpiry date is required for products that track expiry",
+      "before": "#3 Acme Spice Mix 100g ACME-SPICE-MIX · 6001234500035 Matched by barcode ON HOLD: Receiving rule: Business Rule Violation: BR-INV-011 - Expiry date is required for products that track expiry Dispatched 3 EA · sender cost",
+      "shot": "C:\\Users\\Chase\\AppData\\Local\\Temp\\ct_peer\\out\\13-inbound-held-released.png",
+      "at": "2026-12-06T12:11:14.794Z"
+    },
+    {
+      "n": 21,
+      "step": "inbound-resolved",
+      "status": "DISCREPANCY REVIEW",
+      "matchesAfter": [
+        "Resolved manually",
+        "Matched by barcode",
+        "Matched by barcode",
+        "Resolved manually"
+      ],
+      "grnHref": "/inventory/goods-receipts?gr=c11f175e-3e7b-4b3b-b789-4e2a569cdd09",
+      "shot": "C:\\Users\\Chase\\AppData\\Local\\Temp\\ct_peer\\out\\14-inbound-resolved.png",
+      "at": "2026-12-06T12:11:15.034Z"
+    },
+    {
+      "n": 22,
+      "step": "inbound-verified",
+      "dispatchedQtys": [
+        "5 EA",
+        "4 EA",
+        "3 EA",
+        "2 EA"
+      ],
+      "guardToast": "Invalid request\nAccepted quantity cannot exceed the physically observed quantity",
+      "status": "DISCREPANCY REVIEW",
+      "openDiscrepancies": 3,
+      "discrepancyTypesOnPage": [
+        "DAMAGE",
+        "UOM MISMATCH",
+        "SHORTAGE"
+      ],
+      "shot": "C:\\Users\\Chase\\AppData\\Local\\Temp\\ct_peer\\out\\15-inbound-discrepancy-review.png",
+      "at": "2026-12-06T12:11:19.525Z"
+    },
+    {
+      "n": 23,
+      "step": "dialog",
+      "type": "prompt",
+      "message": "Approval notes (optional):",
+      "at": "2026-12-06T12:11:19.554Z"
+    },
+    {
+      "n": 24,
+      "step": "dialog",
+      "type": "prompt",
+      "message": "Approval notes (optional):",
+      "at": "2026-12-06T12:11:20.473Z"
+    },
+    {
+      "n": 25,
+      "step": "dialog",
+      "type": "prompt",
+      "message": "Approval notes (optional):",
+      "at": "2026-12-06T12:11:21.385Z"
+    },
+    {
+      "n": 26,
+      "step": "inbound-approved",
+      "status": "RECEIVED PENDING POSTING",
+      "shot": "C:\\Users\\Chase\\AppData\\Local\\Temp\\ct_peer\\out\\16-inbound-ready-to-post.png",
+      "at": "2026-12-06T12:11:22.444Z"
+    },
+    {
+      "n": 27,
+      "step": "grn-deeplink",
+      "url": "http://localhost:5173/inventory/goods-receipts",
+      "inputsCount": 4,
+      "allDisabled": true,
+      "addItemVisible": 0,
+      "blockedNotice": 0,
+      "destNotice": "Destination store\n\nFixed at import: Main Warehouse. Change it from the Partner inbound workspace before verification, not here.",
+      "headerStoreSelect": 0,
+      "shot": "C:\\Users\\Chase\\AppData\\Local\\Temp\\ct_peer\\out\\17-grn-partner-banner.png",
+      "at": "2026-12-06T12:11:25.093Z"
+    },
+    {
+      "n": 28,
+      "step": "dialog",
+      "type": "confirm",
+      "message": "Finalize this goods receipt? This will create inventory batches and update stock levels.",
+      "at": "2026-12-06T12:11:25.382Z"
+    },
+    {
+      "n": 29,
+      "step": "grn-finalized",
+      "costAlertsModal": 1,
+      "billPromptVisible": 0,
+      "modalStillOpen": 0,
+      "shot": "C:\\Users\\Chase\\AppData\\Local\\Temp\\ct_peer\\out\\18-grn-finalized.png",
+      "at": "2026-12-06T12:11:29.054Z"
+    },
+    {
+      "n": 30,
+      "step": "inbound-posted",
+      "status": "RECEIVED POSTED",
+      "reconExcerpt": "Reconciliation Dispatched vs accepted vs posted # PRODUCT DISP. OBS. ACC. IN GRN VAR. 1 Abchlor eye drops 5 5 5 5 0 2 Acme Cooking Oil 1L 4 3 3 3 -1 3 Acme Spice Mix 100g 3 3 2 2 0 4 Acme Fresh Item BSV6CA 2 2 2 2 0 Posting TXN-000092 1300 DR 147.00 / CR 0.00 1350 DR 0.00 / CR 147.00 Stock movements: 4 Timeline 12/6/2026, 3:10:42 PM IMPORTED → IMPORTED 12/6/2026, 3:10:42 PM GRN_DRAFT_CREATED → IMP",
+      "ackFile": "XT-2026-00014-ack.sptx",
+      "shot": "C:\\Users\\Chase\\AppData\\Local\\Temp\\ct_peer\\out\\19-inbound-posted-recon.png",
+      "at": "2026-12-06T12:11:30.202Z"
+    },
+    {
+      "n": 31,
+      "step": "peer-ack",
+      "dispatchId": "1324df40-8859-40b5-aba6-a5fbf8507f24",
+      "status": "ACKNOWLEDGED",
+      "acknowledgedAt": "2026-12-06T12:11:34.463Z",
+      "at": "2026-12-06T12:11:34.739Z"
+    },
+    {
+      "n": 32,
+      "step": "nav",
+      "navHasPartner": true,
+      "url": "http://localhost:5173/inventory/partner-transfers",
+      "shot": "C:\\Users\\Chase\\AppData\\Local\\Temp\\ct_peer\\out\\20-inventory-nav-more.png",
+      "after": "C:\\Users\\Chase\\AppData\\Local\\Temp\\ct_peer\\out\\21-inventory-nav-partner-page.png",
+      "at": "2026-12-06T12:11:37.636Z"
+    }
+  ],
+  "toasts": [
+    "Mapping deactivated",
+    "Mapping deactivated",
+    "Mapping deactivated",
+    "Mapping deactivated",
+    "Policy updated",
+    "Policy updated",
+    "XT-2026-00018 saved as draft",
+    "Dispatched and signed",
+    "XT-2026-00018.sptx downloaded",
+    "XT-2026-00018 acknowledged by Acme Store",
+    "Invalid request\nAcknowledgement integrity hash does not match",
+    "Imported XT-2026-00014 → GR-2026-0015",
+    "XT-2026-00014 was already imported — opening the existing record",
+    "Invalid request\nSender base unit \"EA\" differs from local base unit \"tb\". Confirm the UoM mismatch to proceed; a UOM_MISMATCH discrepancy will be recorded for approval.",
+    "Line mapped",
+    "Local product created and mapped",
+    "Action Not Allowed\nExpiry date is required for products that track expiry",
+    "Line 3 verified",
+    "Invalid request\nAccepted quantity cannot exceed the physically observed quantity",
+    "Line 1 verified",
+    "Line 2 verified",
+    "Line 3 verified",
+    "Line 4 verified",
+    "Discrepancy approved",
+    "Discrepancy approved",
+    "Discrepancy approved",
+    "Acknowledgement downloaded — send it to the partner"
+  ],
+  "consoleErrors": [
+    "[restaurant.enabled] fetch failed; using last-known cache Session not ready — please sign in again",
+    "Failed to load resource: the server responded with a status of 400 (Bad Request)",
+    "[API Response Error] {url: /partner-transfers/dispatches/acknowledgements/import, method: post, status: 400, data: Object}",
+    "Failed to load resource: the server responded with a status of 400 (Bad Request)",
+    "[API Response Error] {url: /partner-transfers/imports/30fc2ffa-6eed-4fc5-99c1…68/lines/23f0368f-65d3-4e4c-a614-e7cac8940946/map, method: post, status: 400, data: Object}",
+    "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)",
+    "[API Response Error] {url: /partner-transfers/imports/30fc2ffa-6eed-4fc5-99c1…lines/888f4183-3f41-4ea4-8621-2b2c5d92459a/verify, method: post, status: 422, data: Object}",
+    "Failed to load resource: the server responded with a status of 400 (Bad Request)",
+    "[API Response Error] {url: /partner-transfers/imports/30fc2ffa-6eed-4fc5-99c1…lines/23f0368f-65d3-4e4c-a614-e7cac8940946/verify, method: post, status: 400, data: Object}"
+  ],
+  "consoleErrorsNote": "All API 400/422 console entries correspond to intentional negative steps (tampered acknowledgement, UoM guard without confirmation, BR-INV-011 expiry rule, accepted > observed). restaurant.enabled cache note is a dev-only startup message.",
+  "migration661": {
+    "db": "sp_mig661_test2",
+    "templateVersionBefore": 661,
+    "freshApplyMs": 71,
+    "repeatApplyMs": 7,
+    "schemaVersion661Rows": 1,
+    "crossTenantTables": 9,
+    "rbacGrants": [
+      {
+        "name": "Administrator",
+        "n": 3
+      },
+      {
+        "name": "Manager",
+        "n": 3
+      },
+      {
+        "name": "Super Administrator",
+        "n": 3
+      }
+    ],
+    "costLayerTriggerPresent": false
+  },
+  "serverJest": {
+    "command": "node --experimental-vm-modules ./node_modules/jest/bin/jest.js src/modules/cross-tenant-transfer --no-coverage --testTimeout=180000 --forceExit --runInBand",
+    "suites": [
+      "crossTenantTransfer.twoTenant.realpg.test.ts",
+      "sptxCore.unit.test.ts"
+    ],
+    "result": "Test Suites: 2 passed, 2 total; Tests: 12 passed, 12 total (observed 2026-12-06 after final route/lineCount edits)",
+    "detailArtifact": "PROOF_CROSS_TENANT_TRANSFER_TWO_TENANT_REALPG.json"
+  },
+  "typecheck": {
+    "server": "npx tsc --noEmit exit 0",
+    "client": "npx tsc --noEmit: no errors in cross-tenant files (pre-existing unrelated errors elsewhere in working tree)"
+  },
+  "postFixCheck": {
+    "issue": "Partner dispatch list showed LINES 0 (list summaries carried lines: [])",
+    "fix": "DispatchDocument.lineCount from SQL subquery; client list uses lineCount",
+    "observedRow": "XT-2026-00018 Acme Store ACKNOWLEDGED 2026-12-06 2 8,500.00 RECEIVED POSTED · 5/5",
+    "screenshot": "22-dispatch-list-linecount.png (in %TEMP%\\ct_peer\\out)"
+  },
+  "reverification": {
+    "at": "2026-12-06T16:42:46.0372051Z",
+    "serverTsc": "exit 0",
+    "clientTscTouchedFiles": "no errors",
+    "jest": "Test Suites: 2 passed; Tests: 12 passed (runs at 16:32Z and after timeline fix)",
+    "migration661": {
+      "freshApplyMs": 122,
+      "repeatApplyMs": 10,
+      "crossTenantTables": 9,
+      "schemaVersion661Rows": 1,
+      "costLayerTriggerPresent": false
+    },
+    "uiProofRuns": [
+      {
+        "run": 27,
+        "verdict": "PASS",
+        "steps": 32,
+        "dispatch": "XT-2026-00020",
+        "importId": "a5204710-9c92-43df-9c06-8b901a276d84",
+        "gr": "GR-2026-0016"
+      },
+      {
+        "run": 28,
+        "verdict": "PASS",
+        "steps": 32,
+        "dispatch": "XT-2026-00021",
+        "importId": "74ae4d6e-51e3-4082-8063-01a75b2b4198",
+        "gr": "GR-2026-0017"
+      }
+    ],
+    "dbAuditRun28": {
+      "import": {
+        "id": "74ae4d6e-51e3-4082-8063-01a75b2b4198",
+        "transfer_uuid": "17c408c9-4ab4-4e7f-ba24-6904fec19b28",
+        "dispatch_number": "XT-2026-00016",
+        "status": "RECEIVED_POSTED",
+        "goods_receipt_id": "2f3350f3-34ce-4a66-a322-d54df218e003",
+        "destination_store_id": "29a79e1c-ce6e-437c-93f4-b1d84c88e28e",
+        "posted_at": "2026-12-06T16:42:06.794Z"
+      },
+      "importsForUuid": 1,
+      "lines": [
+        {
+          "line_number": 1,
+          "sender_sku": "ACME-RICE-5KG",
+          "match_status": "MATCHED_MANUAL",
+          "resolution_status": "RESOLVED",
+          "hold_reason": null,
+          "sender_qty_base": "5.0000",
+          "observed_qty": "5.0000",
+          "accepted_qty": "5.0000",
+          "has_local": true,
+          "has_gr_item": true
+        },
+        {
+          "line_number": 2,
+          "sender_sku": "ACME-OIL-1L",
+          "match_status": "MATCHED_BARCODE",
+          "resolution_status": "RESOLVED",
+          "hold_reason": null,
+          "sender_qty_base": "4.0000",
+          "observed_qty": "3.0000",
+          "accepted_qty": "3.0000",
+          "has_local": true,
+          "has_gr_item": true
+        },
+        {
+          "line_number": 3,
+          "sender_sku": "ACME-SPICE-MIX",
+          "match_status": "MATCHED_BARCODE",
+          "resolution_status": "RESOLVED",
+          "hold_reason": null,
+          "sender_qty_base": "3.0000",
+          "observed_qty": "3.0000",
+          "accepted_qty": "2.0000",
+          "has_local": true,
+          "has_gr_item": true
+        },
+        {
+          "line_number": 4,
+          "sender_sku": "ACME-FRESH-C2JCIO",
+          "match_status": "MATCHED_MANUAL",
+          "resolution_status": "RESOLVED",
+          "hold_reason": null,
+          "sender_qty_base": "2.0000",
+          "observed_qty": "2.0000",
+          "accepted_qty": "2.0000",
+          "has_local": true,
+          "has_gr_item": true
+        }
+      ],
+      "discrepancies": [
+        {
+          "discrepancy_type": "DAMAGE",
+          "status": "APPROVED",
+          "observed_qty": "3.0000"
+        },
+        {
+          "discrepancy_type": "SHORTAGE",
+          "status": "APPROVED",
+          "observed_qty": "3.0000"
+        },
+        {
+          "discrepancy_type": "UOM_MISMATCH",
+          "status": "APPROVED",
+          "observed_qty": "5.0000"
+        }
+      ],
+      "gr": {
+        "receipt_number": "GR-2026-0017",
+        "status": "COMPLETED",
+        "total_value": "147.000000"
+      },
+      "grItems": [
+        {
+          "product_id": "98cc5e26-bd41-462d-b072-0e73a2c02229",
+          "received_quantity": 5,
+          "batch_number": "L-ACME-RICE-5KG-BOTHK7/XT-2026-00016",
+          "expiry_date": null,
+          "target_store_location_id": "29a79e1c-ce6e-437c-93f4-b1d84c88e28e"
+        },
+        {
+          "product_id": "c76784e9-45ba-4e0a-9e8c-25425ebd1560",
+          "received_quantity": 3,
+          "batch_number": "L-ACME-OIL-1L-BOTHK7/XT-2026-00016",
+          "expiry_date": null,
+          "target_store_location_id": "29a79e1c-ce6e-437c-93f4-b1d84c88e28e"
+        },
+        {
+          "product_id": "fd685eb0-7790-4c69-b23e-c6cd952a68bf",
+          "received_quantity": 2,
+          "batch_number": "L-FRESH-C2JCIO",
+          "expiry_date": null,
+          "target_store_location_id": "29a79e1c-ce6e-437c-93f4-b1d84c88e28e"
+        },
+        {
+          "product_id": "c1796cc7-1b90-4981-8503-4c33a0bf18a8",
+          "received_quantity": 2,
+          "batch_number": "RCV-2K25L",
+          "expiry_date": "2027-06-30",
+          "target_store_location_id": "29a79e1c-ce6e-437c-93f4-b1d84c88e28e"
+        }
+      ],
+      "journals": [
+        {
+          "ref_type": "CROSS_TENANT_RECEIPT",
+          "n": 1
+        }
+      ],
+      "journalLines": [
+        {
+          "code": "1300",
+          "dr": 147,
+          "cr": 0
+        },
+        {
+          "code": "1350",
+          "dr": 0,
+          "cr": 147
+        }
+      ],
+      "movements": [
+        {
+          "t": "GOODS_RECEIPT",
+          "n": 4,
+          "qty": 12
+        }
+      ],
+      "supplierInvoicesSinceImport": 0,
+      "events": [
+        "IMPORTED→IMPORTED",
+        "GRN_DRAFT_CREATED→IMPORTED",
+        "LINE_HELD_BY_RULE",
+        "STATUS_CHANGED→PRODUCT_REVIEW_REQUIRED",
+        "LINE_MAPPED",
+        "PRODUCT_CREATED_FROM_LINE",
+        "LINE_VERIFIED",
+        "STATUS_CHANGED→READY_FOR_VERIFICATION",
+        "STATUS_CHANGED→DISCREPANCY_REVIEW",
+        "LINE_VERIFIED",
+        "LINE_VERIFIED",
+        "LINE_VERIFIED",
+        "LINE_VERIFIED",
+        "DISCREPANCY_APPROVED",
+        "DISCREPANCY_APPROVED",
+        "DISCREPANCY_APPROVED",
+        "STATUS_CHANGED→RECEIVED_PENDING_POSTING",
+        "IMPORT_POSTED→RECEIVED_POSTED",
+        "ACKNOWLEDGEMENT_EXPORTED"
+      ],
+      "costLayerTrigger": 0,
+      "tempTablesLeft": 0
+    },
+    "driftFound": {
+      "issue": "Event timeline: events logged in one transaction shared a NOW() timestamp, so ORDER BY created_at could show STATUS_CHANGED before the DISCREPANCY_APPROVED that caused it (observed on run 27 import a5204710)",
+      "fix": "eventRepository.log inserts created_at = clock_timestamp(); two-tenant test F now asserts the last DISCREPANCY_APPROVED precedes STATUS_CHANGED→RECEIVED_PENDING_POSTING",
+      "verifiedOn": "run 28 import 74ae4d6e: approvals 16:42:01.386/02.286/03.154Z, status change 16:42:03.163Z"
+    }
+  },
+  "dispatchFormStoreScope": {
+    "at": "2026-12-06T17:13:09.6620129Z",
+    "issue": "Dispatch form used the tenant-wide product search (catalogue on-hand across all stores) before/without a source store; draft detail printed Total cost (FEFO) 0.00 although cost is only known at dispatch",
+    "fix": "Multistore tenants: EnterpriseProductSearch mode=warehouse scoped to the selected source store (disabled until chosen), column renamed Free at store, qty > free marked, store change hides stale figures with notice; single-store tenants keep the catalogue search. Draft total cost renders \"— set at dispatch\".",
+    "realClickCheck": {
+      "dbNumbers": {
+        "storeFree": 175,
+        "storeOnHand": 175,
+        "tenantWideOnHand": 234
+      },
+      "disabledBeforeStore": true,
+      "scopeBefore": "Choose the source store above; the product search only offers stock held at that store.",
+      "disabledAfterStore": false,
+      "scopeAfter": "Results and “Free at store” are limited to Main Warehouse — the stock FEFO will dispatch from.",
+      "placeholder": "Search stock at Main Warehouse by name, SKU, barcode or lot…",
+      "optionText": "Abchlor eye dropped Main Warehouse SKU: PRD-MR7D3NK8-3KJ4 Barcode: 3214500004544 Lot: ADJ-9337ab42-ce6 Free qty 7 CTN + 1 BOX + 3.00 PKT Avail. UoM PKT On hand 7 CTN + 1 BOX + 3.00 PKT +",
+      "header": "PRODUCT FREE AT STORE QUANTITY ",
+      "onHandCell": "175",
+      "onHandMatchesStoreFree": true,
+      "onHandDiffersFromTenantWide": true,
+      "exceedsShown": 1,
+      "exceedsHidden": 0,
+      "storeChange": {
+        "notice": 1,
+        "onHandAfter": "—"
+      },
+      "dispatchNumber": "XT-2026-00023",
+      "totalCostCell": "— set at dispatch",
+      "draftCancelled": true
+    },
+    "fullProofRun29": "PASS 32/32 (XT-2026-00024)"
+  },
+  "lineByLineDriftReview": {
+    "at": "2026-12-06T18:38:39.025Z",
+    "scope": "Read every client page/hook/dialog and every server route/service path of the feature; compared each displayed value, permission gate and status transition against the server-side source of truth.",
+    "driftFound": [
+      {
+        "id": "D1",
+        "area": "server+shared+client",
+        "issue": "Acknowledgement could be built/offered before the transfer was final (any status).",
+        "fix": "rules.isImportTerminal/canAcknowledgeImport; importService.buildAcknowledgement throws ERR_CT_ACK_NOT_FINAL; inbound page hides the button until RECEIVED_POSTED/REJECTED/CANCELLED.",
+        "proof": {
+          "realpg": "section G asserts ERR_CT_ACK_NOT_FINAL before finalize",
+          "ui": {
+            "atImport": 0,
+            "atPendingPosting": 0
+          }
+        }
+      },
+      {
+        "id": "D2",
+        "area": "server routes",
+        "issue": "GET partner product-mappings required IMPORT_READ only while the Settings tab (PARTNERS_READ) also calls it; DELETE mapping required RESOLVE only while the Settings tab (PARTNERS_MANAGE) also calls it.",
+        "fix": "requireAnyPermission widened to the union of the two client surfaces."
+      },
+      {
+        "id": "D3",
+        "area": "client",
+        "issue": "Inbound header/list and GRN banner printed \"Accepted qty 0\" / \"0 of N dispatched units accepted\" before any line was verified.",
+        "fix": "fmtAccepted → \"—\" until summary.verified > 0; GRN banner says \"no lines verified yet\" and shows x/y lines verified.",
+        "proof": {
+          "beforeVerify": "—",
+          "partial": "3",
+          "afterVerify": "12",
+          "grnBanner": "Partner transfer XT-2026-00022 from Acme Store Status RECEIVED PENDING POSTING · 12 of 14 dispatched units accepted (4/4 lines verified) Dispatched quantities are read-only. Record observed / accepted quantities and discrepancies in the Partner inbound workspace; this receipt mirrors the accepted qu"
+        }
+      },
+      {
+        "id": "D4",
+        "area": "client",
+        "issue": "Destination-store placeholder \"Default receiving store\" did not say which store that is.",
+        "fix": "Label resolved from stores (is_default_receiving, else MAIN) — same rule as storeLocationRepository.getDefaultReceivingStore.",
+        "proof": "Default receiving store (Main Warehouse)"
+      },
+      {
+        "id": "D5",
+        "area": "client",
+        "issue": "Dispatch list/detail printed 0.00 FEFO cost for CANCELLED drafts (no cost exists before dispatch).",
+        "fix": "hasFefoCost(status) gates every cost cell (DRAFT and CANCELLED → \"—\")."
+      },
+      {
+        "id": "D6",
+        "area": "client",
+        "issue": "GRN drawer subtitle rendered \"PO: undefined · undefined\" for partner receipts (no PO/supplier).",
+        "fix": "Subtitle = \"Partner transfer XT-… · from <sender>\" for linked imports; \"—\"/\"No supplier\" fallbacks otherwise.",
+        "proof": "asserted in run 32 (no \"undefined\", partner subtitle present)"
+      },
+      {
+        "id": "D7",
+        "area": "client",
+        "issue": "Discrepancy row said \"sender 3 vs observed 3 (diff -1)\" for DAMAGE — the diff is units not accepted, not observed−sender.",
+        "fix": "describeDiscrepancyQty: SHORTAGE/EXCESS → dispatched vs observed (±n); DAMAGE/EXPIRED/WRONG_PRODUCT/OTHER → \"n not accepted\"; UOM_MISMATCH / WRONG_BATCH → no quantity.",
+        "proof": [
+          "UOM MISMATCH · dispatched 5 · unit of measure differs, quantity unaffected · Sender \"EA\" ↔ local \"tb\" confirmed by operatorOPEN Approve Reject",
+          "SHORTAGE · dispatched 4 · observed 3 (-1) · Auto-detected during verificationOPEN Approve Reject",
+          "DAMAGE · observed 3 · 1 not acceptedOPEN Approve Reject"
+        ]
+      },
+      {
+        "id": "D8",
+        "area": "server (integrity)",
+        "issue": "Creating a local product from a sender line whose base unit is unknown to the receiver silently produced an EACH product (product engine falls back to the default unit) — \"3 tb\" would be received as \"3 Each\" with no discrepancy, and the remembered mapping became UOM_INCOMPATIBLE on the next import. Found because run 31 flagged the product created in run 30.",
+        "fix": "createLocalProductFromLine resolves the sender unit by symbol OR name against the local uoms catalogue, then re-reads the created product's base unit: incompatible → ERR_CT_UOM_MISMATCH (transaction/savepoint rolls the create back) unless confirmUomMismatch, in which case a UOM_MISMATCH discrepancy is recorded (same contract as manual map). Applies to manual create and TRUSTED_SENDER_AUTO_CREATE. Create dialog gained the confirmation checkbox.",
+        "proof": {
+          "realpg": [
+            {
+              "section": "J",
+              "name": "create-product-unknown-sender-unit",
+              "detail": {
+                "senderUnit": "try9T3",
+                "refusedWithoutConfirm": true,
+                "rolledBack": true,
+                "createdBaseUnit": "EA",
+                "discrepancies": [
+                  "UOM_MISMATCH"
+                ],
+                "compatibleUnitCreatesCleanly": {
+                  "senderUnit": "EA",
+                  "discrepancies": 0
+                },
+                "grnDraftOwnedByImport": {
+                  "directCancelRefused": true,
+                  "cancelViaImport": "CANCELLED"
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "id": "D9",
+        "area": "server+client",
+        "issue": "A partner-transfer GRN draft could be cancelled from the receipts screen, leaving the import pointing at a CANCELLED receipt (stuck before posting).",
+        "fix": "goodsReceiptService.cancelGR refuses with ERR_CT_GRN_OWNED_BY_IMPORT while the import is live; importService.cancel marks the import first, then cancels the draft; GRN page hides \"Cancel Draft\" for partner receipts.",
+        "proof": {
+          "realpg": "section J: direct cancel refused, cancel via import → GR CANCELLED",
+          "ui": "run 32 asserts no \"Cancel Draft\" button on the partner GRN"
+        }
+      }
+    ],
+    "confirmedConsistent": [
+      "Client permission gates (verify/resolve/approve/create/import/partners) match the route `P` map.",
+      "POLICY_HELP text matches tradingPartnerService.getProductCreatePolicy semantics.",
+      "Dispatch create validates partner allowOutbound, source store, inactive/service products, duplicate lines; FEFO issue guard refuses qty > free at store (observed live: \"Insufficient issuable stock … requested 2, available 1\").",
+      "Client readSptxFile 2 MB limit = server SPTX_MAX_PACKAGE_BYTES (both enforced).",
+      "Segregation of duties enforced server-side (recorder cannot approve own discrepancy) — observed live when the peer driver tried.",
+      "Event timeline strictly ordered (clock_timestamp) — approval events precede STATUS_CHANGED→RECEIVED_PENDING_POSTING."
+    ],
+    "harnessChanges": [
+      "Dispatch form: lines sized from the on-screen \"Free at store\" value; asserts the amber \"exceeds free stock\" hint appears for qty > free and clears when corrected; second product picked from the store-scoped search when the historical fixture SKU has no issuable stock (it is correctly not listed).",
+      "Peer driver (acme side): maps UOM_INCOMPATIBLE lines with confirmation, creates with confirmUomMismatch, approves discrepancies as a different user (SoD)."
+    ],
+    "verification": {
+      "serverTsc": "exit 0",
+      "clientTsc": "exit 0 (0 errors, whole project)",
+      "jest": [
+        "Test Suites: 2 passed, 2 total",
+        "Tests:       12 passed, 12 total"
+      ],
+      "grnServiceJest": "7 passed (goodsReceiptService.test.ts)",
+      "uiProofRun32": {
+        "verdict": "PASS",
+        "stepCount": 36,
+        "dispatchNumber": "XT-2026-00034",
+        "importId": "a1da5d08-0b74-4b2a-af62-efc5ba4ec7ed",
+        "consoleErrors": [
+          "[restaurant.enabled] fetch failed; using last-known cache Session not ready — please sign in again",
+          "Failed to load resource: the server responded with a status of 400 (Bad Request)",
+          "[API Response Error] {url: /partner-transfers/dispatches/acknowledgements/import, method: post, status: 400, data: Object}",
+          "Failed to load resource: the server responded with a status of 400 (Bad Request)",
+          "[API Response Error] {url: /partner-transfers/imports/a1da5d08-0b74-4b2a-af62…ed/lines/56523e38-c06b-4551-ada0-065115d96095/map, method: post, status: 400, data: Object}",
+          "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)",
+          "[API Response Error] {url: /partner-transfers/imports/a1da5d08-0b74-4b2a-af62…lines/4af843ff-5f5d-49d4-b5b9-9925b43e2d3e/verify, method: post, status: 422, data: Object}",
+          "Failed to load resource: the server responded with a status of 400 (Bad Request)",
+          "[API Response Error] {url: /partner-transfers/imports/a1da5d08-0b74-4b2a-af62…lines/56523e38-c06b-4551-ada0-065115d96095/verify, method: post, status: 400, data: Object}"
+        ]
+      },
+      "dbAuditRun31Import": {
+        "importId": "1eb0edd5-4665-48fb-873a-b8eb4fe5eadb",
+        "importsForUuid": 1,
+        "status": "RECEIVED_POSTED",
+        "gr": {
+          "receipt_number": "GR-2026-0021",
+          "status": "COMPLETED",
+          "total_value": "147.000000"
+        },
+        "journals": [
+          {
+            "ref_type": "CROSS_TENANT_RECEIPT",
+            "n": 1
+          }
+        ],
+        "journalLines": [
+          {
+            "code": "1300",
+            "dr": 147,
+            "cr": 0
+          },
+          {
+            "code": "1350",
+            "dr": 0,
+            "cr": 147
+          }
+        ],
+        "movements": [
+          {
+            "t": "GOODS_RECEIPT",
+            "n": 4,
+            "qty": 12
+          }
+        ],
+        "supplierInvoicesSinceImport": 0,
+        "discrepancies": [
+          {
+            "discrepancy_type": "DAMAGE",
+            "status": "APPROVED",
+            "observed_qty": "3.0000"
+          },
+          {
+            "discrepancy_type": "SHORTAGE",
+            "status": "APPROVED",
+            "observed_qty": "3.0000"
+          },
+          {
+            "discrepancy_type": "UOM_MISMATCH",
+            "status": "APPROVED",
+            "observed_qty": "5.0000"
+          }
+        ],
+        "events": [
+          "IMPORTED→IMPORTED",
+          "GRN_DRAFT_CREATED→IMPORTED",
+          "LINE_HELD_BY_RULE",
+          "STATUS_CHANGED→PRODUCT_REVIEW_REQUIRED",
+          "LINE_MAPPED",
+          "PRODUCT_CREATED_FROM_LINE",
+          "LINE_VERIFIED",
+          "STATUS_CHANGED→READY_FOR_VERIFICATION",
+          "STATUS_CHANGED→DISCREPANCY_REVIEW",
+          "LINE_VERIFIED",
+          "LINE_VERIFIED",
+          "LINE_VERIFIED",
+          "LINE_VERIFIED",
+          "DISCREPANCY_APPROVED",
+          "DISCREPANCY_APPROVED",
+          "DISCREPANCY_APPROVED",
+          "STATUS_CHANGED→RECEIVED_PENDING_POSTING",
+          "IMPORT_POSTED→RECEIVED_POSTED",
+          "ACKNOWLEDGEMENT_EXPORTED"
+        ],
+        "costLayerTrigger": 0
+      }
+    },
+    "notDeployed": "No push, no deploy, no production data touched."
+  }
+}

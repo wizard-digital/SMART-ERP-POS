@@ -148,6 +148,17 @@ export const INVENTORY_MORE_NAV: InventoryNavItem[] = [
     ],
   },
   {
+    id: 'partner-transfers',
+    label: 'Partner Transfers',
+    path: '/inventory/partner-transfers',
+    icon: '🤝',
+    group: 'operations',
+    description:
+      'Dispatch goods to another company (signed .sptx export); inbound partner packages live under Goods Receipts',
+    // Same gate as Stock Transfer dispatch (tenants whose RBAC catalog predates the transfer keys use legacy approve).
+    requiredPermissions: [TRANSFER_PERMISSION_KEYS.DISPATCH, TRANSFER_PERMISSION_KEYS.LEGACY_APPROVE],
+  },
+  {
     id: 'stock-movements',
     label: 'Movement History',
     path: '/inventory/stock-movements',

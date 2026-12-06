@@ -45,6 +45,9 @@ const BACKEND_TO_LEGACY: Record<string, Permission> = {
     'inventory.transfer.receive': Permission.MANAGE_INVENTORY,
     'inventory.transfer.direct': Permission.MANAGE_INVENTORY,
     'inventory.transfer.override': Permission.MANAGE_INVENTORY,
+    'inventory.transfer.import': Permission.MANAGE_INVENTORY,
+    'inventory.transfer.resolve_products': Permission.MANAGE_INVENTORY,
+    'system.trading_partners': Permission.MANAGE_SETTINGS,
     // Purchasing
     'purchasing.read': Permission.VIEW_PURCHASE_ORDERS,
     'purchasing.create': Permission.CREATE_PURCHASE_ORDERS,

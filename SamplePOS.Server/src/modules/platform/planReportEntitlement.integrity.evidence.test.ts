@@ -214,7 +214,7 @@ describe('plan report entitlement integrity (SSOT evidence)', () => {
     const ver = read('SamplePOS.Server/src/constants/schemaVersion.ts');
 
     gate('SQL_REGISTRY', sql.includes('platform_plans'), '657 platform_plans');
-    gate('SCHEMA_657', /CURRENT_SCHEMA_VERSION\s*=\s*65[78]/.test(ver), 'schema 657+');
+    gate('SCHEMA_657', /CURRENT_SCHEMA_VERSION\s*=\s*(65[7-9]|6[6-9]\d|[7-9]\d\d)/.test(ver), 'schema 657+');
     gate('SVC_CREATE', svc.includes('createPlatformPlan'), 'createPlatformPlan');
     gate('SVC_REPLACE', svc.includes('normalizeEntitlementsForSave'), 'save uses shared entitlement SSOT');
     gate('CTRL_CREATE', ctrl.includes('createPlatformPlan'), 'controller create');

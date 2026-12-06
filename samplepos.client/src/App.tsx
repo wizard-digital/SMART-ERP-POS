@@ -109,6 +109,8 @@ const PurchaseOrdersPage = lazyWithRetry(() => import('./pages/inventory/Purchas
 const GoodsReceiptsPage = lazyWithRetry(() => import('./pages/inventory/GoodsReceiptsPage'));
 const SupplierReturnsPage = lazyWithRetry(() => import('./pages/inventory/SupplierReturnsPage'));
 const ReceivingWorkbench = lazyWithRetry(() => import('./pages/inventory/ReceivingWorkbench'));
+const InboundPartnerTransfersPage = lazyWithRetry(() => import('./pages/inventory/InboundPartnerTransfersPage'));
+const PartnerDispatchPage = lazyWithRetry(() => import('./pages/inventory/PartnerDispatchPage'));
 const InternalSupplyWorkbench = lazyWithRetry(() => import('./pages/inventory/InternalSupplyWorkbench'));
 const InternalSupplyIssuePage = lazyWithRetry(() => import('./pages/inventory/InternalSupplyIssuePage'));
 const UomManagementPage = lazyWithRetry(() => import('./pages/inventory/UomManagementPage'));
@@ -1950,7 +1952,22 @@ function App() {
                   >
                     <Route index element={<GoodsReceiptsPage />} />
                     <Route path="returns" element={<SupplierReturnsPage />} />
+                    <Route path="inbound" element={<InboundPartnerTransfersPage />} />
+                    <Route path="inbound/:importId" element={<InboundPartnerTransfersPage />} />
                   </Route>
+                  <Route
+                    path="/inventory/partner-transfers"
+                    element={
+                      <ProtectedRoute
+                        requiredPermissions={['inventory.transfer.dispatch', 'inventory.approve', 'inventory.read']}
+                        requiredFeature="inventory"
+                      >
+                        <InventoryLayout>
+                          <PartnerDispatchPage />
+                        </InventoryLayout>
+                      </ProtectedRoute>
+                    }
+                  />
                   <Route
                     path="/inventory/supplier-returns"
                     element={<Navigate to="/inventory/goods-receipts/returns" replace />}

@@ -9,6 +9,7 @@ import DataManagementTab from './tabs/DataManagementTab';
 import BrandingSettingsTab from './tabs/BrandingSettingsTab';
 import PrintingSettingsTab from './tabs/PrintingSettingsTab';
 import NotificationSettingsTab from './tabs/NotificationSettingsTab';
+import TradingPartnersTab from './tabs/TradingPartnersTab';
 import OfflineSyncStatusPanel from '../../components/offline/OfflineSyncStatusPanel';
 import GLIntegrityPanel from '../../components/GLIntegrityPanel';
 import ErrorBoundary from '../../components/ErrorBoundary';
@@ -22,6 +23,7 @@ const VALID_TABS = [
   'branding',
   'printing',
   'notifications',
+  'partners',
   'data',
   'offline',
   'gl-integrity',
@@ -40,6 +42,9 @@ export default function SettingsPage() {
   const canReadSystem = useHasPermission('system.read');
   const canConfigurePrinting = canReadSystem;
   const canAdminNotifications = useHasPermission('settings.update');
+  const canManageTradingPartners = useHasPermission('system.trading_partners');
+  const canReadSettings = useHasPermission('settings.read');
+  const canSeeTradingPartners = canManageTradingPartners || canReadSettings;
 
   // Update tab if the URL search param changes (e.g. navigating from POS badge)
   useEffect(() => {
@@ -112,6 +117,15 @@ export default function SettingsPage() {
               >
                 Notifications
               </Tabs.Trigger>
+              {canSeeTradingPartners && (
+                <Tabs.Trigger
+                  value="partners"
+                  className="px-3 sm:px-6 py-3 text-sm font-medium text-gray-600 border-b-2 border-transparent hover:text-gray-900 hover:border-gray-300 data-[state=active]:text-violet-600 data-[state=active]:border-violet-600 transition-colors whitespace-nowrap"
+                  data-testid="settings-tab-partners"
+                >
+                  Trading partners
+                </Tabs.Trigger>
+              )}
               <Tabs.Trigger
                 value="data"
                 className="px-3 sm:px-6 py-3 text-sm font-medium text-gray-600 border-b-2 border-transparent hover:text-gray-900 hover:border-gray-300 data-[state=active]:text-red-600 data-[state=active]:border-red-600 transition-colors whitespace-nowrap"
@@ -168,6 +182,14 @@ export default function SettingsPage() {
                 <NotificationSettingsTab canAdmin={canAdminNotifications} />
               </ErrorBoundary>
             </Tabs.Content>
+
+            {canSeeTradingPartners && (
+              <Tabs.Content value="partners">
+                <ErrorBoundary section="Trading partners">
+                  <TradingPartnersTab />
+                </ErrorBoundary>
+              </Tabs.Content>
+            )}
 
             <Tabs.Content value="data">
               <DataManagementTab />

@@ -24,7 +24,8 @@ export interface TemplateScratch {
   drop(): Promise<void>;
 }
 
-export async function createScratchFromTemplate(): Promise<TemplateScratch | null> {
+export async function createScratchFromTemplate(templateDb: string = LOCAL_TEMPLATE_DB): Promise<TemplateScratch | null> {
+  if (!/^[a-z][a-z0-9_]*$/.test(templateDb)) return null;
   const admin = new pg.Client({ ...base, database: 'postgres', connectionTimeoutMillis: 3000 });
   try {
     await admin.connect();
@@ -32,10 +33,21 @@ export async function createScratchFromTemplate(): Promise<TemplateScratch | nul
     return null;
   }
   try {
-    const t = await admin.query('SELECT 1 FROM pg_database WHERE datname=$1', [LOCAL_TEMPLATE_DB]);
+    const t = await admin.query('SELECT 1 FROM pg_database WHERE datname=$1', [templateDb]);
     if (t.rowCount === 0) return null;
     const name = `sp_scratch_${randomBytes(4).toString('hex')}`;
-    await admin.query(`CREATE DATABASE ${name} TEMPLATE ${LOCAL_TEMPLATE_DB}`);
+    // A local dev server may briefly hold a connection to the template (migration drift checks);
+    // Postgres refuses CREATE DATABASE ... TEMPLATE while anyone is connected, so retry briefly.
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        await admin.query(`CREATE DATABASE ${name} TEMPLATE ${templateDb}`);
+        break;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (attempt >= 10 || !/being accessed by other users/.test(msg)) throw err;
+        await new Promise((resolve) => setTimeout(resolve, 500 * attempt));
+      }
+    }
     const pool = new pg.Pool({ ...base, database: name, max: 8 });
     pool.on('error', () => undefined);
     return {

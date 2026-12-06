@@ -281,6 +281,25 @@ export const PERMISSIONS: Record<string, Permission> = {
     'manage',
     'Emergency override of transfer approval policies',
   ),
+  // Cross-tenant (partner) transfers — reuse dispatch/receive/approve above where possible
+  INVENTORY_TRANSFER_IMPORT: p(
+    'inventory.transfer.import',
+    'inventory',
+    'create',
+    'Import signed partner transfer packages (.sptx) into receiving',
+  ),
+  INVENTORY_TRANSFER_RESOLVE_PRODUCTS: p(
+    'inventory.transfer.resolve_products',
+    'inventory',
+    'update',
+    'Map or create local products for imported partner transfer lines',
+  ),
+  SYSTEM_TRADING_PARTNERS: p(
+    'system.trading_partners',
+    'system',
+    'manage',
+    'Manage trusted trading partners, signing keys and transfer policy',
+  ),
 
   // Expenses Module
   TARGETS_READ: p('targets.read', 'targets', 'read', 'View sales targets and achievement'),

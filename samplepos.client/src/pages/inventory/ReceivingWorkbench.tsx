@@ -12,21 +12,36 @@
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { useMemo } from 'react';
 import { unwrapReturnGrnListPayload, useReturnGrns } from '../../hooks/useReturnGrn';
+import { usePartnerImports } from '../../hooks/useCrossTenantTransfer';
+import { useCanAccess } from '../../authorization/useAuthorization';
 import {
   RECEIVING_RECEIPTS_ROUTE,
   SUPPLIER_RETURNS_ROUTE,
 } from '@shared/domain/supplierReturnWorklist';
+import { PARTNER_INBOUND_ROUTE } from '@shared/cross-tenant-transfer/routes';
 
 export type ReceivingWorkbenchContext = {
   embedded: true;
-  area: 'receipts' | 'returns';
+  area: 'receipts' | 'returns' | 'inbound';
 };
+
+const INBOUND_ATTENTION_STATUSES = new Set([
+  'IMPORTED',
+  'PRODUCT_REVIEW_REQUIRED',
+  'READY_FOR_VERIFICATION',
+  'RECEIVING_IN_PROGRESS',
+  'DISCREPANCY_REVIEW',
+  'RECEIVED_PENDING_POSTING',
+]);
 
 export default function ReceivingWorkbench() {
   const location = useLocation();
   const isReturns =
     location.pathname === SUPPLIER_RETURNS_ROUTE ||
     location.pathname.endsWith('/goods-receipts/returns');
+  const isInbound =
+    location.pathname === PARTNER_INBOUND_ROUTE ||
+    location.pathname.startsWith(`${PARTNER_INBOUND_ROUTE}/`);
 
   const { data: attentionData } = useReturnGrns({
     page: 1,
@@ -38,7 +53,20 @@ export default function ReceivingWorkbench() {
     return pagination?.total ?? null;
   }, [attentionData]);
 
-  const area: 'receipts' | 'returns' = isReturns ? 'returns' : 'receipts';
+  const canSeeInbound = useCanAccess([], [
+    'inventory.transfer.import',
+    'inventory.transfer.resolve_products',
+    'inventory.transfer.receive',
+    'inventory.transfer.approve',
+    'inventory.read',
+  ]);
+  const { data: inboundImports } = usePartnerImports({ enabled: canSeeInbound });
+  const openInbound = useMemo(
+    () => (inboundImports ?? []).filter((i) => INBOUND_ATTENTION_STATUSES.has(i.status)).length,
+    [inboundImports],
+  );
+
+  const area: ReceivingWorkbenchContext['area'] = isInbound ? 'inbound' : isReturns ? 'returns' : 'receipts';
   const outletCtx: ReceivingWorkbenchContext = { embedded: true, area };
 
   const tabBase =
@@ -79,9 +107,9 @@ export default function ReceivingWorkbench() {
                 to={RECEIVING_RECEIPTS_ROUTE}
                 end
                 role="tab"
-                aria-selected={!isReturns}
+                aria-selected={!isReturns && !isInbound}
                 className={({ isActive }) =>
-                  `${tabBase} ${isActive || !isReturns ? tabActive : tabIdle}`
+                  `${tabBase} ${isActive || (!isReturns && !isInbound) ? tabActive : tabIdle}`
                 }
                 data-testid="receiving-tab-receipts"
               >
@@ -111,6 +139,29 @@ export default function ReceivingWorkbench() {
                   </span>
                 )}
               </NavLink>
+              {canSeeInbound && (
+                <NavLink
+                  to={PARTNER_INBOUND_ROUTE}
+                  role="tab"
+                  aria-selected={isInbound}
+                  className={({ isActive }) => `${tabBase} ${isActive || isInbound ? tabActive : tabIdle}`}
+                  data-testid="receiving-tab-inbound"
+                >
+                  Partner inbound
+                  <span className="text-[11px] font-normal text-slate-500 hidden sm:inline">
+                    .sptx import
+                  </span>
+                  {openInbound > 0 && (
+                    <span
+                      className="inline-flex min-w-[1.25rem] h-5 items-center justify-center rounded-full bg-violet-600 text-white text-[11px] font-semibold px-1.5"
+                      title={`${openInbound} partner transfer(s) in progress`}
+                      aria-label={`${openInbound} open partner transfers`}
+                    >
+                      {openInbound > 99 ? '99+' : openInbound}
+                    </span>
+                  )}
+                </NavLink>
+              )}
             </nav>
           </div>
         </div>

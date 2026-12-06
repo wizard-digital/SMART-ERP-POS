@@ -102,7 +102,7 @@ describe('tenant schema SSOT — copy ledger cannot fake apply', () => {
   });
 
   it('CURRENT_SCHEMA_VERSION matches 621–657 MoMo/banking/targets/expense/ownership/FEFO/sale-totals/store-issue/gift/bad-debt/invoice-sync/restaurant-oversell/requisition-engine/internal-issue/history-profile/business-pack/plan-features/plan-registry P&L SSOT', () => {
-    expect(CURRENT_SCHEMA_VERSION).toBe(657);
+    expect(CURRENT_SCHEMA_VERSION).toBe(661);
     const sqlDir = path.resolve(process.cwd(), '..', 'shared', 'sql');
     const stamp = fs.readFileSync(path.join(sqlDir, '621_tenant_schema_ssot.sql'), 'utf8');
     expect(stamp).toContain('SELECT 621');

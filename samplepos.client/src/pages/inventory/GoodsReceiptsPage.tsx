@@ -4,8 +4,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
  * Nested under Receiving workbench (Receipts tab); returns live on sibling tab.
  * Multistore: per-line Destination Store selector, default MAIN warehouse when flag is on.
  */
-import { useOutletContext } from 'react-router-dom';
+import { Link, useOutletContext, useSearchParams } from 'react-router-dom';
 import { ZINDEX } from '../../hooks/useTransactionGuard';
+import { PARTNER_TRANSFER_KEYS, usePartnerImportByGoodsReceipt } from '../../hooks/useCrossTenantTransfer';
+import { PARTNER_INBOUND_ROUTE } from '@shared/cross-tenant-transfer/routes';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Decimal from 'decimal.js';
 import { downloadFile } from '../../utils/download';
@@ -579,6 +581,47 @@ export default function GoodsReceiptsPage() {
     ...serverListParams,
   });
 
+  // Deep link from the partner-inbound workspace: /inventory/goods-receipts?gr=<id> opens the drawer.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const deepLinkGrId = searchParams.get('gr');
+  const deepLinkHandledRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!deepLinkGrId || deepLinkHandledRef.current === deepLinkGrId) return;
+    deepLinkHandledRef.current = deepLinkGrId;
+    let cancelled = false;
+    let settled = false;
+    (async () => {
+      try {
+        const res = await api.goodsReceipts.getById(deepLinkGrId);
+        const payload = res.data?.data as { gr?: GRRow; items?: GRItemRow[] } | GRRow | undefined;
+        const gr = payload && 'gr' in payload && payload.gr ? payload.gr : (payload as GRRow | undefined);
+        if (!cancelled && gr?.id) {
+          setEditItems({});
+          setShowPerLineStoreOverride(false);
+          setHeaderReceivingStoreId('');
+          setSelectedGR(gr);
+          setShowDetailsModal(true);
+        }
+      } catch (err) {
+        if (!cancelled) handleApiError(err, { fallback: 'Goods receipt not found' });
+      } finally {
+        settled = true;
+        if (!cancelled) {
+          const next = new URLSearchParams(searchParams);
+          next.delete('gr');
+          setSearchParams(next, { replace: true });
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+      // Effect torn down before the lookup finished (React StrictMode dev double-invoke,
+      // or a fast re-render): let the next run handle the same id again.
+      if (!settled && deepLinkHandledRef.current === deepLinkGrId) deepLinkHandledRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [deepLinkGrId]);
+
   const finalizeMutation = useFinalizeGoodsReceipt();
   const cancelGRMutation = useCancelGoodsReceipt();
   const createReturnGrnMutation = useCreateReturnGrn();
@@ -719,6 +762,13 @@ export default function GoodsReceiptsPage() {
   const items = useMemo(() => grDetail?.items || [], [grDetail]);
   const productUomsMap = grDetail?.productUomsMap || {};
 
+  // Partner (cross-tenant) transfer GRNs: lines mirror the inbound verification; sender quantities are immutable.
+  const { data: linkedPartnerImport } = usePartnerImportByGoodsReceipt(
+    selectedGR?.id ?? null,
+    showDetailsModal,
+  );
+  const isPartnerTransferGR = Boolean(linkedPartnerImport);
+
   // Determine if GR is linked to a PO (strict discipline applies)
   const isFromPO = !!(selectedGR?.purchaseOrderId || selectedGR?.purchase_order_id);
 
@@ -737,9 +787,11 @@ export default function GoodsReceiptsPage() {
 
   const finalizePoCtx = { manualReceipt: linkedPoManualReceipt };
 
+  // Partner-transfer GRNs have no purchase order (no supplier / AP); finalize is gated server-side
+  // by the inbound import status (RECEIVED_PENDING_POSTING) instead of the PO workflow.
   const canReceiveThisGR =
     selectedGR?.status === 'DRAFT' &&
-    poAllowsGoodsReceiptFinalize(linkedPoStatus, finalizePoCtx);
+    (isPartnerTransferGR || poAllowsGoodsReceiptFinalize(linkedPoStatus, finalizePoCtx));
 
   const isGrReceivable = (gr: GRRow) =>
     gr.status === 'DRAFT' &&
@@ -996,6 +1048,11 @@ export default function GoodsReceiptsPage() {
 
       // Invalidate stock levels once (not per-item)
       queryClient.invalidateQueries({ queryKey: inventoryKeys.stockLevels() });
+      // Posting a partner-transfer GRN moves the inbound import to RECEIVED_POSTED on the server;
+      // drop the cached import/list so the Partner inbound workspace does not show a stale status.
+      if (isPartnerTransferGR) {
+        queryClient.invalidateQueries({ queryKey: PARTNER_TRANSFER_KEYS.imports() });
+      }
 
       // Check for cost alerts (suppress alerts that are likely pure UoM conversions)
       const alerts = (response.data.alerts as CostAlert[]) || [];
@@ -1022,8 +1079,10 @@ export default function GoodsReceiptsPage() {
       // ── One-click bill prompt ──────────────────────────────────────────
       // Billable total comes from server PricingEngine SSOT — never computed in UI.
       try {
-        const previewRes = await api.get(`/supplier-payments/grns/${id}/billable-total`);
-        const preview = previewRes.data?.data as { billableTotal?: number } | undefined;
+        const previewRes = isPartnerTransferGR
+          ? null
+          : await api.get(`/supplier-payments/grns/${id}/billable-total`);
+        const preview = previewRes?.data?.data as { billableTotal?: number } | undefined;
         const grTotal = Number(preview?.billableTotal ?? 0);
         const grNumber = selectedGR?.grNumber || selectedGR?.receiptNumber || selectedGR?.receipt_number || '';
         const alreadyBilled =
@@ -1041,7 +1100,9 @@ export default function GoodsReceiptsPage() {
                 grnNumber: grRow.po_sibling_bill.grn_number,
               }
             : undefined);
-        const skipBillPrompt = alreadyBilled || !!linkedSiblingBill || !!poSiblingBill;
+        // Partner (cross-tenant) transfers have no supplier and no AP: the receipt clears
+        // against the transfer clearing account, so a supplier bill must never be offered.
+        const skipBillPrompt = alreadyBilled || !!linkedSiblingBill || !!poSiblingBill || isPartnerTransferGR;
         const supplierName =
           (grDetail?.gr as { supplierName?: string; supplier_name?: string } | undefined)?.supplierName ||
           (grDetail?.gr as { supplierName?: string; supplier_name?: string } | undefined)?.supplier_name ||
@@ -1918,7 +1979,11 @@ export default function GoodsReceiptsPage() {
           open
           onClose={() => setShowDetailsModal(false)}
           title={selectedGR.grNumber || selectedGR.receiptNumber || selectedGR.receipt_number || 'Goods Receipt'}
-          subtitle={`PO: ${selectedGR.poNumber || selectedGR.po_number} · ${selectedGR.supplierName || selectedGR.supplier_name}`}
+          subtitle={
+            linkedPartnerImport
+              ? `Partner transfer ${linkedPartnerImport.dispatchNumber} · from ${linkedPartnerImport.senderName}`
+              : `PO: ${selectedGR.poNumber || selectedGR.po_number || '—'} · ${selectedGR.supplierName || selectedGR.supplier_name || 'No supplier'}`
+          }
           width="full"
           transactional
           guardLabel="Goods receipt details"
@@ -1940,6 +2005,41 @@ export default function GoodsReceiptsPage() {
                 </AdaptiveMetaGrid>
               </div>
 
+              {linkedPartnerImport && (
+                <div
+                  className="mb-6 p-4 bg-violet-50 border border-violet-200 rounded-lg"
+                  data-testid="gr-partner-transfer-banner"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-violet-900">
+                        Partner transfer {linkedPartnerImport.dispatchNumber} from {linkedPartnerImport.senderName}
+                      </p>
+                      <p className="text-xs text-violet-800 mt-0.5">
+                        Status <strong>{linkedPartnerImport.status.replaceAll('_', ' ')}</strong> ·{' '}
+                        {linkedPartnerImport.summary.verified === 0
+                          ? `${linkedPartnerImport.summary.dispatchedQtyTotal} dispatched units · no lines verified yet`
+                          : `${linkedPartnerImport.summary.acceptedQtyTotal} of ${linkedPartnerImport.summary.dispatchedQtyTotal} dispatched units accepted (${linkedPartnerImport.summary.verified}/${linkedPartnerImport.summary.totalLines} lines verified)`}
+                        {linkedPartnerImport.summary.openDiscrepancies > 0 && (
+                          <> · {linkedPartnerImport.summary.openDiscrepancies} discrepancy(ies) awaiting approval</>
+                        )}
+                      </p>
+                      <p className="text-xs text-violet-700 mt-1">
+                        Dispatched quantities are read-only. Record observed / accepted quantities and discrepancies in the
+                        Partner inbound workspace; this receipt mirrors the accepted quantities and posts stock when finalized.
+                      </p>
+                    </div>
+                    <Link
+                      to={`${PARTNER_INBOUND_ROUTE}/${linkedPartnerImport.id}`}
+                      className="shrink-0 px-3 py-1.5 text-sm font-medium rounded-lg border border-violet-300 text-violet-900 bg-white hover:bg-violet-100"
+                      data-testid="gr-open-partner-inbound"
+                    >
+                      Open partner inbound →
+                    </Link>
+                  </div>
+                </div>
+              )}
+
               {selectedGR.notes && (
                 <div className="mb-6">
                   <label className="text-sm font-medium text-gray-700">Notes</label>
@@ -1947,7 +2047,15 @@ export default function GoodsReceiptsPage() {
                 </div>
               )}
 
-              {showMultistoreGrUi && (
+              {showMultistoreGrUi && isPartnerTransferGR && linkedPartnerImport && (
+                <div className="mb-6 p-4 bg-blue-50 border border-blue-200 rounded-lg" data-testid="gr-partner-destination">
+                  <p className="text-sm font-semibold text-gray-900">Destination store</p>
+                  <p className="text-xs text-gray-600 mt-0.5">
+                    Fixed at import: <strong>{linkedPartnerImport.destinationStoreName ?? 'default receiving store'}</strong>. Change it from the Partner inbound workspace before verification, not here.
+                  </p>
+                </div>
+              )}
+              {showMultistoreGrUi && !isPartnerTransferGR && (
                 <div className="mb-6 p-4 bg-blue-50 border border-blue-200 rounded-lg">
                   <div className="flex flex-wrap items-start justify-between gap-4">
                     <div className="flex-1 min-w-[240px]">
@@ -2046,7 +2154,7 @@ export default function GoodsReceiptsPage() {
                         Load from PO
                       </button>
                     )}
-                    {selectedGR.status === 'DRAFT' && !isFromPO && (
+                    {selectedGR.status === 'DRAFT' && !isFromPO && !isPartnerTransferGR && (
                       <button
                         onClick={() => setShowAddItemForm(true)}
                         className="px-3 py-1.5 bg-green-600 text-white rounded-lg hover:bg-green-700 text-sm font-medium flex items-center gap-1.5"
@@ -2146,7 +2254,8 @@ export default function GoodsReceiptsPage() {
                             storeLabelMap={grStoreLabelMap}
                             defaultStoreId={effectiveReceivingStoreId}
                             showStoreColumn={showMultistoreGrUi && showPerLineStoreOverride}
-                            onRemove={selectedGR.status === 'DRAFT' && !isFromPO && items.length > 1 ? (itemId: string) => {
+                            readOnly={isPartnerTransferGR}
+                            onRemove={selectedGR.status === 'DRAFT' && !isFromPO && !isPartnerTransferGR && items.length > 1 ? (itemId: string) => {
                               if (!confirm('Remove this item from the goods receipt?')) return;
                               removeGRItemMutation.mutate({ grId: selectedGR.id, itemId }, {
                                 onSuccess: () => detailsQuery.refetch(),
@@ -2318,17 +2427,30 @@ export default function GoodsReceiptsPage() {
                     Manual receipt — the linked PO is a tracking document (shown as Completed). Finalize this draft to post stock.
                   </p>
                 )}
+                {selectedGR.status === 'DRAFT' &&
+                  linkedPartnerImport &&
+                  linkedPartnerImport.status !== 'RECEIVED_PENDING_POSTING' && (
+                  <p
+                    className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2"
+                    data-testid="gr-partner-finalize-blocked"
+                  >
+                    Finalize is blocked until every partner-transfer line is verified and all discrepancies are approved
+                    (current status: <strong>{linkedPartnerImport.status.replaceAll('_', ' ')}</strong>).
+                  </p>
+                )}
                 {selectedGR.status === 'DRAFT' && (
                   <ResponsiveActionBar divider={false} adaptiveCollapse={false} className="sm:flex-row-reverse">
                     {canFinalizeGR && canReceiveThisGR && (
                       <button
                         onClick={() => handleFinalize(selectedGR.id)}
-                        className="text-sm font-medium bg-green-600 text-white rounded-lg hover:bg-green-700 px-4"
+                        disabled={Boolean(linkedPartnerImport && linkedPartnerImport.status !== 'RECEIVED_PENDING_POSTING')}
+                        className="text-sm font-medium bg-green-600 text-white rounded-lg hover:bg-green-700 px-4 disabled:opacity-50 disabled:cursor-not-allowed"
                       >
                         ✓ Finalize Goods Receipt
                       </button>
                     )}
-                    {canUpdateGR && selectedGR.status === 'DRAFT' && (
+                    {/* Partner-transfer drafts are cancelled/rejected from the Partner inbound workspace (server enforces ERR_CT_GRN_OWNED_BY_IMPORT). */}
+                    {canUpdateGR && selectedGR.status === 'DRAFT' && !isPartnerTransferGR && (
                       <button
                         type="button"
                         onClick={() => handleCancelDraft(selectedGR.id)}
@@ -3819,6 +3941,7 @@ function GRItemRow({
   defaultStoreId,
   showStoreColumn,
   onRemove,
+  readOnly,
 }: {
   item: GRItemRow;
   baseline: 'PO' | 'PRODUCT';
@@ -3841,6 +3964,8 @@ function GRItemRow({
   defaultStoreId: string;
   showStoreColumn: boolean;
   onRemove?: (itemId: string) => void;
+  /** Partner-transfer GRNs: quantities come from the inbound verification screen, never edited here. */
+  readOnly?: boolean;
 }) {
   const es = editState || {};
   const trackExpiry = grItemTrackExpiry(item);
@@ -3852,7 +3977,7 @@ function GRItemRow({
     item.received_quantity ??
     (selectedGR.status === 'DRAFT' ? ordered : 0)
   );
-  const disabled = selectedGR.status !== 'DRAFT';
+  const disabled = selectedGR.status !== 'DRAFT' || readOnly === true;
   const displayUnitCost = Number(es.unitCost ?? item.unitCost ?? item.unit_cost ?? 0);
   const poUnitPrice = Number(item.po_unit_price ?? item.poUnitPrice ?? 0);
   const prodUnitPrice = Number(item.product_cost_price ?? item.productCostPrice ?? 0);

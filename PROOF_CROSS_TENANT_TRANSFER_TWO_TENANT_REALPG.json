@@ -1,0 +1,537 @@
+{
+  "title": "PROOF_CROSS_TENANT_TRANSFER_TWO_TENANT_REALPG",
+  "runAt": "2026-12-06T18:34:09.361Z",
+  "verdict": "PASS",
+  "databases": {
+    "senderA": "sp_scratch_4d460cf5",
+    "receiverB": "sp_scratch_d36dadf9",
+    "template": "pos_template@661"
+  },
+  "tenants": {
+    "A": {
+      "tenantId": "4d91e17f-e6a8-4289-bd32-7006892b1fe6",
+      "tenantSlug": "alpha-foods",
+      "tenantName": "Alpha Foods Ltd"
+    },
+    "B": {
+      "tenantId": "69a70b98-267c-460f-941e-5bffc681668c",
+      "tenantSlug": "beta-mart",
+      "tenantName": "Beta Mart Ltd"
+    }
+  },
+  "sections": [
+    {
+      "section": "A",
+      "name": "identity-cards",
+      "detail": {
+        "aFingerprint": "cc2ab7aab7f61405",
+        "bFingerprint": "25a7c50fe76294a1",
+        "privateKeySealed": true
+      }
+    },
+    {
+      "section": "A",
+      "name": "mutual-trust",
+      "detail": {
+        "partnerBinA": "54148292",
+        "partnerAinB": "ae6d47f4",
+        "duplicateKeyRejected": true
+      }
+    },
+    {
+      "section": "A",
+      "name": "catalogues",
+      "detail": {
+        "aProducts": 4,
+        "bProducts": 4,
+        "note": "sender and receiver ids differ; B lacks Spice; two B soaps share one barcode"
+      }
+    },
+    {
+      "section": "B",
+      "name": "insufficient-stock-blocks-dispatch",
+      "detail": {
+        "requested": 999,
+        "available": 10,
+        "rolledBack": true
+      }
+    },
+    {
+      "section": "B",
+      "name": "dispatch-posted-once",
+      "detail": {
+        "dispatchNumber": "XT-2026-00002",
+        "totalCost": 257.45,
+        "movements": [
+          {
+            "type": "TRANSFER_OUT",
+            "qty": 20,
+            "count": 5,
+            "postsGl": true
+          }
+        ],
+        "gl": [
+          {
+            "code": "1300",
+            "debit": 0,
+            "credit": 257.45
+          },
+          {
+            "code": "1350",
+            "debit": 257.45,
+            "credit": 0
+          }
+        ],
+        "fefo": "R1(6@20)+R2(4@22)"
+      }
+    },
+    {
+      "section": "B",
+      "name": "signed-package",
+      "detail": {
+        "fileName": "XT-2026-00002.sptx",
+        "bytes": 2510,
+        "sha256": "6f2a880c8efcec4a",
+        "signatureVerified": true
+      }
+    },
+    {
+      "section": "C",
+      "name": "rejections",
+      "detail": {
+        "tampered": [
+          "Integrity check failed: manifest hash does not match (package altered or corrupted)",
+          "Digital signature is invalid — the manifest was not signed by the registered partner key or was tampered with"
+        ],
+        "rehashed": [
+          "Digital signature is invalid — the manifest was not signed by the registered partner key or was tampered with"
+        ],
+        "wrongDestination": [
+          "Package is addressed to tenant \"Beta Mart Ltd\" (beta-mart), not to this tenant",
+          "Sender \"Alpha Foods Ltd\" is not a registered trading partner"
+        ],
+        "unknownKey": [
+          "Package signed with an unknown key (fingerprint a240553516391fa1…) for partner Alpha Foods Ltd. Register the rotated key before importing."
+        ],
+        "badVersion": [
+          "Unsupported package version 2 (supported: 1)"
+        ],
+        "notSptx": [
+          "Not a SPTX package (format marker missing)"
+        ],
+        "oversize": [
+          "Package exceeds the 2048 KB limit"
+        ],
+        "importsPersisted": 0
+      }
+    },
+    {
+      "section": "C",
+      "name": "revocation-and-rotation",
+      "detail": {
+        "revokedErrors": [
+          "Signing key of Alpha Foods Ltd was revoked (compromised laptop)"
+        ],
+        "rotatedVersion": 2,
+        "newPartnerRecord": "3f367650",
+        "oldPackageStillRefused": true
+      }
+    },
+    {
+      "section": "D",
+      "name": "import-created",
+      "detail": {
+        "importId": "b508f097",
+        "status": "PRODUCT_REVIEW_REQUIRED",
+        "matches": [
+          "MATCHED_BARCODE",
+          "MATCHED_SKU",
+          "MISSING_FROM_CATALOGUE",
+          "AMBIGUOUS_MATCH"
+        ],
+        "grn": "GR-2026-0001",
+        "grnItems": 2,
+        "mappings": [
+          "AUTO_SKU",
+          "AUTO_BARCODE"
+        ]
+      }
+    },
+    {
+      "section": "D",
+      "name": "idempotent-and-conflict",
+      "detail": {
+        "reimportReturnsExisting": true,
+        "concurrentDistinctIds": 1,
+        "importsForUuid": 1,
+        "grnsForUuid": 1,
+        "conflictRejected": true,
+        "conflictAudited": true
+      }
+    },
+    {
+      "section": "D",
+      "name": "concurrent-first-import",
+      "detail": {
+        "attempts": 5,
+        "created": 1,
+        "distinctImportIds": 1
+      }
+    },
+    {
+      "section": "E",
+      "name": "create-product-manager-approval",
+      "detail": {
+        "clerkForbidden": true,
+        "created": {
+          "sku": "A-ONLY-SPICE-MXC6K9T3",
+          "name": "Spice Mix 200g",
+          "barcode": "5900MXC6K9T33",
+          "cost_price": "0.00",
+          "selling_price": "5.00",
+          "is_taxable": false,
+          "reorder_level": "0.0000"
+        },
+        "noStockNoMovementsNoJournals": true
+      }
+    },
+    {
+      "section": "E",
+      "name": "map-ambiguous",
+      "detail": {
+        "mappedTo": "ddc6e840",
+        "status": "READY_FOR_VERIFICATION",
+        "grnItems": 4,
+        "mappings": [
+          "SHARED-OIL-MXC6K9T3→SHARED-OIL-MXC6K9T3:AUTO_SKU",
+          "A-RICE-MXC6K9T3→B-RICE-MXC6K9T3:AUTO_BARCODE",
+          "A-SOAP-MXC6K9T3→B-SOAP-B-MXC6K9T3:MANUAL_MAP",
+          "A-ONLY-SPICE-MXC6K9T3→A-ONLY-SPICE-MXC6K9T3:CREATED_FROM_IMPORT"
+        ]
+      }
+    },
+    {
+      "section": "E",
+      "name": "mapping-memory-and-cancel",
+      "detail": {
+        "secondImportMatches": [
+          "MATCHED_MAPPING",
+          "MATCHED_MAPPING"
+        ],
+        "cancelledGrn": true
+      }
+    },
+    {
+      "section": "F",
+      "name": "verification",
+      "detail": {
+        "status": "DISCREPANCY_REVIEW",
+        "lines": [
+          {
+            "n": 1,
+            "dispatched": 4,
+            "observed": 4,
+            "accepted": 4,
+            "disc": []
+          },
+          {
+            "n": 2,
+            "dispatched": 5,
+            "observed": 4,
+            "accepted": 4,
+            "disc": [
+              "SHORTAGE"
+            ]
+          },
+          {
+            "n": 3,
+            "dispatched": 3,
+            "observed": 3,
+            "accepted": 2,
+            "disc": [
+              "DAMAGE"
+            ]
+          },
+          {
+            "n": 4,
+            "dispatched": 2,
+            "observed": 2,
+            "accepted": 2,
+            "disc": []
+          }
+        ],
+        "grnQty": [
+          4,
+          4,
+          2,
+          2
+        ],
+        "finalizeBlocked": true
+      }
+    },
+    {
+      "section": "F",
+      "name": "discrepancy-approval",
+      "detail": {
+        "clerkForbidden": true,
+        "approvedBy": "manager",
+        "status": "RECEIVED_PENDING_POSTING",
+        "timelineOrdered": true,
+        "timeline": [
+          "IMPORTED→IMPORTED",
+          "GRN_DRAFT_CREATED→IMPORTED",
+          "STATUS_CHANGED→PRODUCT_REVIEW_REQUIRED",
+          "PRODUCT_CREATED_FROM_LINE",
+          "LINE_MAPPED",
+          "STATUS_CHANGED→READY_FOR_VERIFICATION",
+          "LINE_VERIFIED",
+          "STATUS_CHANGED→RECEIVING_IN_PROGRESS",
+          "LINE_VERIFIED",
+          "STATUS_CHANGED→DISCREPANCY_REVIEW",
+          "LINE_VERIFIED",
+          "LINE_VERIFIED",
+          "DISCREPANCY_APPROVED",
+          "DISCREPANCY_APPROVED",
+          "STATUS_CHANGED→RECEIVED_PENDING_POSTING"
+        ]
+      }
+    },
+    {
+      "section": "G",
+      "name": "posted-once-through-grn",
+      "detail": {
+        "grn": "GR-2026-0001",
+        "importStatus": "RECEIVED_POSTED",
+        "glB": [
+          {
+            "code": "1300",
+            "debit": 126.7,
+            "credit": 0
+          },
+          {
+            "code": "1350",
+            "debit": 0,
+            "credit": 126.7
+          }
+        ],
+        "movesB": [
+          {
+            "type": "GOODS_RECEIPT",
+            "qty": 12,
+            "count": 4,
+            "postsGl": null
+          }
+        ],
+        "senderClearing": 137.45,
+        "receiverClearing": 126.7,
+        "settlementGap": 10.749999999999986,
+        "lotCarriedOver": 4
+      }
+    },
+    {
+      "section": "G",
+      "name": "reconciliation-view",
+      "detail": {
+        "events": [
+          "IMPORTED",
+          "GRN_DRAFT_CREATED",
+          "STATUS_CHANGED",
+          "PRODUCT_CREATED_FROM_LINE",
+          "LINE_MAPPED",
+          "STATUS_CHANGED",
+          "LINE_VERIFIED",
+          "STATUS_CHANGED",
+          "LINE_VERIFIED",
+          "STATUS_CHANGED",
+          "LINE_VERIFIED",
+          "LINE_VERIFIED",
+          "DISCREPANCY_APPROVED",
+          "DISCREPANCY_APPROVED",
+          "STATUS_CHANGED",
+          "IMPORT_POSTED"
+        ],
+        "lines": [
+          {
+            "lineNumber": 1,
+            "senderProductName": "Rice 5kg",
+            "localProductName": "Rice (Beta) 5kg",
+            "dispatchedQty": 4,
+            "observedQty": 4,
+            "acceptedQty": 4,
+            "receivedInGrn": 4,
+            "variance": 0,
+            "discrepancies": 0,
+            "openDiscrepancies": 0
+          },
+          {
+            "lineNumber": 2,
+            "senderProductName": "Cooking Oil 1L",
+            "localProductName": "Cooking Oil (Beta)",
+            "dispatchedQty": 5,
+            "observedQty": 4,
+            "acceptedQty": 4,
+            "receivedInGrn": 4,
+            "variance": -1,
+            "discrepancies": 1,
+            "openDiscrepancies": 0
+          },
+          {
+            "lineNumber": 3,
+            "senderProductName": "Spice Mix 200g",
+            "localProductName": "Spice Mix 200g",
+            "dispatchedQty": 3,
+            "observedQty": 3,
+            "acceptedQty": 2,
+            "receivedInGrn": 2,
+            "variance": 0,
+            "discrepancies": 1,
+            "openDiscrepancies": 0
+          },
+          {
+            "lineNumber": 4,
+            "senderProductName": "Soap Bar",
+            "localProductName": "Soap B",
+            "dispatchedQty": 2,
+            "observedQty": 2,
+            "acceptedQty": 2,
+            "receivedInGrn": 2,
+            "variance": 0,
+            "discrepancies": 0,
+            "openDiscrepancies": 0
+          }
+        ]
+      }
+    },
+    {
+      "section": "G",
+      "name": "acknowledgement",
+      "detail": {
+        "senderStatus": "ACKNOWLEDGED",
+        "ack": {
+          "lines": [
+            {
+              "lineNumber": 1,
+              "acceptedQty": 4,
+              "observedQty": 4,
+              "discrepancies": [],
+              "dispatchedQty": 4,
+              "senderProductId": "74dfbe01-cfd6-4b17-88f0-60424e8ad09e"
+            },
+            {
+              "lineNumber": 2,
+              "acceptedQty": 4,
+              "observedQty": 4,
+              "discrepancies": [
+                {
+                  "type": "SHORTAGE",
+                  "notes": "Auto-detected during verification",
+                  "difference": -1
+                }
+              ],
+              "dispatchedQty": 5,
+              "senderProductId": "50441c18-cd68-404e-a893-e9bb20d59bac"
+            },
+            {
+              "lineNumber": 3,
+              "acceptedQty": 2,
+              "observedQty": 3,
+              "discrepancies": [
+                {
+                  "type": "DAMAGE",
+                  "notes": "crushed carton",
+                  "difference": -1
+                }
+              ],
+              "dispatchedQty": 3,
+              "senderProductId": "e815683f-412a-427f-824c-c613ab2b2d17"
+            },
+            {
+              "lineNumber": 4,
+              "acceptedQty": 2,
+              "observedQty": 2,
+              "discrepancies": [],
+              "dispatchedQty": 2,
+              "senderProductId": "77562770-d122-4cf9-a1c7-2225adb40b9e"
+            }
+          ],
+          "acknowledgedAt": "2026-12-06T18:34:07.988Z",
+          "receiverStatus": "RECEIVED_POSTED",
+          "acceptedQtyTotal": 12,
+          "discrepancyCount": 2,
+          "receiverReference": "GR-2026-0001",
+          "dispatchedQtyTotal": 14
+        },
+        "tamperedRejected": true,
+        "wrongDestinationRejected": true
+      }
+    },
+    {
+      "section": "G",
+      "name": "audit",
+      "detail": {
+        "auditA": 10,
+        "auditB": 11,
+        "dispatchEvents": [
+          "DISPATCH_CREATED",
+          "DISPATCH_AUTHORIZED",
+          "DISPATCH_EXPORTED",
+          "DISPATCH_ACKNOWLEDGED"
+        ]
+      }
+    },
+    {
+      "section": "H",
+      "name": "same-lot-twice-and-uom-mismatch",
+      "detail": {
+        "receiverBatches": [
+          {
+            "batch_number": "LOT-R2-MXC6K9T3",
+            "remaining_quantity": "4.0000"
+          },
+          {
+            "batch_number": "LOT-R2-MXC6K9T3/XT-2026-00007",
+            "remaining_quantity": "2.0000"
+          }
+        ],
+        "uomDiscrepancy": {
+          "type": "UOM_MISMATCH",
+          "survivedVerification": true,
+          "approved": true
+        },
+        "importStatus": "RECEIVED_POSTED"
+      }
+    },
+    {
+      "section": "I",
+      "name": "held-by-receiving-rule-released-by-verification",
+      "detail": {
+        "manifestLot": null,
+        "holdReason": "Receiving rule: Business Rule Violation: BR-INV-011 - Expiry date is required for products that track expiry",
+        "withoutExpiryRejected": true,
+        "afterVerify": "RECEIVED_POSTED",
+        "receiverBatch": "RCV-T-MXC6K9T3"
+      }
+    },
+    {
+      "section": "J",
+      "name": "create-product-unknown-sender-unit",
+      "detail": {
+        "senderUnit": "try9T3",
+        "refusedWithoutConfirm": true,
+        "rolledBack": true,
+        "createdBaseUnit": "EA",
+        "discrepancies": [
+          "UOM_MISMATCH"
+        ],
+        "compatibleUnitCreatesCleanly": {
+          "senderUnit": "EA",
+          "discrepancies": 0
+        },
+        "grnDraftOwnedByImport": {
+          "directCancelRefused": true,
+          "cancelViaImport": "CANCELLED"
+        }
+      }
+    }
+  ]
+}

@@ -169,6 +169,11 @@ jest.unstable_mockModule('../../db/unitOfWork.js', () => ({
             const mockClient = { query: jest.fn<MockFn>().mockResolvedValue({ rows: [] }) };
             return fn(mockClient);
         }),
+        // createGR/cancelGR/… accept Pool | PoolClient via runOrJoin (joins an outer transaction when given a client).
+        runOrJoin: jest.fn(async (_pool: unknown, fn: (client: unknown) => Promise<unknown>) => {
+            const mockClient = { query: jest.fn<MockFn>().mockResolvedValue({ rows: [] }) };
+            return fn(mockClient);
+        }),
     },
 }));
 

@@ -29,7 +29,7 @@ describe('platform-plans-reports evidence', () => {
     const app = read('samplepos.client/src/App.tsx');
 
     gate('SQL_PLANS', sql.includes('CREATE TABLE IF NOT EXISTS platform_plans'), 'platform_plans table');
-    gate('SCHEMA_657', /CURRENT_SCHEMA_VERSION\s*=\s*65[78]/.test(ver), 'schema 657+');
+    gate('SCHEMA_657', /CURRENT_SCHEMA_VERSION\s*=\s*(65[7-9]|6[6-9]\d|[7-9]\d\d)/.test(ver), 'schema 657+');
     gate('CREATE_PLAN', svc.includes('createPlatformPlan'), 'createPlatformPlan service');
     gate('ROUTE_POST', routes.includes("router.post('/plans'"), 'POST /plans');
     gate('UI_CREATE', page.includes('New plan') && page.includes('Create plan'), 'create plan UI');
