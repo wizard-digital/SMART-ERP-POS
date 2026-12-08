@@ -110,7 +110,7 @@ export function StoreIssueLinePicker({
   const resolveIssuable = useCallback(
     async (productId: string, fallbackQty: number, fallbackLabel: string) => {
       try {
-        const res = await api.kitchenProduction.issueAvailability(
+        const res = await api.storeIssues.availability(
           productId,
           warehouseMode ? storeLocationId : null,
         );

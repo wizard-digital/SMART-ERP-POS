@@ -1,6 +1,6 @@
 {
   "title": "PROOF_STORE_ISSUE_REVERSE_HANDLER",
-  "runAt": "2026-10-31T10:11:33.379Z",
+  "runAt": "2026-12-06T22:21:12.784Z",
   "verdict": "PASS",
   "exercised": "storeIssueService.reverse",
   "checks": [

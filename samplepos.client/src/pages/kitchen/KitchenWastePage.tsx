@@ -11,6 +11,10 @@ import { api } from '../../utils/api';
 import { useCanAccess } from '../../authorization/useAuthorization';
 import { toast } from 'react-hot-toast';
 import { toastApiError } from '../../utils/errorHandler';
+import { useMultistoreEnabled } from '../../hooks/useMultistore';
+import { useRequisitionEngineEnabled } from '../../hooks/useRequisitionEngineEnabled';
+import { useInternalIssueEngineEnabled } from '../../hooks/useInternalIssueEngineEnabled';
+import { resolveStoreIssuePath } from '@shared/domain/internalSupplyWorkbenchSsot';
 
 interface WasteLine {
   productId: string;
@@ -58,6 +62,15 @@ export default function KitchenWastePage() {
   const canRead = useCanAccess(undefined, ['kitchen.production.read']);
   const canCreate = useCanAccess(undefined, ['kitchen.production.create']);
   const canPost = useCanAccess(undefined, ['kitchen.production.post']);
+  const { isMultistoreEnabled } = useMultistoreEnabled();
+  const { data: requisitionEngineEnabled = false } = useRequisitionEngineEnabled();
+  const { data: internalIssueEnabled = false } = useInternalIssueEngineEnabled();
+  const storeIssuePath = resolveStoreIssuePath({
+    isMultistoreEnabled,
+    requisitionEngineEnabled,
+    restaurantEnabled: true,
+    internalIssueEngineEnabled: internalIssueEnabled,
+  });
 
   const [reason, setReason] = useState<string>('LEFTOVER');
   const [wasteDate, setWasteDate] = useState(todayIso);
@@ -267,7 +280,7 @@ export default function KitchenWastePage() {
               Production batches
             </Link>
             <Link
-              to="/kitchen/store-issues"
+              to={storeIssuePath}
               className="font-medium text-amber-900 underline-offset-2 hover:underline"
             >
               Store issue

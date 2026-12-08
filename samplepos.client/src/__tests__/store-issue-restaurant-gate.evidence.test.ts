@@ -1,5 +1,5 @@
 /**
- * HANDLER PROOF: Store Issue is hidden when restaurant mode is off.
+ * HANDLER PROOF: Store Issue access = Restaurant OR Internal issue engine.
  * Imports the real catalog/nav filters — not a grep of Layout.tsx.
  *
  * Run: npx vitest run src/__tests__/store-issue-restaurant-gate.evidence.test.ts
@@ -16,6 +16,7 @@ import {
   INVENTORY_MORE_NAV,
   filterInventoryNavByTenantFlags,
 } from '../components/inventory/inventoryNavConfig';
+import { storeIssueUiGate } from '@shared/store-issue/issuePlan';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 
@@ -25,32 +26,82 @@ function prove(name: string, detail: Record<string, unknown>): void {
   evidence.push({ name, ok: true, detail });
 }
 
-describe('store issue restaurant gate (executed)', () => {
-  it('hides Store Issue Audit from reports when restaurant is off', () => {
-    const off = visibleInventoryReports(ALL_INVENTORY_REPORTS, { restaurantEnabled: false });
-    const on = visibleInventoryReports(ALL_INVENTORY_REPORTS, { restaurantEnabled: true });
+describe('store issue access gate (restaurant OR internal issue)', () => {
+  it('hides Store Issue Audit when both engines are off; shows for either', () => {
+    const off = visibleInventoryReports(ALL_INVENTORY_REPORTS, {
+      restaurantEnabled: false,
+      internalIssueEngineEnabled: false,
+    });
+    const restaurantOnly = visibleInventoryReports(ALL_INVENTORY_REPORTS, {
+      restaurantEnabled: true,
+      internalIssueEngineEnabled: false,
+    });
+    const internalOnly = visibleInventoryReports(ALL_INVENTORY_REPORTS, {
+      restaurantEnabled: false,
+      internalIssueEngineEnabled: true,
+    });
     expect(off.some((r) => r.id === 'store-issues')).toBe(false);
-    expect(on.some((r) => r.id === 'store-issues')).toBe(true);
-    prove('report-catalog-hidden-when-restaurant-off', {
-      offIds: off.map((r) => r.id),
-      onHasStoreIssues: on.some((r) => r.id === 'store-issues'),
+    expect(restaurantOnly.some((r) => r.id === 'store-issues')).toBe(true);
+    expect(internalOnly.some((r) => r.id === 'store-issues')).toBe(true);
+    prove('report-catalog-or-access', {
+      offHidden: true,
+      restaurantShows: true,
+      internalShows: true,
     });
   });
 
-  it('hides Inventory More Store Issue when restaurant is off', () => {
-    const flagsOff = { isMultistoreEnabled: true, restaurantEnabled: false };
-    const flagsOn = { isMultistoreEnabled: true, restaurantEnabled: true };
-    const off = filterInventoryNavByTenantFlags(INVENTORY_MORE_NAV, flagsOff);
-    const on = filterInventoryNavByTenantFlags(INVENTORY_MORE_NAV, flagsOn);
+  it('hides Inventory More Store Issue when both off; shows for either', () => {
+    const off = filterInventoryNavByTenantFlags(INVENTORY_MORE_NAV, {
+      isMultistoreEnabled: true,
+      restaurantEnabled: false,
+      internalIssueEngineEnabled: false,
+    });
+    const restaurantOnly = filterInventoryNavByTenantFlags(INVENTORY_MORE_NAV, {
+      isMultistoreEnabled: true,
+      restaurantEnabled: true,
+      internalIssueEngineEnabled: false,
+    });
+    const internalOnly = filterInventoryNavByTenantFlags(INVENTORY_MORE_NAV, {
+      isMultistoreEnabled: true,
+      restaurantEnabled: false,
+      internalIssueEngineEnabled: true,
+    });
     expect(off.some((t) => t.id === 'store-issue')).toBe(false);
-    expect(on.some((t) => t.id === 'store-issue')).toBe(true);
-    prove('inventory-nav-hidden-when-restaurant-off', {
-      offIds: off.map((t) => t.id),
-      onHasStoreIssue: on.some((t) => t.id === 'store-issue'),
+    expect(restaurantOnly.some((t) => t.id === 'store-issue')).toBe(true);
+    expect(internalOnly.some((t) => t.id === 'store-issue')).toBe(true);
+    prove('inventory-nav-or-access', {
+      offHidden: true,
+      restaurantShows: true,
+      internalShows: true,
     });
   });
 
-  it('Reports hub and Inventory More actually call the tenant filters', () => {
+  it('absorbs More Store Issue into Internal supply only when Issue section is live', () => {
+    const distribution = filterInventoryNavByTenantFlags(INVENTORY_MORE_NAV, {
+      isMultistoreEnabled: true,
+      restaurantEnabled: false,
+      internalIssueEngineEnabled: true,
+      requisitionEngineEnabled: true,
+    });
+    const requisitionWithoutIssue = filterInventoryNavByTenantFlags(INVENTORY_MORE_NAV, {
+      isMultistoreEnabled: true,
+      restaurantEnabled: false,
+      internalIssueEngineEnabled: false,
+      requisitionEngineEnabled: true,
+    });
+    expect(distribution.some((t) => t.id === 'store-issue')).toBe(false);
+    expect(requisitionWithoutIssue.some((t) => t.id === 'store-issue')).toBe(false);
+    prove('inventory-nav-absorbed-when-workbench-issue-live', {
+      distributionMoreHidden: true,
+      requisitionAloneNoIssueAccess: true,
+    });
+  });
+
+  it('SSOT gate is OR; UI wiring uses both flags', () => {
+    expect(storeIssueUiGate(true, false)).toBe('ok');
+    expect(storeIssueUiGate(false, true)).toBe('ok');
+    expect(storeIssueUiGate(false, false)).toBe('access-off');
+
     const reports = readFileSync(
       path.join(repoRoot, 'samplepos.client/src/pages/ReportsPage.tsx'),
       'utf8',
@@ -68,37 +119,46 @@ describe('store issue restaurant gate (executed)', () => {
       'utf8',
     );
     expect(reports).toMatch(/visibleInventoryReports\(/);
-    expect(reports).toMatch(/useRestaurantEnabled/);
+    expect(reports).toMatch(/useInternalIssueEngineEnabled/);
     expect(layout).toMatch(/filterInventoryNavByTenantFlags\(/);
-    expect(layout).toMatch(/restaurantEnabled:\s*!!restaurantEnabled/);
-    expect(audit).toMatch(/useRestaurantEnabled/);
-    expect(audit).toMatch(/Restaurant mode is required/);
-    expect(page).toMatch(/useRestaurantEnabled/);
-    expect(page).toMatch(/storeIssueUiGate/);
-    expect(page).toMatch(/Restaurant mode is required/);
+    expect(layout).toMatch(/internalIssueEngineEnabled/);
+    expect(audit).toMatch(/useInternalIssueEngineEnabled/);
+    expect(audit).toMatch(/storeIssueUiGate/);
+    // Page, tab and redirect share ONE server answer (GET /api/store-issues/enabled). The page must not
+    // re-derive access from the Restaurant hook: that split made the Issue tab show while the body said "off".
+    expect(page).toMatch(/useStoreIssueFlags/);
+    expect(page).toMatch(/storeIssueAccessOn/);
+    expect(page).not.toMatch(/useRestaurantEnabled/);
+    expect(page).not.toMatch(/Restaurant mode is required/);
+    expect(page).toMatch(/Internal disbursement/);
+    expect(page).toMatch(/Restaurant mode is not\s+required/);
     expect(page).not.toMatch(/issuesEnabled/);
     expect(page).not.toMatch(/issues-enabled/);
-    const withoutQueryEnabled = page.replace(/enabled:\s*workspaceOn/g, '');
+    const withoutQueryEnabled = page
+      .replace(/enabled:\s*workspaceOn/g, '')
+      .replace(/storeIssueFlags\?\.enabled/g, '')
+      .replace(/useInternalIssueEngineEnabled/g, '')
+      .replace(/internalIssueEnabled/g, '');
     expect(withoutQueryEnabled).not.toMatch(/\benabled\b/);
     expect(page).toMatch(/canCreate && workspaceOn/);
     expect(page).toMatch(/\[canCreate, workspaceOn,/);
-    prove('ui-wiring-uses-filters', {
+    prove('ui-wiring-or-access', {
       reportsPage: true,
       inventoryLayout: true,
       auditPage: true,
       storeIssuePage: true,
-      storeIssueUiGateOnly: true,
-      noDanglingEnabledIdentifier: true,
+      storeIssueUiGateOr: true,
     });
   });
 
   it('writes executed evidence', () => {
-    expect(evidence.length).toBe(3);
+    expect(evidence.length).toBe(4);
     const payload = {
       title: 'PROOF_STORE_ISSUE_RESTAURANT_GATE',
       runAt: new Date().toISOString(),
       verdict: 'PASS',
-      exercised: 'visibleInventoryReports + filterInventoryNavByTenantFlags',
+      exercised:
+        'visibleInventoryReports + filterInventoryNavByTenantFlags + storeIssueUiGate (restaurant OR internal_issue)',
       checks: evidence,
     };
     const json = JSON.stringify(payload, null, 2);

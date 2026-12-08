@@ -8,6 +8,8 @@ import { Link } from 'react-router-dom';
 import { Download, Loader2, RefreshCw, ShieldAlert } from 'lucide-react';
 import Layout from '../../../components/Layout';
 import { useRestaurantEnabled } from '../../../hooks/useRestaurantEnabled';
+import { useInternalIssueEngineEnabled } from '../../../hooks/useInternalIssueEngineEnabled';
+import { storeIssueUiGate } from '@shared/store-issue/issuePlan';
 import { DateRangeFilter } from '../../../components/ui/DateRangeFilter';
 import { Button } from '../../../components/ui/button';
 import { Input } from '../../../components/ui/input';
@@ -84,7 +86,11 @@ function rowKey(row: AuditRow, index: number): string {
 }
 
 export default function StoreIssueAuditReportPage() {
-  const { data: restaurantEnabled, isLoading: flagLoading } = useRestaurantEnabled();
+  const { data: restaurantEnabled, isLoading: restaurantLoading } = useRestaurantEnabled();
+  const { data: internalIssueEnabled = false, isLoading: internalLoading } =
+    useInternalIssueEngineEnabled();
+  const flagLoading = restaurantLoading || internalLoading;
+  const accessOn = storeIssueUiGate(restaurantEnabled, internalIssueEnabled) === 'ok';
   const today = getBusinessDate();
   const layout = useAdaptiveLayoutOptional();
   const datePickersMode = resolveReportDatePickersMode(layout?.tier ?? 'desktop');
@@ -104,7 +110,7 @@ export default function StoreIssueAuditReportPage() {
   }, [search]);
 
   useEffect(() => {
-    if (!restaurantEnabled) {
+    if (!accessOn) {
       setLoading(false);
       setData(null);
       return;
@@ -139,7 +145,7 @@ export default function StoreIssueAuditReportPage() {
       cancelled = true;
       ac.abort();
     };
-  }, [restaurantEnabled, startDate, endDate, movement, appliedSearch, reloadKey]);
+  }, [accessOn, startDate, endDate, movement, appliedSearch, reloadKey]);
 
   const metrics: AdaptiveReportMetric[] = useMemo(() => {
     const totals = data?.totals;
@@ -307,13 +313,15 @@ export default function StoreIssueAuditReportPage() {
     );
   }
 
-  if (!restaurantEnabled) {
+  if (!accessOn) {
     return (
       <Layout>
         <div className="p-6">
           <div className="rounded-lg border bg-gray-50 p-8 text-center text-gray-600">
             <h2 className="text-2xl font-bold text-gray-900">Store Issue Audit</h2>
-            <p className="mt-2">Restaurant mode is required.</p>
+            <p className="mt-2">
+              Store Issue is off. Turn on <strong>Internal disbursement (Store Issue)</strong> in Settings → System → Tax → Modules &amp; engines (Restaurant mode is not required).
+            </p>
             <Link to="/reports" className="mt-3 inline-block text-sm text-indigo-600 hover:text-indigo-800">
               Back to reports
             </Link>

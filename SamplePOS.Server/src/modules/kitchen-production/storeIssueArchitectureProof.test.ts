@@ -41,7 +41,8 @@ describe('Store Issue to Expense architecture proof', () => {
     expect(service).toMatch(/STORE_ISSUE_EXPENSE_ACCOUNT/);
     expect(service).toMatch(/captureInventoryCoupling/);
     expect(service).toMatch(/assertInventoryCouplingUnchanged/);
-    expect(service).toMatch(/isRestaurantModeEnabled/);
+    // Gate = Restaurant mode OR Internal disbursement (isStoreIssueTenantAccessEnabled), not Restaurant only.
+    expect(service).toMatch(/isStoreIssueTenantAccessEnabled/);
     expect(service).not.toMatch(/createSale\s*\(/);
     expect(service).not.toMatch(/AccountCodes\.COGS/);
     expect(service).not.toMatch(/LOSS_DISPOSAL/);
@@ -51,7 +52,7 @@ describe('Store Issue to Expense architecture proof', () => {
 
   it('schema version bumped and AccountCodes.INTERNAL_ISSUE is 5150', () => {
     expect(readRepo('SamplePOS.Server/src/constants/schemaVersion.ts')).toMatch(
-      /CURRENT_SCHEMA_VERSION = 644/,
+      /CURRENT_SCHEMA_VERSION = (6[4-9]\d|[7-9]\d\d)/,
     );
     const uomSql = readRepo('shared/sql/640_store_issue_uom.sql');
     expect(uomSql).toMatch(/uom_id/);
@@ -63,14 +64,19 @@ describe('Store Issue to Expense architecture proof', () => {
   });
 
   it('routes, UI workspace, and sale skip-stock remain intact', () => {
+    // Store Issue has its own router mounted at /api/store-issues (Restaurant OR Internal disbursement).
     const routes = readRepo(
-      'SamplePOS.Server/src/modules/kitchen-production/kitchenProductionRoutes.ts',
+      'SamplePOS.Server/src/modules/kitchen-production/storeIssueRoutes.ts',
     );
-    expect(routes).toMatch(/\/issues\/post-now/);
-    expect(routes).toMatch(/\/issues\/availability/);
-    expect(routes).toMatch(/\/issues\/:id\/reverse/);
-    expect(routes).toMatch(/storeIssueService\.isEnabled\(kitchenDb\(req\)\)/);
+    expect(routes).toMatch(/'\/post-now'/);
+    expect(routes).toMatch(/'\/availability'/);
+    expect(routes).toMatch(/'\/:id\/reverse'/);
+    expect(routes).toMatch(/storeIssueService\.isEnabled\(conn\)/);
+    expect(routes).toMatch(/const conn = kitchenDb\(req\)/);
     expect(routes).toMatch(/storeIssueService\.list\(kitchenDb\(req\)/);
+    expect(readRepo('SamplePOS.Server/src/server.ts')).toMatch(
+      /app\.use\('\/api\/store-issues',.*storeIssueRoutes\)/,
+    );
     expect(routes).not.toMatch(/storeIssueService\.isEnabled\(pool\)/);
     expect(routes).toMatch(/storeIssueService/);
     expect(routes).toMatch(/inventory\.adjust/);
@@ -86,12 +92,12 @@ describe('Store Issue to Expense architecture proof', () => {
     );
     const picker = readRepo('samplepos.client/src/components/kitchen/StoreIssueLinePicker.tsx');
     expect(ui).toMatch(/Store Issue to Expense/);
-    expect(ui).toMatch(/postIssueNow/);
+    expect(ui).toMatch(/storeIssues\.postNow/);
     expect(ui).toMatch(/StoreIssueCreateWorkspace/);
     expect(ui).toMatch(/documents\/STORE_ISSUE/);
     expect(ui).toMatch(/openDisplay/);
     expect(ui).toMatch(/Requested \/ issued/);
-    expect(ui).toMatch(/reverseIssue/);
+    expect(ui).toMatch(/storeIssues\.reverse/);
     expect(ui).toMatch(/kitchen\.production\.reverse/);
     expect(ui).toMatch(/Store Issue Audit/);
     expect(ui).toMatch(/mutate\(\{ id: draftId, reason \}\)/);
@@ -132,7 +138,10 @@ describe('Store Issue to Expense architecture proof', () => {
     expect(report).toMatch(/AbortController/);
     const catalog = readRepo('samplepos.client/src/config/inventoryReportCatalog.ts');
     expect(catalog).toMatch(/\/reports\/inventory\/store-issues/);
-    expect(catalog).toMatch(/restaurantOnly:\s*true/);
+    // Store Issue Audit is gated by Restaurant OR Internal disbursement — never restaurant-only.
+    expect(catalog).toMatch(/storeIssueAccess:\s*true/);
+    const storeIssueEntry = catalog.slice(catalog.indexOf("id: 'store-issues'"), catalog.indexOf("storeIssueAccess: true"));
+    expect(storeIssueEntry).not.toMatch(/restaurantOnly/);
     expect(catalog).toMatch(/visibleInventoryReports/);
     const reportApi = readRepo('SamplePOS.Server/src/modules/reports/reportsRoutes.ts');
     expect(reportApi).toMatch(/\/inventory\/store-issues/);

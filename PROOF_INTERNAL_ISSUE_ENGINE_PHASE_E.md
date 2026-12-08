@@ -2,7 +2,7 @@
 
 internal_issue_engine_enabled DEFAULT FALSE; Store Issue access = restaurant OR flag; /api/store-issues under inventory; same 5150 store_issue service; restaurant tenants unchanged
 
-Proven at: 2026-12-03T04:59:57.009Z
+Proven at: 2026-12-06T22:17:38.648Z
 
 - PASS `SQL_DEFAULT_OFF`: 649 column default FALSE
 - PASS `SCHEMA_VERSION_649`: CURRENT_SCHEMA_VERSION >= 649 (internal issue landed)

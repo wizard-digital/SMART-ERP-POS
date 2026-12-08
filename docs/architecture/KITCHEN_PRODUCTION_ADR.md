@@ -102,7 +102,7 @@ When off: zero API mutation side effects; cook-to-order restaurant unchanged.
 | Type | Phase | Purpose |
 |------|-------|---------|
 | `PRODUCTION_BATCH` | **1** | Consume ingredients + produce one FG qty |
-| `INGREDIENT_ISSUE` | later | Optional standalone issue |
+| `INGREDIENT_ISSUE` | **639** | Store issue to expense (no BOM): FEFO consume + DR 5150 / CR 1300 |
 | `BUFFET_SESSION` | 3 | Service period capacity |
 | `WASTE_YIELD` | **4** | Cooking loss, leftovers, staff meals |
 | `CLOSING` | **4** | End-of-session leftover recon (optional link to buffet session) |

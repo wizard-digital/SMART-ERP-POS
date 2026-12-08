@@ -101,9 +101,20 @@ describe('notification coverage matrix', () => {
     for (const type of NOTIFICATION_CATALOG) {
       const withId = type.navigationPath(probeId).split('?')[0];
       const staticPath = type.navigationPath(null).split('?')[0];
+      // Nested routes are declared as an absolute parent plus a relative child
+      // (e.g. path="/inventory/internal-supply" + path="fulfill"); both must exist.
+      const slash = staticPath.lastIndexOf('/');
+      const parentPath = slash > 0 ? staticPath.slice(0, slash) : '';
+      const childPath = staticPath.slice(slash + 1);
+      const nestedDeclared =
+        parentPath !== '' &&
+        childPath !== '' &&
+        app.includes(`path="${parentPath}"`) &&
+        app.includes(`path="${childPath}"`);
       const declared =
         app.includes(`path="${staticPath}"`) ||
         app.includes(`path="${withId}"`) ||
+        nestedDeclared ||
         (withId !== staticPath && app.includes(`path="${staticPath}/:`));
       if (!declared) missing.push(`${type.typeKey} → ${staticPath}`);
     }

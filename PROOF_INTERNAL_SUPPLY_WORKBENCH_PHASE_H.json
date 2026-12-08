@@ -1,6 +1,6 @@
 {
   "feature": "INTERNAL_SUPPLY_WORKBENCH_PHASE_H",
-  "provenAt": "2026-12-03T04:59:56.423Z",
+  "provenAt": "2026-12-06T22:17:38.683Z",
   "contract": "One Internal Supply desk (Requests|Fulfill|Issue); AdaptiveRowActions on fulfill; Store Network collapses Requisitions+Approvals; More Store Issue de-duped; same Multistore + 5150 engines; legacy routes redirect",
   "gates": [
     {

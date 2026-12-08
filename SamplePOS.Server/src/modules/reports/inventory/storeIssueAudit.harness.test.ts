@@ -50,9 +50,10 @@ const REVERSE_ROW = {
 
 function poolWithRows(
   rows: unknown[],
-  opts?: { restaurantEnabled?: boolean },
+  opts?: { restaurantEnabled?: boolean; internalIssueEnabled?: boolean },
 ): Pool & { calls: Array<{ sql: string; params: unknown[] }> } {
   const restaurantEnabled = opts?.restaurantEnabled !== false;
+  const internalIssueEnabled = opts?.internalIssueEnabled === true;
   const calls: Array<{ sql: string; params: unknown[] }> = [];
   const pool = {
     calls,
@@ -68,6 +69,9 @@ function poolWithRows(
       }
       if (sql.includes('restaurant_mode_enabled')) {
         return { rows: [{ enabled: restaurantEnabled }] };
+      }
+      if (sql.includes('internal_issue_engine_enabled')) {
+        return { rows: [{ enabled: internalIssueEnabled }] };
       }
       if (sql.includes('information_schema.tables')) {
         return { rows: [{ exists: 1 }] };
@@ -122,16 +126,26 @@ describe('generateStoreIssueAudit handler (executed)', () => {
     });
   });
 
-  it('refuses the audit when restaurant mode is off', async () => {
-    const pool = poolWithRows([], { restaurantEnabled: false });
+  it('refuses the audit when restaurant and internal issue are both off', async () => {
+    const pool = poolWithRows([], { restaurantEnabled: false, internalIssueEnabled: false });
     await expect(
       generateStoreIssueAudit(pool, { startDate: '2026-10-01', endDate: '2026-10-31' }),
     ).rejects.toMatchObject({
       statusCode: 403,
-      message: expect.stringMatching(/restaurant mode/i),
+      message: expect.stringMatching(/restaurant mode or internal disbursement/i),
     });
     expect(pool.calls.some((c) => c.sql.includes('UNION ALL'))).toBe(false);
     prove('restaurant-off-audit-forbidden', { statusCode: 403, sqlRan: false });
+  });
+
+  it('allows the audit when internal issue engine is on without restaurant', async () => {
+    const pool = poolWithRows([], { restaurantEnabled: false, internalIssueEnabled: true });
+    const report = await generateStoreIssueAudit(pool, {
+      startDate: '2026-10-01',
+      endDate: '2026-10-31',
+    });
+    expect(report.startDate).toBe('2026-10-01');
+    prove('internal-issue-on-audit-allowed', { startDate: report.startDate });
   });
 
   it('escapes LIKE wildcards in search and returns the raw search string', async () => {
@@ -151,7 +165,7 @@ describe('generateStoreIssueAudit handler (executed)', () => {
   });
 
   it('writes executed handler evidence', () => {
-    expect(evidence.length).toBe(4);
+    expect(evidence.length).toBe(5);
     const payload = {
       title: 'PROOF_STORE_ISSUE_AUDIT_HANDLER',
       runAt: new Date().toISOString(),

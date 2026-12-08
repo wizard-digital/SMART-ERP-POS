@@ -2,16 +2,21 @@
  * Store Issue to Expense — list + create workspace (same pattern as store transfers).
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Link, Navigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Layout from '../../components/Layout';
 import { api } from '../../utils/api';
-import { useRestaurantEnabled } from '../../hooks/useRestaurantEnabled';
+import { useStoreIssueFlags } from '../../hooks/useInternalIssueEngineEnabled';
 import { useCanAccess } from '../../authorization/useAuthorization';
 import { useAuth } from '../../contexts/AuthContext';
 import { useMultistoreEnabled } from '../../hooks/useMultistore';
 import { useStoreLocations } from '../../hooks/useWarehouse';
+import { useRequisitionEngineEnabled } from '../../hooks/useRequisitionEngineEnabled';
+import {
+  INTERNAL_SUPPLY_ISSUE_ROUTE,
+  isInternalSupplyIssueSectionLive,
+} from '@shared/domain/internalSupplyWorkbenchSsot';
 import { toast } from 'react-hot-toast';
 import { toastApiError } from '../../utils/errorHandler';
 import { downloadFile } from '../../utils/download';
@@ -33,7 +38,6 @@ import {
   issuedExceedsAvailable,
   storeIssueEntryQty,
   storeIssueStepComplete,
-  storeIssueUiGate,
   type StoreIssueIssuedTo,
   type StoreIssueStatus,
 } from '@shared/store-issue/issuePlan';
@@ -125,10 +129,33 @@ function qtySummary(doc: IssueDoc): string {
   return requested === issued ? `${issued}${extra}` : `${requested} → ${issued}${extra}`;
 }
 
-export default function KitchenStoreIssuePage() {
+export type KitchenStoreIssuePageProps = {
+  /** Phase H — nested under Internal Supply; skip Layout + page title */
+  embedded?: boolean;
+};
+
+export default function KitchenStoreIssuePage({ embedded = false }: KitchenStoreIssuePageProps) {
   const queryClient = useQueryClient();
-  const { data: restaurantEnabled, isLoading: flagLoading } = useRestaurantEnabled();
-  const { isMultistoreEnabled } = useMultistoreEnabled();
+  // Single server answer (same one the Issue tab uses) — never re-derive access from a second hook.
+  const { data: storeIssueFlags, isLoading: storeIssueFlagsLoading } = useStoreIssueFlags();
+  const restaurantEnabled = storeIssueFlags?.restaurantOn ?? false;
+  const internalIssueEnabled = storeIssueFlags?.internalIssueOn ?? false;
+  const storeIssueAccessOn = storeIssueFlags?.enabled ?? false;
+  const { isMultistoreEnabled, isLoading: multiLoading } = useMultistoreEnabled();
+  const { data: requisitionEngineEnabled = false, isLoading: reqLoading } =
+    useRequisitionEngineEnabled();
+
+  const wrap = (node: ReactNode) => (embedded ? <>{node}</> : <Layout>{node}</Layout>);
+  const flagLoading = storeIssueFlagsLoading || multiLoading || reqLoading;
+  const redirectToInternalSupplyIssue =
+    !embedded &&
+    !flagLoading &&
+    isInternalSupplyIssueSectionLive({
+      isMultistoreEnabled,
+      requisitionEngineEnabled,
+      restaurantEnabled,
+      internalIssueEngineEnabled: internalIssueEnabled,
+    });
   const canRead = useCanAccess(undefined, [
     'kitchen.production.read',
     'inventory.read',
@@ -160,12 +187,12 @@ export default function KitchenStoreIssuePage() {
   const [pickerSessionKey, setPickerSessionKey] = useState(0);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
-  const workspaceOn = storeIssueUiGate(restaurantEnabled) === 'ok' && canRead;
+  const workspaceOn = storeIssueAccessOn && canRead;
 
   const listQuery = useQuery({
     queryKey: ['kitchen-production', 'issues'],
     queryFn: async () => {
-      const res = await api.kitchenProduction.listIssues({ limit: 80 });
+      const res = await api.storeIssues.list({ limit: 80 });
       return (res.data.data || []) as IssueDoc[];
     },
     enabled: workspaceOn,
@@ -308,10 +335,10 @@ export default function KitchenStoreIssuePage() {
     mutationFn: async () => {
       if (!lines.length) throw new Error('Add at least one product');
       if (draftId) {
-        const res = await api.kitchenProduction.updateIssue(draftId, payload());
+        const res = await api.storeIssues.update(draftId, payload());
         return res.data.data as IssueDoc;
       }
-      const res = await api.kitchenProduction.createIssue(payload());
+      const res = await api.storeIssues.create(payload());
       return res.data.data as IssueDoc;
     },
     onSuccess: (doc) => {
@@ -333,11 +360,11 @@ export default function KitchenStoreIssuePage() {
       }
       if (warehouseMode && !storeLocationId) throw new Error('Select the issuing store');
       if (draftId) {
-        await api.kitchenProduction.updateIssue(draftId, payload());
-        const res = await api.kitchenProduction.postIssue(draftId);
+        await api.storeIssues.update(draftId, payload());
+        const res = await api.storeIssues.post(draftId);
         return res.data.data as IssueDoc;
       }
-      const res = await api.kitchenProduction.postIssueNow(payload());
+      const res = await api.storeIssues.postNow(payload());
       return res.data.data as IssueDoc;
     },
     onSuccess: (doc) => {
@@ -351,7 +378,7 @@ export default function KitchenStoreIssuePage() {
 
   const reverseMutation = useMutation({
     mutationFn: async (input: { id: string; reason: string }) => {
-      const res = await api.kitchenProduction.reverseIssue(input.id, input.reason);
+      const res = await api.storeIssues.reverse(input.id, input.reason);
       return res.data.data as IssueDoc;
     },
     onSuccess: (doc) => {
@@ -368,7 +395,7 @@ export default function KitchenStoreIssuePage() {
 
   const cancelMutation = useMutation({
     mutationFn: async (id: string) => {
-      await api.kitchenProduction.cancelIssue(id);
+      await api.storeIssues.cancel(id);
     },
     onSuccess: (_void, id) => {
       toast.success('Draft cancelled');
@@ -392,7 +419,7 @@ export default function KitchenStoreIssuePage() {
         let availableQty = 0;
         let storeName = doc.storeLocationName || undefined;
         try {
-          const res = await api.kitchenProduction.issueAvailability(l.productId, storeId);
+          const res = await api.storeIssues.availability(l.productId, storeId);
           availableQty = Number(res.data.data?.availableQty ?? 0);
           storeName = res.data.data?.storeLabel || storeName;
         } catch {
@@ -557,69 +584,81 @@ export default function KitchenStoreIssuePage() {
     },
   ], [canCreate, listQuery.data]);
 
-  if (flagLoading) {
-    return (
-      <Layout>
-        <div className="p-6 text-gray-500">Loading…</div>
-      </Layout>
-    );
+  if (redirectToInternalSupplyIssue) {
+    return <Navigate to={INTERNAL_SUPPLY_ISSUE_ROUTE} replace />;
   }
 
-  if (storeIssueUiGate(restaurantEnabled) === 'restaurant-off') {
-    return (
-      <Layout>
-        <div className="p-6">
-          <div className="bg-gray-50 border rounded-lg p-8 text-center text-gray-600">
-            <h2 className="text-2xl font-bold text-gray-900">Store Issue to Expense</h2>
-            <p className="mt-2">Restaurant mode is required.</p>
-            <Link to="/settings" className="mt-3 inline-block text-sm text-indigo-600 hover:text-indigo-800">
-              Open settings
-            </Link>
-          </div>
+  if (flagLoading) {
+    return wrap(<div className="p-6 text-gray-500">Loading…</div>);
+  }
+
+  if (!storeIssueAccessOn) {
+    return wrap(
+      <div className="p-6">
+        <div className="bg-gray-50 border rounded-lg p-8 text-center text-gray-600">
+          <h2 className="text-2xl font-bold text-gray-900">Store Issue to Expense</h2>
+          <p className="mt-2">
+            Store Issue is off. Turn on <strong>Internal disbursement (Store Issue)</strong> in Settings → System → Tax → Modules &amp; engines (Restaurant mode is not required).
+          </p>
+          <Link to="/settings?tab=system" className="mt-3 inline-block text-sm text-indigo-600 hover:text-indigo-800">
+            Open settings
+          </Link>
         </div>
-      </Layout>
+      </div>,
     );
   }
 
   if (!canRead) {
-    return (
-      <Layout>
-        <div className="p-6 text-gray-600">You do not have permission to view store issues.</div>
-      </Layout>
+    return wrap(
+      <div className="p-6 text-gray-600">You do not have permission to view store issues.</div>,
     );
   }
 
-  return (
-    <Layout>
-      <div className="p-6">
+  return wrap(
+      <div
+        className={embedded ? 'p-3 sm:p-4 md:p-6' : 'p-6'}
+        data-internal-supply-issue={embedded || undefined}
+      >
         <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-4 mb-6">
-          <div>
-            <h2 className="text-2xl font-bold text-gray-900">Store Issue to Expense</h2>
-            <p className="text-gray-600 mt-1">Issue warehouse stock to kitchen or bar cost.</p>
-            {canViewAudit && (
+          {!embedded && (
+            <div>
+              <h2 className="text-2xl font-bold text-gray-900">Store Issue to Expense</h2>
+              <p className="text-gray-600 mt-1">Issue warehouse stock to kitchen or bar cost.</p>
+              {canViewAudit && (
+                <Link
+                  to="/reports/inventory/store-issues"
+                  className="mt-2 inline-block text-sm text-indigo-600 hover:text-indigo-800"
+                >
+                  Store Issue Audit
+                </Link>
+              )}
+            </div>
+          )}
+          <div className={`flex flex-wrap items-center gap-3 ${embedded ? 'w-full sm:w-auto sm:ml-auto' : ''}`}>
+            {embedded && canViewAudit && (
               <Link
                 to="/reports/inventory/store-issues"
-                className="mt-2 inline-block text-sm text-indigo-600 hover:text-indigo-800"
+                className="text-sm text-indigo-600 hover:text-indigo-800"
               >
-                Store Issue Audit
+                Audit
               </Link>
             )}
+            {canCreate && (
+              <Button
+                type="button"
+                onClick={() => {
+                  if (workspaceOpen) {
+                    setWorkspaceOpen(false);
+                    resetWorkspace();
+                  } else {
+                    openNew();
+                  }
+                }}
+              >
+                {workspaceOpen ? 'Cancel' : '+ New issue'}
+              </Button>
+            )}
           </div>
-          {canCreate && (
-            <Button
-              type="button"
-              onClick={() => {
-                if (workspaceOpen) {
-                  setWorkspaceOpen(false);
-                  resetWorkspace();
-                } else {
-                  openNew();
-                }
-              }}
-            >
-              {workspaceOpen ? 'Cancel' : '+ New issue'}
-            </Button>
-          )}
         </div>
 
         <StoreIssueCreateWorkspace
@@ -694,7 +733,6 @@ export default function KitchenStoreIssuePage() {
           isLoading={listQuery.isLoading}
           emptyMessage="No store issues yet."
         />
-      </div>
-    </Layout>
+      </div>,
   );
 }

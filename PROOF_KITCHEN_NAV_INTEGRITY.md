@@ -1,6 +1,6 @@
 # PROOF: Kitchen nav integrity & label consistency
 
-- Run: 2026-10-31T10:11:35.389Z
+- Run: 2026-12-06T22:17:36.933Z
 - Command: `npx vitest run src/__tests__/kitchen-nav-integrity.proof.test.ts src/__tests__/adaptive-pwa-phase1-workspace.evidence.test.ts`
 - Result: **PASS** — 53 pass / 0 fail / 53 total
 
@@ -26,8 +26,8 @@ Distinct Kitchen Display (KDS) vs Kitchen Production (ops hub) labels, routes, t
 - **PASS** A4-prod-label — Kitchen Production
 - **PASS** A5-no-bare-Kitchen — []
 - **PASS** A6-labels-differ
-- **PASS** A7-no-duplicate-paths — count=24 unique=24
-- **PASS** A8-no-duplicate-names — ["Dashboard","Point of Sale","Restaurant","Kitchen Display","Stations","Printers","Recipes","Kitchen Production","Order tags","Orders Queue","Inventory","Customers","Suppliers","Sales","Sales Targets","Quotations","CRM","HR & Payroll","Sales Orders","Dispatch","Pricing","Accounting","Reports","Category Reports"]
+- **PASS** A7-no-duplicate-paths — count=27 unique=27
+- **PASS** A8-no-duplicate-names — ["Dashboard","Point of Sale","Restaurant","Kitchen Display","Stations","Printers","Recipes","Kitchen Production","Order tags","Orders Queue","Inventory","Customers","Suppliers","Sales","Sales Targets","Invoices","Quotations","CRM","HR & Payroll","Purchase Orders","Sales Orders","Dispatch","Expenses","Pricing","Accounting","Reports","Category Reports"]
 - **PASS** A9-prod-requires-restaurant — name: 'Kitchen Production',
       path: '/kitchen',
       icon: '🍲',
@@ -73,12 +73,13 @@ Distinct Kitchen Display (KDS) vs Kitchen Production (ops hub) labels, routes, t
 - **PASS** D7-layout-prod-requires-restaurant
 - **PASS** D8-settings-kitchen-tied-to-restaurant
 - **PASS** D9-server-requires-restaurant-mode
-- **PASS** D10-inventory-store-issue-restaurant-only — id: 'store-issue',
+- **PASS** D10-inventory-store-issue-access-or — id: 'store-issue',
     label: 'Store Issue',
     path: '/kitchen/store-issues',
     icon: '📤',
     group: 'operations',
-    description: 'Issue store goods to kitchen/bar exp
+    description:
+      'Issue store goods to expense 
 - **PASS** E1-hub-ops-copy
 - **PASS** E2-hub-not-kds
 - **PASS** E3-layout-primary-path-is-hub

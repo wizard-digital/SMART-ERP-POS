@@ -11,6 +11,8 @@ export interface InventoryReportLink {
   icon: string;
   multistoreOnly?: boolean;
   restaurantOnly?: boolean;
+  /** Store Issue Audit — Restaurant OR Internal issue engine */
+  storeIssueAccess?: boolean;
   badge?: string;
 }
 
@@ -56,7 +58,7 @@ export const INVENTORY_LEDGER_REPORTS: InventoryReportLink[] = [
     path: '/reports/inventory/store-issues',
     icon: '🧾',
     badge: 'Control',
-    restaurantOnly: true,
+    storeIssueAccess: true,
   },
 ];
 
@@ -101,10 +103,22 @@ export const ALL_INVENTORY_REPORTS: InventoryReportLink[] = [
   ...INVENTORY_OPERATIONAL_REPORTS,
 ];
 
-/** Hide restaurant-only reports (Store Issue Audit) when restaurant mode is off. */
+/** Hide restaurant / store-issue reports when those tenant engines are off. */
 export function visibleInventoryReports(
   reports: InventoryReportLink[],
-  flags: { restaurantEnabled: boolean },
+  flags: {
+    restaurantEnabled: boolean;
+    internalIssueEngineEnabled?: boolean;
+    /** When set, also filter by plan report entitlements (path → allow). */
+    planAllowsPath?: (path: string) => boolean;
+  },
 ): InventoryReportLink[] {
-  return reports.filter((report) => !report.restaurantOnly || flags.restaurantEnabled);
+  return reports.filter((report) => {
+    if (report.storeIssueAccess) {
+      if (!(flags.restaurantEnabled || Boolean(flags.internalIssueEngineEnabled))) return false;
+    }
+    if (report.restaurantOnly && !flags.restaurantEnabled) return false;
+    if (flags.planAllowsPath && !flags.planAllowsPath(report.path)) return false;
+    return true;
+  });
 }

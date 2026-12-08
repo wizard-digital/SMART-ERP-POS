@@ -9,7 +9,7 @@ import type { Pool } from 'pg';
 import { ForbiddenError } from '../../../middleware/errorHandler.js';
 import { Money } from '../../../utils/money.js';
 import { getBusinessDate } from '../../../utils/dateRange.js';
-import { isRestaurantModeEnabled } from '../../restaurant/restaurantSettings.js';
+import { isStoreIssueTenantAccessEnabled } from '../../kitchen-production/internalIssueSettings.js';
 import {
   STORE_ISSUE_REVERSAL_MOVEMENT_TYPE,
   escapeIlikePattern,
@@ -65,9 +65,9 @@ export async function generateStoreIssueAudit(
   pool: Pool,
   params: StoreIssueAuditParams = {},
 ): Promise<StoreIssueAuditReport> {
-  if (!(await isRestaurantModeEnabled(pool))) {
+  if (!(await isStoreIssueTenantAccessEnabled(pool))) {
     throw new ForbiddenError(
-      'Store Issue Audit requires Restaurant mode. Enable it in system settings.',
+      'Store Issue Audit requires Restaurant mode or Internal disbursement engine. Enable one in Settings → System.',
     );
   }
   const today = getBusinessDate();

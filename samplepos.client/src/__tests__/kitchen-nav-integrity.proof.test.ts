@@ -167,7 +167,7 @@ describe('PROOF — kitchen nav integrity & label consistency', () => {
       'C6g-store-issue-display-reverse',
       /openDisplay/.test(storeIssue) &&
         /Requested \/ issued/.test(storeIssue) &&
-        /reverseIssue/.test(storeIssue) &&
+        /storeIssues\.reverse/.test(storeIssue) &&
         /mode === 'display'/.test(storeIssueWorkspace) &&
         /Confirm reverse/.test(storeIssueWorkspace) &&
         /formatQtyWithUom/.test(storeIssueWorkspace) &&
@@ -201,9 +201,21 @@ describe('PROOF — kitchen nav integrity & label consistency', () => {
     );
     gate(
       'D8-settings-kitchen-tied-to-restaurant',
-      /id="kitchenProductionEnabled"[\s\S]*disabled=\{isSaving \|\| !settings\.restaurantModeEnabled\}/.test(
-        readRepo('samplepos.client/src/pages/settings/tabs/SystemSettingsTab.tsx'),
-      ),
+      (() => {
+        const catalog = readRepo('shared/capabilities/tenantCapabilityCatalog.ts');
+        const panel = readRepo(
+          'samplepos.client/src/components/settings/TenantCapabilitiesSettingsPanel.tsx',
+        );
+        const settingsTab = readRepo(
+          'samplepos.client/src/pages/settings/tabs/SystemSettingsTab.tsx',
+        );
+        return (
+          /id:\s*'kitchen_production'[\s\S]*requires:\s*\[[\s\S]*'restaurant'/.test(catalog) &&
+          settingsTab.includes('TenantCapabilitiesSettingsPanel') &&
+          panel.includes('dependencySatisfied') &&
+          panel.includes('kitchenProductionEnabled')
+        );
+      })(),
     );
     gate(
       'D9-server-requires-restaurant-mode',
@@ -217,8 +229,8 @@ describe('PROOF — kitchen nav integrity & label consistency', () => {
       inventoryNav.indexOf("id: 'store-issue'") + 550,
     );
     gate(
-      'D10-inventory-store-issue-restaurant-only',
-      storeIssueNav.includes('restaurantOnly: true'),
+      'D10-inventory-store-issue-access-or',
+      storeIssueNav.includes('storeIssueAccess: true'),
       storeIssueNav.slice(0, 180),
     );
   });

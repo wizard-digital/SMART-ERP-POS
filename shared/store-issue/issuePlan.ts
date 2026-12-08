@@ -67,14 +67,27 @@ export function canReverseStoreIssue(status: StoreIssueStatus): boolean {
 }
 
 /**
- * Store Issue UI gate. Restaurant mode is the only tenant switch.
- * Do not AND this with kitchen-production/issues/enabled — that endpoint can
- * read the wrong database and lie that restaurant is off.
+ * Effective Store Issue access: Restaurant mode OR Internal issue engine.
+ * Restaurant tenants keep working without the new flag (OR, not AND).
+ */
+export function isStoreIssueAccessEnabled(flags: {
+  restaurantEnabled?: boolean | null;
+  internalIssueEngineEnabled?: boolean | null;
+}): boolean {
+  return Boolean(flags.restaurantEnabled) || Boolean(flags.internalIssueEngineEnabled);
+}
+
+/**
+ * Store Issue UI gate. Prefer passing both flags; restaurant-only callers stay valid.
+ * Do not AND this with a fragile remote enabled probe for the restaurant flag alone.
  */
 export function storeIssueUiGate(
   restaurantEnabled: boolean | undefined | null,
-): 'ok' | 'restaurant-off' {
-  return restaurantEnabled ? 'ok' : 'restaurant-off';
+  internalIssueEngineEnabled?: boolean | undefined | null,
+): 'ok' | 'access-off' {
+  return isStoreIssueAccessEnabled({ restaurantEnabled, internalIssueEngineEnabled })
+    ? 'ok'
+    : 'access-off';
 }
 
 export function normalizeStoreIssueReversalReason(reason: string | null | undefined): string {

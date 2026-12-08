@@ -615,7 +615,7 @@ export const NOTIFICATION_CATALOG: readonly NotificationTypeDefinition[] = [
     defaultPush: false,
     highVolume: false,
     roleDefaults: { ACCOUNTANT: OFF, CASHIER: OFF, STAFF: OFF },
-    navigationPath: () => '/inventory/transfer-approvals',
+    navigationPath: () => '/inventory/internal-supply/fulfill',
   }),
   def({
     typeKey: 'STOCK_TRANSFER_APPROVED',
@@ -629,7 +629,7 @@ export const NOTIFICATION_CATALOG: readonly NotificationTypeDefinition[] = [
     defaultPush: false,
     highVolume: true,
     preferenceMode: 'OPTIONAL',
-    navigationPath: () => '/inventory/transfer-approvals',
+    navigationPath: () => '/inventory/internal-supply/fulfill',
   }),
   def({
     typeKey: 'STOCK_TRANSFER_COMPLETED',
@@ -643,7 +643,7 @@ export const NOTIFICATION_CATALOG: readonly NotificationTypeDefinition[] = [
     defaultPush: false,
     highVolume: true,
     preferenceMode: 'OPTIONAL',
-    navigationPath: () => '/inventory/store-transfers',
+    navigationPath: () => '/inventory/internal-supply/requests',
   }),
   def({
     typeKey: 'INVENTORY_ADJUSTED',

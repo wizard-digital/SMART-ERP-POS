@@ -2,7 +2,7 @@
 
 One Internal Supply desk (Requests|Fulfill|Issue); AdaptiveRowActions on fulfill; Store Network collapses Requisitions+Approvals; More Store Issue de-duped; same Multistore + 5150 engines; legacy routes redirect
 
-Proven at: 2026-12-03T04:59:56.423Z
+Proven at: 2026-12-06T22:17:38.683Z
 
 - PASS `SSOT_ROUTES`: workbench routes + no second engine
 - PASS `AREA_RESOLVE`: area resolver maps sections

@@ -1,6 +1,6 @@
 {
   "title": "PROOF_STORE_ISSUE_AUDIT_HANDLER",
-  "runAt": "2026-10-31T10:11:34.521Z",
+  "runAt": "2026-12-06T22:21:14.004Z",
   "verdict": "PASS",
   "exercised": "generateStoreIssueAudit",
   "checks": [
@@ -31,6 +31,13 @@
       "detail": {
         "statusCode": 403,
         "sqlRan": false
+      }
+    },
+    {
+      "name": "internal-issue-on-audit-allowed",
+      "ok": true,
+      "detail": {
+        "startDate": "2026-10-01"
       }
     },
     {

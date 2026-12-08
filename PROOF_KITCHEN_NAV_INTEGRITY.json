@@ -1,7 +1,7 @@
 {
   "proof": "KITCHEN_NAV_INTEGRITY",
   "objective": "Distinct Kitchen Display (KDS) vs Kitchen Production (ops hub) labels, routes, titles, and workspace class — no dual Kitchen menu",
-  "runAt": "2026-10-31T10:11:35.389Z",
+  "runAt": "2026-12-06T22:17:36.933Z",
   "result": "PASS",
   "summary": {
     "pass": 53,
@@ -61,12 +61,12 @@
     {
       "id": "A7-no-duplicate-paths",
       "pass": true,
-      "detail": "count=24 unique=24"
+      "detail": "count=27 unique=27"
     },
     {
       "id": "A8-no-duplicate-names",
       "pass": true,
-      "detail": "[\"Dashboard\",\"Point of Sale\",\"Restaurant\",\"Kitchen Display\",\"Stations\",\"Printers\",\"Recipes\",\"Kitchen Production\",\"Order tags\",\"Orders Queue\",\"Inventory\",\"Customers\",\"Suppliers\",\"Sales\",\"Sales Targets\",\"Quotations\",\"CRM\",\"HR & Payroll\",\"Sales Orders\",\"Dispatch\",\"Pricing\",\"Accounting\",\"Reports\",\"Category Reports\"]"
+      "detail": "[\"Dashboard\",\"Point of Sale\",\"Restaurant\",\"Kitchen Display\",\"Stations\",\"Printers\",\"Recipes\",\"Kitchen Production\",\"Order tags\",\"Orders Queue\",\"Inventory\",\"Customers\",\"Suppliers\",\"Sales\",\"Sales Targets\",\"Invoices\",\"Quotations\",\"CRM\",\"HR & Payroll\",\"Purchase Orders\",\"Sales Orders\",\"Dispatch\",\"Expenses\",\"Pricing\",\"Accounting\",\"Reports\",\"Category Reports\"]"
     },
     {
       "id": "A9-prod-requires-restaurant",
@@ -219,9 +219,9 @@
       "pass": true
     },
     {
-      "id": "D10-inventory-store-issue-restaurant-only",
+      "id": "D10-inventory-store-issue-access-or",
       "pass": true,
-      "detail": "id: 'store-issue',\r\n    label: 'Store Issue',\r\n    path: '/kitchen/store-issues',\r\n    icon: '📤',\r\n    group: 'operations',\r\n    description: 'Issue store goods to kitchen/bar exp"
+      "detail": "id: 'store-issue',\r\n    label: 'Store Issue',\r\n    path: '/kitchen/store-issues',\r\n    icon: '📤',\r\n    group: 'operations',\r\n    description:\r\n      'Issue store goods to expense "
     },
     {
       "id": "E1-hub-ops-copy",

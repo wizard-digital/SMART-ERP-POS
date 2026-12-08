@@ -1,8 +1,16 @@
 import { ReactNode, useMemo } from 'react';
 import { useNavigate, useLocation, Navigate } from 'react-router-dom';
 import { useMultistoreEnabled } from '../../hooks/useMultistore';
+import { useRequisitionEngineEnabled } from '../../hooks/useRequisitionEngineEnabled';
+import { useInternalIssueEngineEnabled } from '../../hooks/useInternalIssueEngineEnabled';
+import { useRestaurantModeForRouting } from '../../hooks/useRestaurantEnabled';
 import { useCanAccess } from '../auth/ProtectedRoute';
-import { STORE_NETWORK_NAV, isStoreNetworkNavActive, filterInventoryNavByPermissions } from './inventoryNavConfig';
+import {
+  STORE_NETWORK_NAV,
+  isStoreNetworkNavActive,
+  filterInventoryNavByPermissions,
+  filterInventoryNavByTenantFlags,
+} from './inventoryNavConfig';
 import { useAuth } from '../../hooks/useAuth';
 
 interface StoreNetworkLayoutProps {
@@ -11,11 +19,15 @@ interface StoreNetworkLayoutProps {
 
 /**
  * Sub-navigation inside Store Network (stores, transfers, counts, assortment, …).
+ * When requisition engine is on: Requisitions + Approvals collapse into Internal supply.
  */
 export function StoreNetworkLayout({ children }: StoreNetworkLayoutProps) {
   const navigate = useNavigate();
   const location = useLocation();
   const { isMultistoreEnabled, isLoading } = useMultistoreEnabled();
+  const { data: requisitionEngineEnabled = false } = useRequisitionEngineEnabled();
+  const { data: internalIssueEngineEnabled = false } = useInternalIssueEngineEnabled();
+  const { restaurantEnabled } = useRestaurantModeForRouting();
   const { user, permissions } = useAuth();
   const canAccessTransferApprovals = useCanAccess(undefined, [
     'inventory.transfer.approve',
@@ -26,10 +38,25 @@ export function StoreNetworkLayout({ children }: StoreNetworkLayoutProps) {
 
   const subNavTabs = useMemo(
     () =>
-      filterInventoryNavByPermissions(STORE_NETWORK_NAV, permissions, user?.role).filter(
-        (tab) => tab.id !== 'transfer-approvals' || canAccessTransferApprovals,
-      ),
-    [permissions, user?.role, canAccessTransferApprovals],
+      filterInventoryNavByPermissions(
+        filterInventoryNavByTenantFlags(STORE_NETWORK_NAV, {
+          isMultistoreEnabled,
+          restaurantEnabled: !!restaurantEnabled,
+          requisitionEngineEnabled,
+          internalIssueEngineEnabled,
+        }),
+        permissions,
+        user?.role,
+      ).filter((tab) => tab.id !== 'transfer-approvals' || canAccessTransferApprovals),
+    [
+      permissions,
+      user?.role,
+      canAccessTransferApprovals,
+      isMultistoreEnabled,
+      restaurantEnabled,
+      requisitionEngineEnabled,
+      internalIssueEngineEnabled,
+    ],
   );
 
   if (isLoading) {

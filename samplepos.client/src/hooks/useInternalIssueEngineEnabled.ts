@@ -18,6 +18,35 @@ export function useStoreIssueAccessEnabled() {
   });
 }
 
+export type StoreIssueFlags = {
+  /** Effective access (server SSOT): Restaurant mode OR Internal disbursement. */
+  enabled: boolean;
+  restaurantOn: boolean;
+  internalIssueOn: boolean;
+};
+
+/**
+ * One server answer for the whole Store Issue surface (tab, redirect, page body).
+ * Do not combine this with a separate Restaurant hook — two sources of truth are what
+ * made the Issue tab show while the page said "off".
+ */
+export function useStoreIssueFlags() {
+  return useQuery({
+    queryKey: [...storeIssueAccessQueryKey, 'flags'] as const,
+    queryFn: async (): Promise<StoreIssueFlags> => {
+      const res = await api.storeIssues.getEnabled();
+      const d = res.data?.data;
+      return {
+        enabled: Boolean(d?.enabled ?? d?.access),
+        restaurantOn: Boolean(d?.restaurantOn),
+        internalIssueOn: Boolean(d?.internalIssueOn),
+      };
+    },
+    staleTime: 30_000,
+    retry: false,
+  });
+}
+
 /**
  * Raw internal_issue_engine_enabled flag (not OR with restaurant).
  */

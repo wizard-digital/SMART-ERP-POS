@@ -1,0 +1,104 @@
+{
+  "at": "2026-12-06T22:12:35.063Z",
+  "results": [
+    {
+      "name": "C1 restaurant OFF + internal ON: Issue renders (by design)",
+      "ok": true,
+      "url": "/inventory/internal-supply/issue",
+      "appBodies": 1,
+      "h2": [
+        "Store Network"
+      ],
+      "hasNewIssue": true,
+      "bodyHasRestaurantRequired": false,
+      "bodyHasAccessOff": false
+    },
+    {
+      "name": "C1 exactly ONE sidebar (no double menu)",
+      "ok": true,
+      "appBodies": 1
+    },
+    {
+      "name": "C2 both OFF: Issue URL redirects away, Issue not rendered",
+      "ok": true,
+      "url": "/inventory/internal-supply/requests",
+      "appBodies": 1,
+      "h2": [
+        "Store Network"
+      ],
+      "hasNewIssue": false,
+      "bodyHasRestaurantRequired": false,
+      "bodyHasAccessOff": false
+    },
+    {
+      "name": "C2 both OFF: one sidebar on redirect target",
+      "ok": true,
+      "appBodies": 1
+    },
+    {
+      "name": "C2b both OFF: legacy URL shows Internal-disbursement message, not \"Restaurant mode is required\"",
+      "ok": true,
+      "url": "/kitchen/store-issues",
+      "appBodies": 1,
+      "h2": [
+        "Store Issue to Expense"
+      ],
+      "hasNewIssue": false,
+      "bodyHasRestaurantRequired": false,
+      "bodyHasAccessOff": true
+    },
+    {
+      "name": "C2b one sidebar",
+      "ok": true,
+      "appBodies": 1
+    },
+    {
+      "name": "SETTINGS click: toggle usable with Restaurant OFF; saves internal_issue_engine_enabled=true",
+      "ok": true,
+      "beforeChecked": false,
+      "beforeDisabled": false,
+      "dbAfterOn": {
+        "ms": true,
+        "r": false,
+        "req": true,
+        "i": true
+      }
+    },
+    {
+      "name": "SETTINGS click effect: Issue now renders, one sidebar",
+      "ok": true,
+      "url": "/inventory/internal-supply/issue",
+      "appBodies": 1,
+      "h2": [
+        "Store Network"
+      ],
+      "hasNewIssue": true,
+      "bodyHasRestaurantRequired": false,
+      "bodyHasAccessOff": false
+    },
+    {
+      "name": "C3 restaurant ON + internal OFF: Issue renders, one sidebar",
+      "ok": true,
+      "url": "/inventory/internal-supply/issue",
+      "appBodies": 1,
+      "h2": [
+        "Store Network"
+      ],
+      "hasNewIssue": true,
+      "bodyHasRestaurantRequired": false,
+      "bodyHasAccessOff": false
+    },
+    {
+      "name": "C4 single-store + internal ON: standalone Store Issue renders, one sidebar",
+      "ok": true,
+      "url": "/kitchen/store-issues",
+      "appBodies": 1,
+      "h2": [
+        "Store Issue to Expense"
+      ],
+      "hasNewIssue": true,
+      "bodyHasRestaurantRequired": false,
+      "bodyHasAccessOff": false
+    }
+  ]
+}

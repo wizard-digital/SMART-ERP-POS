@@ -1,9 +1,9 @@
 {
   "title": "PROOF_STORE_ISSUE_REVERSE_REALPG",
-  "runAt": "2026-10-31T09:42:47.792Z",
+  "runAt": "2026-12-06T22:21:21.525Z",
   "verdict": "PASS",
   "exercised": "storeIssueService.postNow + reverse + generateStoreIssueAudit",
-  "database": "sp_scratch_ddece5a3",
+  "database": "sp_scratch_279db3e3",
   "checks": [
     {
       "name": "account-5150-present",
@@ -16,8 +16,8 @@
       "name": "two-users",
       "ok": true,
       "detail": {
-        "poster": "21bf0bae",
-        "reverser": "43bf8f37"
+        "poster": "78e741a7",
+        "reverser": "568997b3"
       }
     },
     {
