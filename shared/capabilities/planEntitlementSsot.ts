@@ -150,16 +150,19 @@ export function entitlementsForEditor(
   baseTier: string,
 ): string[] {
   const tier = asSystemBaseTier(baseTier);
+  const explicitReportNone = ents.includes(REPORT_NONE_SENTINEL);
+  const explicitSettingNone = ents.includes(SETTING_NONE_SENTINEL);
   let cleaned = ents.filter((e) => e !== REPORT_NONE_SENTINEL && e !== SETTING_NONE_SENTINEL);
   const hasExplicitReports = cleaned.some((e) => e.startsWith('report.'));
   if (
+    !explicitReportNone &&
     !hasExplicitReports &&
     (cleaned.includes('reports') || cleaned.includes('basic_reports'))
   ) {
     cleaned = [...cleaned, ...defaultReportIdsForTier(tier)];
   }
   const hasExplicitSettings = cleaned.some((e) => e.startsWith('setting.'));
-  if (!hasExplicitSettings) {
+  if (!explicitSettingNone && !hasExplicitSettings) {
     cleaned = [...cleaned, ...defaultSettingIdsForTier(tier)];
   }
   return cleaned;

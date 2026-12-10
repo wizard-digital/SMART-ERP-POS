@@ -11,13 +11,14 @@
  * already queues those locally and syncs on reconnect.
  */
 
-const CACHE_VERSION = 'v14';
+const CACHE_VERSION = 'v15';
 const STATIC_CACHE = `pos-static-${CACHE_VERSION}`;
 const API_CACHE = `pos-api-${CACHE_VERSION}`;
 const APP_SHELL_CACHE = `pos-shell-${CACHE_VERSION}`;
 
 // API routes we want to cache for offline use (GET only)
 const CACHEABLE_API_PATTERNS = [
+  '/api/tenant/config',
   '/api/products',
   '/api/inventory/stock-levels',
   '/api/inventory/batches',

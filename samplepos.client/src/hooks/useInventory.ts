@@ -24,13 +24,14 @@ export const inventoryKeys = {
 /**
  * Fetch all stock levels (aggregated by product)
  */
-export function useStockLevels() {
+export function useStockLevels(options?: { enabled?: boolean }) {
   return useQuery({
     queryKey: inventoryKeys.stockLevels(),
     queryFn: async () => {
       const response = await api.inventory.stockLevels();
       return response.data;
     },
+    enabled: options?.enabled ?? true,
     staleTime: 30000, // 30 seconds
   });
 }
@@ -96,13 +97,14 @@ export function useExpiringSoon(days: number = 7) {
 /**
  * Fetch products needing reorder
  */
-export function useNeedingReorder() {
+export function useNeedingReorder(options?: { enabled?: boolean }) {
   return useQuery({
     queryKey: inventoryKeys.needingReorder(),
     queryFn: async () => {
       const response = await api.inventory.needingReorder();
       return response.data;
     },
+    enabled: options?.enabled ?? true,
     staleTime: 300000, // 5 minutes
   });
 }

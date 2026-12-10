@@ -123,19 +123,27 @@ describe('plan sidebar module SSOT integrity', () => {
       gate(`APP_${navPath}`, appOk, `App ${navPath} → requiredFeature ${feature}`);
     }
 
+    const quotationRoutesSrc = read('SamplePOS.Server/src/modules/quotations/quotationRoutes.ts');
     const apiGates: Array<[string, string]> = [
       ["/api/suppliers', requireFeature('suppliers')", 'suppliers'],
       ["/api/sales', requireFeature('pos')", 'sales-api-via-pos'],
-      ["/api/sales-targets', requireFeature('sales')", 'sales-targets'],
-      ["/api', requireFeature('quotations')", 'quotations'],
+      ["/api/sales-targets', requireFeatureExceptEnabled('sales')", 'sales-targets'],
       ["/api/delivery', requireFeature('distribution')", 'delivery'],
       ["/api/distribution', requireFeature('distribution')", 'distribution'],
-      ["/api/restaurant', requireFeature('restaurant')", 'restaurant'],
-      ["/api/kitchen-production', requireFeature('restaurant')", 'kitchen-production'],
+      ["/api/restaurant', requireFeatureExceptEnabled('restaurant')", 'restaurant'],
+      ["/api/kitchen-production', requireFeatureExceptEnabled('restaurant')", 'kitchen-production'],
     ];
     for (const [snippet, label] of apiGates) {
       gate(`API_${label}`, server.includes(snippet), `server ${label} gated`);
     }
+    gate(
+      'API_quotations_scoped',
+      !server.includes("/api', requireFeature('quotations')") &&
+        quotationRoutesSrc.includes("requireFeature('quotations')") &&
+        quotationRoutesSrc.includes("router.use('/quotations'") &&
+        quotationRoutesSrc.includes("router.use('/pos/quote'"),
+      'quotations gated on /quotations and /pos/quote without hijacking bare /api',
+    );
 
     gate(
       'NO_SUPPLIERS_AS_CUSTOMERS',
@@ -152,7 +160,7 @@ describe('plan sidebar module SSOT integrity', () => {
     for (const f of ['suppliers', 'sales', 'quotations', 'distribution', 'restaurant']) {
       gate(`MIG_${f}`, mig.includes(`'${f}'`), `658 mentions ${f}`);
     }
-    gate('SCHEMA_658', schema.includes('CURRENT_SCHEMA_VERSION = 658'), 'schemaVersion 658');
+    gate('SCHEMA_658', /CURRENT_SCHEMA_VERSION = (65[89]|6[6-9]\d)/.test(schema), 'schemaVersion >= 658');
     gate(
       'STARTER_HAS_SUPPLIERS',
       PLAN_LIMITS.STARTER.features.includes('suppliers'),

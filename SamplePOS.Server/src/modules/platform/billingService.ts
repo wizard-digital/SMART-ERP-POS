@@ -40,13 +40,17 @@ export const billingService = {
       DEACTIVATED: 'CANCELLED',
     };
 
+    // Resolve custom plan slugs via their base tier so custom plans never display $0
+    const { getPlanBaseTier } = await import('./planFeatureService.js');
+    const baseTier = getPlanBaseTier(String(tenant.plan));
+
     return {
       tenantId,
       plan: tenant.plan as TenantPlan,
       status: statusMap[tenant.status] || 'CANCELLED',
       currentPeriodStart: formatDateBusiness(periodStart),
       currentPeriodEnd: formatDateBusiness(periodEnd),
-      amount: planPricing[tenant.plan] || 0,
+      amount: planPricing[tenant.plan] ?? planPricing[baseTier] ?? 0,
       currency: tenant.currency || 'USD',
       nextBillingDate: formatDateBusiness(periodEnd),
       cancelAtPeriodEnd: false,

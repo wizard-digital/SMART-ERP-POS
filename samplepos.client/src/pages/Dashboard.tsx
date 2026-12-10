@@ -4,6 +4,8 @@ import Layout from '../components/Layout';
 import { Navigate, useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { useHasPermission } from '../authorization/useAuthorization';
+import { planFeaturesAllowModule } from '@shared/capabilities';
+import { usePlanFeatures } from '../hooks/useFeatureAccess';
 import { shouldRestrictSalesToOwnUser } from '@shared/authorization/salesPolicy';
 import { formatCurrency } from '../utils/currency';
 import { BUSINESS_TIMEZONE, getBusinessDate, addDaysToDateString } from '../utils/businessDate';
@@ -221,6 +223,8 @@ function DashboardContent() {
   );
   const canAccessDataManagement = useHasPermission('admin.delete');
   const canAccessAuditTrail = useHasPermission('admin.read');
+  const planFeatures = usePlanFeatures();
+  const hasInventoryAccess = planFeaturesAllowModule(planFeatures, 'inventory');
   const today = todayStr();
   const weekAgo = weekAgoStr();
 
@@ -231,8 +235,8 @@ function DashboardContent() {
   const { data: topProducts, isLoading: topLoading } = useTopSellingProducts(5, { startDate: weekAgo, endDate: today });
   const { data: dailyTrend } = useSalesSummaryByDate('day', { startDate: weekAgo, endDate: today });
   const { data: recentSalesData } = useSales(1, 5);
-  const { data: reorderData } = useNeedingReorder();
-  const { data: stockLevelsData } = useStockLevels();
+  const { data: reorderData } = useNeedingReorder({ enabled: hasInventoryAccess });
+  const { data: stockLevelsData } = useStockLevels({ enabled: hasInventoryAccess });
 
   // ─── Parse summary data ──────────────────────────────────────────
   // useApiQuery hooks (useSalesSummary, useTopSellingProducts, etc.) select response.data.data by default
@@ -282,6 +286,7 @@ function DashboardContent() {
     ? {
         name: 'Restaurant',
         path: '/restaurant',
+        feature: 'restaurant',
         icon: UtensilsCrossed,
         color: 'bg-amber-600',
         hoverColor: 'hover:bg-amber-700',
@@ -289,29 +294,32 @@ function DashboardContent() {
     : {
         name: 'Point of Sale',
         path: '/pos',
+        feature: 'pos',
         icon: ShoppingCart,
         color: 'bg-blue-500',
         hoverColor: 'hover:bg-blue-600',
       };
 
-  const modules = isScopedSalesUser
+  const rawModules = isScopedSalesUser
     ? [
       sellModule,
-      { name: 'My Sales', path: '/sales', icon: DollarSign, color: 'bg-orange-500', hoverColor: 'hover:bg-orange-600' },
-      { name: 'Customers', path: '/customers', icon: Users, color: 'bg-amber-500', hoverColor: 'hover:bg-amber-600' },
+      { name: 'My Sales', path: '/sales', feature: 'sales', icon: DollarSign, color: 'bg-orange-500', hoverColor: 'hover:bg-orange-600' },
+      { name: 'Customers', path: '/customers', feature: 'customers', icon: Users, color: 'bg-amber-500', hoverColor: 'hover:bg-amber-600' },
     ]
     : [
       sellModule,
-      { name: 'Products', path: '/inventory/products', icon: Package, color: 'bg-emerald-500', hoverColor: 'hover:bg-emerald-600' },
-      { name: 'Inventory', path: '/inventory', icon: BarChart3, color: 'bg-purple-500', hoverColor: 'hover:bg-purple-600' },
-      { name: 'Customers', path: '/customers', icon: Users, color: 'bg-amber-500', hoverColor: 'hover:bg-amber-600' },
-      { name: 'Suppliers', path: '/suppliers', icon: Truck, color: 'bg-indigo-500', hoverColor: 'hover:bg-indigo-600' },
-      { name: 'Purchase Orders', path: '/inventory/purchase-orders', icon: ClipboardList, color: 'bg-pink-500', hoverColor: 'hover:bg-pink-600' },
-      { name: 'Goods Receipts', path: '/inventory/goods-receipts', icon: PackageCheck, color: 'bg-teal-500', hoverColor: 'hover:bg-teal-600' },
-      { name: 'Sales', path: '/sales', icon: DollarSign, color: 'bg-orange-500', hoverColor: 'hover:bg-orange-600' },
-      { name: 'Stock Movements', path: '/inventory/stock-movements', icon: ArrowUpDown, color: 'bg-red-500', hoverColor: 'hover:bg-red-600' },
-      { name: 'Reports', path: '/reports', icon: FileText, color: 'bg-cyan-500', hoverColor: 'hover:bg-cyan-600' },
+      { name: 'Products', path: '/inventory/products', feature: 'inventory', icon: Package, color: 'bg-emerald-500', hoverColor: 'hover:bg-emerald-600' },
+      { name: 'Inventory', path: '/inventory', feature: 'inventory', icon: BarChart3, color: 'bg-purple-500', hoverColor: 'hover:bg-purple-600' },
+      { name: 'Customers', path: '/customers', feature: 'customers', icon: Users, color: 'bg-amber-500', hoverColor: 'hover:bg-amber-600' },
+      { name: 'Suppliers', path: '/suppliers', feature: 'suppliers', icon: Truck, color: 'bg-indigo-500', hoverColor: 'hover:bg-indigo-600' },
+      { name: 'Purchase Orders', path: '/inventory/purchase-orders', feature: 'purchase_orders', icon: ClipboardList, color: 'bg-pink-500', hoverColor: 'hover:bg-pink-600' },
+      { name: 'Goods Receipts', path: '/inventory/goods-receipts', feature: 'purchase_orders', icon: PackageCheck, color: 'bg-teal-500', hoverColor: 'hover:bg-teal-600' },
+      { name: 'Sales', path: '/sales', feature: 'sales', icon: DollarSign, color: 'bg-orange-500', hoverColor: 'hover:bg-orange-600' },
+      { name: 'Stock Movements', path: '/inventory/stock-movements', feature: 'inventory', icon: ArrowUpDown, color: 'bg-red-500', hoverColor: 'hover:bg-red-600' },
+      { name: 'Reports', path: '/reports', feature: 'reports', icon: FileText, color: 'bg-cyan-500', hoverColor: 'hover:bg-cyan-600' },
     ];
+
+  const modules = rawModules.filter((m) => planFeaturesAllowModule(planFeatures, m.feature));
 
   const adminModules = [
     ...(canAccessDataManagement
@@ -693,7 +701,7 @@ function DashboardContent() {
         </div>
 
         {/* ─── Expiry Alerts ────────────────────────────────────── */}
-        <ExpiryAlertsWidget maxAlerts={5} />
+        {hasInventoryAccess && <ExpiryAlertsWidget maxAlerts={5} />}
 
         {/* ─── All-Time Summary ──────────────────────────────────── */}
         {allTimeData && (

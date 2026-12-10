@@ -12,7 +12,7 @@ export function ReportFeatureGate({
   children: React.ReactNode;
 }) {
   const allowed = useReportPathAccess(path);
-  const { loading } = useTenant();
+  const { loading, configStatus, refreshConfig } = useTenant();
 
   if (loading) {
     return (
@@ -23,6 +23,36 @@ export function ReportFeatureGate({
   }
 
   if (allowed) return <>{children}</>;
+
+  if (configStatus === 'error') {
+    return (
+      <div className="flex items-center justify-center min-h-[50vh] bg-gray-50 p-4">
+        <div className="max-w-md w-full bg-white rounded-xl shadow border p-8 text-center">
+          <div className="text-4xl mb-3">⚠️</div>
+          <h1 className="text-xl font-bold text-gray-900 mb-2">Unable to verify plan</h1>
+          <p className="text-gray-600 text-sm mb-6">
+            We couldn&apos;t load your workspace plan settings. Check your connection and retry.
+          </p>
+          <div className="flex items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={() => { void refreshConfig(); }}
+              className="px-5 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm font-medium"
+            >
+              Retry
+            </button>
+            <button
+              type="button"
+              onClick={() => window.history.back()}
+              className="px-5 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 text-sm font-medium"
+            >
+              Go back
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex items-center justify-center min-h-[50vh] bg-gray-50 p-4">

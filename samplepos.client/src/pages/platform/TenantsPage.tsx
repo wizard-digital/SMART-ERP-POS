@@ -389,7 +389,7 @@ function EditTenantModal({ tenant, open, onClose, onSaved }: { tenant: Tenant; o
 // Plan Change Modal — lists registry (system + custom) from Platform Plans
 // ============================================================
 function PlanChangeModal({ tenant, open, onClose, onChanged }: { tenant: Tenant; open: boolean; onClose: () => void; onChanged: () => void }) {
-  const [selectedPlan, setSelectedPlan] = useState(tenant.plan);
+  const [selectedPlan, setSelectedPlan] = useState<string>(tenant.plan);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [planMeta, setPlanMeta] = useState<PlatformPlanMeta[]>([]);
@@ -481,8 +481,12 @@ function PlanChangeModal({ tenant, open, onClose, onChanged }: { tenant: Tenant;
         ) : (
           <div className="space-y-2">
             {options.map((plan) => {
-              const modules = (planFeatures[plan.slug] || []).filter((f) => !f.startsWith('report.'));
-              const reports = (planFeatures[plan.slug] || []).filter((f) => f.startsWith('report.'));
+              const modules = (planFeatures[plan.slug] || []).filter(
+                (f) => !f.startsWith('report.') && !f.startsWith('setting.'),
+              );
+              const reports = (planFeatures[plan.slug] || []).filter(
+                (f) => f.startsWith('report.') && f !== 'report._none',
+              );
               const price = priceFor(plan.slug, plan);
               return (
                 <label
@@ -943,9 +947,23 @@ export default function TenantsPage() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('');
   const [planFilter, setPlanFilter] = useState<string>('');
+  const [planOptions, setPlanOptions] = useState<PlatformPlanMeta[]>([]);
   const [createOpen, setCreateOpen] = useState(false);
   const [selectedTenant, setSelectedTenant] = useState<Tenant | null>(null);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
+
+  useEffect(() => {
+    platformApi.plans
+      .get()
+      .then((res) => {
+        if (res.data.success && res.data.data?.planMeta) {
+          setPlanOptions(res.data.data.planMeta);
+        }
+      })
+      .catch(() => {
+        // Fallback to system tiers below
+      });
+  }, []);
 
   const fetchTenants = useCallback(async () => {
     setLoading(true);
@@ -1039,10 +1057,20 @@ export default function TenantsPage() {
         <div className="relative">
           <select value={planFilter} onChange={(e) => setPlanFilter(e.target.value)} className="appearance-none pl-3 pr-8 py-2 border border-slate-300 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500">
             <option value="">All plans</option>
-            <option value="FREE">Free</option>
-            <option value="STARTER">Starter</option>
-            <option value="PROFESSIONAL">Professional</option>
-            <option value="ENTERPRISE">Enterprise</option>
+            {planOptions.length > 0 ? (
+              planOptions.map((p) => (
+                <option key={p.slug} value={p.slug}>
+                  {p.name}{!p.isSystem ? ' (custom)' : ''}
+                </option>
+              ))
+            ) : (
+              <>
+                <option value="FREE">Free</option>
+                <option value="STARTER">Starter</option>
+                <option value="PROFESSIONAL">Professional</option>
+                <option value="ENTERPRISE">Enterprise</option>
+              </>
+            )}
           </select>
           <ChevronDown className="absolute right-2 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
         </div>

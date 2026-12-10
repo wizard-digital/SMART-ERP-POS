@@ -47,6 +47,9 @@ export function ProtectedRoute({
     }
 
     if ((!requiredRoles || requiredRoles.length === 0) && (!requiredPermissions || requiredPermissions.length === 0)) {
+        if (requiredFeature) {
+            return <FeatureGate feature={requiredFeature}>{children}</FeatureGate>;
+        }
         return <>{children}</>;
     }
 

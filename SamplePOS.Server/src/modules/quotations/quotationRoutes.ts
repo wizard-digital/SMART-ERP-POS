@@ -6,6 +6,7 @@
 import { Router } from 'express';
 import { quotationController } from './quotationController.js';
 import { authenticate } from '../../middleware/auth.js';
+import { requireFeature } from '../../middleware/requireFeature.js';
 import { requirePermission } from '../../rbac/middleware.js';
 import { pool as globalPool } from '../../db/pool.js';
 
@@ -16,6 +17,11 @@ router.use((req, res, next) => {
   req.pool = req.tenantPool || globalPool;
   next();
 });
+
+// Gate only quotation endpoints — never bare /api (would hijack downstream /api/* routers)
+const requireQuotations = requireFeature('quotations');
+router.use('/quotations', requireQuotations);
+router.use('/pos/quote', requireQuotations);
 
 // Standard quotation management (all routes require authentication)
 router.post('/quotations', authenticate, requirePermission('quotations.create'), quotationController.createQuotation);

@@ -138,6 +138,9 @@ function buildConfigFromTenant(tenant: {
 // GET /api/tenant/config — public, no auth required
 router.get('/config', (req: Request, res: Response) => {
   try {
+    // Always revalidate plan entitlements (ETag 304 supported, never served stale from intermediaries)
+    res.setHeader('Cache-Control', 'no-cache');
+
     // If tenant middleware resolved a DB tenant, use it
     if (req.tenant) {
       const config = buildConfigFromTenant(

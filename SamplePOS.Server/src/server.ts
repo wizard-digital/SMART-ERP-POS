@@ -468,7 +468,9 @@ app.use('/api/rbac', createRbacRoutes(pool));
 app.use('/api/import', importRoutes);
 
 // ── Quotations & Delivery (plan: STARTER+) ──────────────────
-app.use('/api', requireFeature('quotations'), quotationRoutes);
+// Note: requireFeature('quotations') is mounted inside quotationRoutes on /quotations and /pos/quote
+// so it does not intercept unrelated /api/* routers registered below.
+app.use('/api', quotationRoutes);
 app.use('/api/delivery', requireFeature('distribution'), deliveryRoutes);
 app.use('/api/delivery-notes', requireFeature('distribution'), deliveryNoteRoutes);
 
@@ -580,6 +582,20 @@ async function startServer() {
       });
     }
 
+    // Hydrate plan entitlement SSOT cache BEFORE accepting HTTP traffic so no
+    // early request can ever hit a cold cache on restart.
+    try {
+      const masterPool = connectionManager.getMasterPool();
+      const { hydratePlanFeatureCache } = await import('./modules/platform/planFeatureService.js');
+      await hydratePlanFeatureCache(masterPool);
+    } catch (planFeatErr) {
+      // Fail loud: cold FREE fallback would silently drift entitlements
+      logger.error('FATAL: plan entitlement cache hydrate failed — SSOT unavailable', {
+        error: planFeatErr instanceof Error ? planFeatErr.message : String(planFeatErr),
+      });
+      throw planFeatErr;
+    }
+
     // Start Express server
     const server = app.listen(PORT, () => {
       console.log('');
@@ -624,16 +640,6 @@ async function startServer() {
       (async () => {
         try {
           const masterPool = connectionManager.getMasterPool();
-          try {
-            const { hydratePlanFeatureCache } = await import('./modules/platform/planFeatureService.js');
-            await hydratePlanFeatureCache(masterPool);
-          } catch (planFeatErr) {
-            // Fail loud: cold FREE fallback would silently drift entitlements
-            logger.error('FATAL: plan entitlement cache hydrate failed — SSOT unavailable', {
-              error: planFeatErr instanceof Error ? planFeatErr.message : String(planFeatErr),
-            });
-            throw planFeatErr;
-          }
           const { rows } = await masterPool.query<{
             id: string;
             slug: string;

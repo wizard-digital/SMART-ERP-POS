@@ -8,7 +8,11 @@ import {
   type PlanFeatureMatrix,
   type PlatformPlanMeta,
 } from '../../services/platformApi';
-import { entitlementsForEditor, SYSTEM_BASE_TIERS } from '@shared/capabilities';
+import {
+  entitlementsForEditor,
+  SETTING_NONE_SENTINEL,
+  SYSTEM_BASE_TIERS,
+} from '@shared/capabilities';
 import { RefreshCw, AlertCircle, Save, Package, Plus, X } from 'lucide-react';
 
 type Tab = 'modules' | 'reports' | 'settings';
@@ -124,7 +128,15 @@ export default function PlansPage() {
     setError('');
     setOkMsg('');
     try {
-      const res = await platformApi.plans.updateFeatures(selectedSlug, [...draft]);
+      const payload = [...draft];
+      const hasAnySetting = payload.some((f) => f.startsWith('setting.'));
+      // When the admin explicitly cleared every setting toggle on a non-restaurant plan,
+      // send setting._none so normalizeEntitlementsForSave persists deny-all instead of
+      // reverting to all tier-default settings on reload.
+      if (!hasAnySetting && (matrix?.settingCatalog?.length ?? 0) > 0) {
+        payload.push(SETTING_NONE_SENTINEL);
+      }
+      const res = await platformApi.plans.updateFeatures(selectedSlug, payload);
       if (!res.data.success) {
         setError(res.data.error || 'Save failed');
         return;
@@ -346,10 +358,10 @@ function EntitlementTable({
   draft,
   onToggle,
   lockedId,
-  idKey = 'id',
+  idKey: _idKey = 'id',
   subtitleKey = 'description',
 }: {
-  groups: Map<string, Array<{ id: string; label: string; description?: string; path?: string }>>;
+  groups: Map<string, Array<{ id: string; label: string; description?: string; path?: string | null }>>;
   groupLabel: Record<string, string>;
   draft: Set<string>;
   onToggle: (id: string) => void;
