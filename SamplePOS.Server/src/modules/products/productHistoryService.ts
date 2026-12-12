@@ -3,12 +3,21 @@
 import Decimal from 'decimal.js';
 import type pg from 'pg';
 import { applyProductHistoryRunningBalances } from '../../../../shared/utils/productHistoryRunningBalance.js';
+import { resolveHistoryProfile } from '../../../../shared/inventory/historyProfileSsot.js';
+import { resolveTenantHistoryProfile } from '../inventory/historyProfileSettings.js';
 import { productHistoryRepository } from './productHistoryRepository.js';
 import * as productRepository from './productRepository.js';
+import { toUtcRange, BUSINESS_TIMEZONE } from '../../utils/dateRange.js';
 import type {
   ProductHistoryItem,
   ProductHistorySummary,
 } from '../../../../shared/zod/product-history.js';
+
+function toOptionalNum(v: unknown): number | undefined {
+  if (v == null || v === '') return undefined;
+  const n = typeof v === 'number' ? v : Number(v);
+  return Number.isFinite(n) ? n : undefined;
+}
 
 export interface HistoryServiceFilters {
   startDate?: string;
@@ -37,15 +46,23 @@ export const productHistoryService = {
       throw new Error(`Product ${productId} not found`);
     }
 
-    // Fetch all event types (filter by type later if provided)
+    const historyProfile = dbPool
+      ? await resolveTenantHistoryProfile(dbPool)
+      : resolveHistoryProfile('RETAIL');
+    const salesOn = historyProfile.salesVisible;
+    const purchasesOn = historyProfile.families.includes('purchases');
+    const profileAllowed = new Set<string>(historyProfile.productHistoryTypes);
+    if (!salesOn) profileAllowed.delete('SALE');
+    if (!purchasesOn) profileAllowed.delete('GOODS_RECEIPT');
+
+    // Fetch the FULL physical ledger (GR + SALE + stock_movements) without pre-filtering by
+    // historyProfile, filters.type, startDate, or endDate so running Balance, Avg Cost, and
+    // Current Valuation always reflect actual physical stock from genesis. Display masking
+    // (historyProfile + filters.type + date range) is applied AFTER balance computation.
     const [grRows, saleRows, moveRows] = await Promise.all([
-      productHistoryRepository.getGoodsReceiptEvents(productId, filters, dbPool),
-      productHistoryRepository.getSaleEvents(productId, filters, dbPool),
-      productHistoryRepository.getStockMovementEvents(
-        productId,
-        filters.type ? { ...filters, type: filters.type } : filters,
-        dbPool
-      ),
+      productHistoryRepository.getGoodsReceiptEvents(productId, {}, dbPool),
+      productHistoryRepository.getSaleEvents(productId, {}, dbPool),
+      productHistoryRepository.getStockMovementEvents(productId, {}, dbPool),
     ]);
 
     // Normalize records to ProductHistoryItem
@@ -56,8 +73,8 @@ export const productHistoryService = {
         eventDate: r.event_date,
         type: 'GOODS_RECEIPT',
         quantityChange: new Decimal(r.quantity_change || r.received_quantity || 0).toNumber(),
-        unitCost: r.unit_cost ?? undefined,
-        totalCost: r.total_cost ?? undefined,
+        unitCost: toOptionalNum(r.unit_cost),
+        totalCost: toOptionalNum(r.total_cost),
         batchNumber: r.batch_number ?? null,
         expiryDate: r.expiry_date ?? null,
         uomId: r.uom_id ?? undefined,
@@ -74,10 +91,10 @@ export const productHistoryService = {
           supplierId: r.supplier_id ?? undefined,
           supplierName: r.supplier_name ?? undefined,
           receivedByName: r.received_by_name ?? undefined,
-          orderedQuantity: r.ordered_quantity ?? undefined,
-          poUnitPrice: r.po_unit_price ?? undefined,
-          qtyVariance: r.qty_variance ?? undefined,
-          costVariance: r.cost_variance ?? undefined,
+          orderedQuantity: toOptionalNum(r.ordered_quantity),
+          poUnitPrice: toOptionalNum(r.po_unit_price),
+          qtyVariance: toOptionalNum(r.qty_variance),
+          costVariance: toOptionalNum(r.cost_variance),
           batchStatus: r.batch_status ?? undefined,
           batchRemainingQty: r.batch_remaining_qty != null ? new Decimal(r.batch_remaining_qty).toNumber() : undefined,
         },
@@ -89,9 +106,9 @@ export const productHistoryService = {
         eventDate: r.event_date,
         type: 'SALE',
         quantityChange: new Decimal(r.quantity_change || -r.quantity || 0).toNumber(),
-        unitPrice: r.unit_price ?? undefined,
-        lineTotal: r.line_total ?? undefined,
-        unitCost: r.cost_price ?? undefined,
+        unitPrice: toOptionalNum(r.unit_price),
+        lineTotal: toOptionalNum(r.line_total),
+        unitCost: toOptionalNum(r.cost_price),
         batchNumber: r.batch_number ?? null,
         expiryDate: r.expiry_date ?? null,
         uomId: r.uom_id ?? undefined,
@@ -106,9 +123,9 @@ export const productHistoryService = {
           customerName: r.customer_name ?? undefined,
           soldByName: r.sold_by_name ?? undefined,
           paymentMethod: r.payment_method ?? undefined,
-          paymentReceived: r.payment_received ?? undefined,
-          changeAmount: r.change_amount ?? undefined,
-          totalAmount: r.total_amount ?? undefined,
+          paymentReceived: toOptionalNum(r.payment_received),
+          changeAmount: toOptionalNum(r.change_amount),
+          totalAmount: toOptionalNum(r.total_amount),
           batchStatus: r.batch_status ?? undefined,
           batchRemainingQty: r.batch_remaining_qty != null ? new Decimal(r.batch_remaining_qty).toNumber() : undefined,
         },
@@ -120,6 +137,7 @@ export const productHistoryService = {
         eventDate: r.event_date,
         type: r.type,
         quantityChange: new Decimal(r.quantity_change || r.quantity || 0).toNumber(),
+        unitCost: toOptionalNum(r.unit_cost),
         batchNumber: r.batch_number ?? null,
         expiryDate: r.expiry_date ?? null,
         uomId: r.uom_id ?? undefined,
@@ -135,18 +153,34 @@ export const productHistoryService = {
       } as unknown as ProductHistoryItem);
     }
 
-    // Optional type filter applied across all events
-    const filtered = filters.type ? normalized.filter((x) => x.type === filters.type) : normalized;
+    // Sort full physical ledger desc by date (UI newest-first). Balances use original-index
+    // SSOT — never date|type|qty keys (collides on multi-line same-second sales).
+    normalized.sort((a, b) => new Date(b.eventDate).getTime() - new Date(a.eventDate).getTime());
 
-    // Sort desc by date (UI newest-first). Balances use original-index SSOT —
-    // never date|type|qty keys (collides on multi-line same-second sales).
-    filtered.sort((a, b) => new Date(b.eventDate).getTime() - new Date(a.eventDate).getTime());
-
-    const balanced = applyProductHistoryRunningBalances(filtered, {
+    // Compute running balances & current valuation over the FULL physical ledger BEFORE
+    // applying display masks (historyProfile / type / startDate / endDate) so masked views
+    // never distort Balance, Avg Cost, or Current Valuation.
+    const balanced = applyProductHistoryRunningBalances(normalized, {
       fallbackUnitCost:
         product.costPrice != null ? Number(product.costPrice) : undefined,
     });
-    const withBalanceDesc = balanced.items as ProductHistoryItem[];
+    const fullWithBalanceDesc = balanced.items as ProductHistoryItem[];
+    let withBalanceDesc = fullWithBalanceDesc.filter((x) => profileAllowed.has(String(x.type)));
+    if (filters.type) {
+      withBalanceDesc = withBalanceDesc.filter((x) => x.type === filters.type);
+    }
+    if (filters.startDate) {
+      const startMs = new Date(
+        toUtcRange(filters.startDate, filters.startDate, BUSINESS_TIMEZONE).startUtc,
+      ).getTime();
+      withBalanceDesc = withBalanceDesc.filter((x) => new Date(x.eventDate).getTime() >= startMs);
+    }
+    if (filters.endDate) {
+      const endMs = new Date(
+        toUtcRange(filters.endDate, filters.endDate, BUSINESS_TIMEZONE).endUtc,
+      ).getTime();
+      withBalanceDesc = withBalanceDesc.filter((x) => new Date(x.eventDate).getTime() < endMs);
+    }
     const summary: ProductHistorySummary = balanced.summary;
 
     const total = withBalanceDesc.length;

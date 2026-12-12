@@ -47,16 +47,40 @@ export function recalcPosCartLineFields(input: PosCartLineRecalcInput): {
     subtotal = gross.minus(discount.amount).toNumber();
   }
 
+  const costTotal = new Decimal(quantity).times(input.costPrice);
+  const netRevenue = new Decimal(subtotal);
   const marginPct =
-    unitPrice > 0 && input.costPrice > 0
-      ? new Decimal(unitPrice)
-          .minus(input.costPrice)
-          .dividedBy(unitPrice)
-          .times(100)
-          .toNumber()
+    input.costPrice > 0 && quantity > 0
+      ? netRevenue.greaterThan(0)
+        ? netRevenue.minus(costTotal).dividedBy(netRevenue).times(100).toNumber()
+        : -100
       : 0;
 
   return { quantity, unitPrice, subtotal, marginPct, discount };
+}
+
+/**
+ * Revenue-weighted cart margin % across all lines (accounting for line & cart discounts).
+ * Never averages raw line percentages (which distorts margin when line subtotals differ).
+ */
+export function computePosCartMarginPct(
+  items: ReadonlyArray<{ quantity: number; costPrice: number; subtotal: number }>,
+  subtotalAfterDiscount: number,
+): number {
+  if (items.length === 0) return 0;
+  const revenue = new Decimal(subtotalAfterDiscount);
+  if (revenue.lessThanOrEqualTo(0)) return 0;
+
+  let totalCost = new Decimal(0);
+  let hasCostedItem = false;
+  for (const item of items) {
+    if (item.costPrice > 0 && item.quantity > 0) {
+      hasCostedItem = true;
+      totalCost = totalCost.plus(new Decimal(item.costPrice).times(item.quantity));
+    }
+  }
+  if (!hasCostedItem) return 0;
+  return revenue.minus(totalCost).dividedBy(revenue).times(100).toNumber();
 }
 
 export function isPosAtCostLine(

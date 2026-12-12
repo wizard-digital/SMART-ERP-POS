@@ -12,7 +12,11 @@ export const ProductHistoryTypeEnum = z.enum([
   'TRANSFER_OUT',
   'RETURN',
   'DAMAGE',
-  'EXPIRY'
+  'EXPIRY',
+  'OPENING_BALANCE',
+  'GOODS_ISSUE',
+  'GOODS_ISSUE_REVERSAL',
+  'SUPPLIER_RETURN',
 ]);
 
 export const ProductHistoryReferenceSchema = z.object({

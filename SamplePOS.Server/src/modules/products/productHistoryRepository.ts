@@ -21,7 +21,8 @@ const BASE_QTY_DP = 4;
 export const productHistoryRepository = {
   async getGoodsReceiptEvents(productId: string, filters?: HistoryFilters, dbPool?: pg.Pool) {
     const pool = dbPool || globalPool;
-    const where: string[] = ['gri.product_id = $1'];
+    // Only COMPLETED goods receipts affect inventory & cost layers; DRAFT/CANCELLED have no stock impact.
+    const where: string[] = ['gri.product_id = $1', `gr.status = 'COMPLETED'`];
     const params: unknown[] = [productId];
     let i = 2;
 
@@ -257,6 +258,7 @@ export const productHistoryRepository = {
           )::numeric,
           ${BASE_QTY_DP}
         ) AS quantity_change,
+        ROUND(sm.unit_cost::numeric, 2) AS unit_cost,
         b.batch_number,
         b.expiry_date,
         sm.id AS movement_id,

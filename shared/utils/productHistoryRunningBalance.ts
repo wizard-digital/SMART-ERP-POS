@@ -9,9 +9,9 @@
 export type HistoryBalanceInput = {
   eventDate: string;
   quantityChange: number;
-  unitCost?: number | null;
-  totalCost?: number | null;
-  lineTotal?: number | null;
+  unitCost?: number | string | null;
+  totalCost?: number | string | null;
+  lineTotal?: number | string | null;
 };
 
 export type HistoryBalanceFields = {
@@ -31,8 +31,18 @@ export type HistorySummaryTotals = {
   lastMovementDate: string | undefined;
 };
 
-function toNum(v: number | null | undefined): number {
-  return typeof v === 'number' && Number.isFinite(v) ? v : 0;
+function toFiniteOpt(v: number | string | null | undefined): number | null {
+  if (v == null || v === '') return null;
+  const n = typeof v === 'number' ? v : Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+function round2(n: number): number {
+  return Math.round((n + Number.EPSILON) * 100) / 100;
+}
+
+function toNum(v: number | string | null | undefined): number {
+  return toFiniteOpt(v) ?? 0;
 }
 
 /**
@@ -64,10 +74,12 @@ export function applyProductHistoryRunningBalances<T extends HistoryBalanceInput
     runningQty += qtyChange;
 
     if (qtyChange > 0) {
+      const explicitTotal = toFiniteOpt(item.totalCost);
+      const unitCost = toFiniteOpt(item.unitCost);
       const addedCost =
-        item.totalCost != null && Number.isFinite(item.totalCost)
-          ? Number(item.totalCost)
-          : qtyChange * (item.unitCost != null ? Number(item.unitCost) : fallbackUnitCost);
+        explicitTotal != null
+          ? explicitTotal
+          : qtyChange * (unitCost != null ? unitCost : fallbackUnitCost);
       totalCostAccumulated += addedCost;
     } else if (qtyChange < 0) {
       const qtyBefore = runningQty - qtyChange;
@@ -78,8 +90,8 @@ export function applyProductHistoryRunningBalances<T extends HistoryBalanceInput
     const averageCost = runningQty > 0 ? totalCostAccumulated / runningQty : 0;
     balanceByOriginalIndex.set(originalIndex, {
       runningQuantity: runningQty,
-      runningValuation: totalCostAccumulated,
-      averageCost,
+      runningValuation: round2(totalCostAccumulated),
+      averageCost: round2(averageCost),
     });
   }
 
@@ -98,16 +110,16 @@ export function applyProductHistoryRunningBalances<T extends HistoryBalanceInput
     netQuantityChange += qty;
     if (qty > 0) {
       totalInQuantity += qty;
+      const explicitTotal = toFiniteOpt(item.totalCost);
+      const unitCost = toFiniteOpt(item.unitCost);
       totalInValue +=
-        item.totalCost != null && Number.isFinite(item.totalCost)
-          ? Number(item.totalCost)
-          : 0;
+        explicitTotal != null
+          ? explicitTotal
+          : qty * (unitCost != null ? unitCost : fallbackUnitCost);
     } else if (qty < 0) {
       totalOutQuantity += Math.abs(qty);
-      totalOutValue +=
-        item.lineTotal != null && Number.isFinite(item.lineTotal)
-          ? Number(item.lineTotal)
-          : 0;
+      const explicitLineTotal = toFiniteOpt(item.lineTotal);
+      totalOutValue += explicitLineTotal != null ? explicitLineTotal : 0;
     }
   }
 
@@ -125,9 +137,9 @@ export function applyProductHistoryRunningBalances<T extends HistoryBalanceInput
       totalInQuantity,
       totalOutQuantity,
       netQuantityChange,
-      totalInValue,
-      totalOutValue,
-      currentValuation: lastBal?.runningValuation,
+      totalInValue: round2(totalInValue),
+      totalOutValue: round2(totalOutValue),
+      currentValuation: lastBal != null ? round2(lastBal.runningValuation) : undefined,
     },
   };
 }

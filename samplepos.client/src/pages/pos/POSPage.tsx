@@ -54,6 +54,7 @@ import {
   scaleEngineBasePriceToSellingUom,
 } from '../../utils/posCartUom';
 import {
+  computePosCartMarginPct,
   getPosLineMinUnitPrice,
   isPosLineBlockedByCatalogCost,
   recalcPosCartLineFields,
@@ -1832,15 +1833,20 @@ export default function POSPage() {
           return prev;
         }
 
+        const nextDiscount = {
+          type: discount.type,
+          value: discount.value,
+          amount: discountAmount,
+          reason: discount.reason,
+        };
         updated[lineIdx] = {
           ...item,
-          discount: {
-            type: discount.type,
-            value: discount.value,
-            amount: discountAmount,
-            reason: discount.reason,
-          },
-          subtotal: new Decimal(item.subtotal).minus(discountAmount).toNumber(),
+          ...recalcPosCartLineFields({
+            quantity: item.quantity,
+            unitPrice: item.unitPrice,
+            costPrice: item.costPrice,
+            discount: nextDiscount,
+          }),
         };
         return updated;
       });
@@ -1941,12 +1947,14 @@ export default function POSPage() {
         const updated = [...prev];
         const item = updated[itemIndex];
         if (item.discount) {
-          // Restore original subtotal
-          const originalSubtotal = new Decimal(item.quantity).times(item.unitPrice).toNumber();
           updated[itemIndex] = {
             ...item,
-            discount: undefined,
-            subtotal: originalSubtotal,
+            ...recalcPosCartLineFields({
+              quantity: item.quantity,
+              unitPrice: item.unitPrice,
+              costPrice: item.costPrice,
+              discount: undefined,
+            }),
           };
         }
         return updated;
@@ -2327,37 +2335,41 @@ export default function POSPage() {
           : item.productId!;
         const productType = isServiceItem ? 'service' : item.productType || 'inventory';
 
+        const unitPrice = Number(item.unitPrice);
+        const costPrice = item.unitCost ? Number(item.unitCost) : 0;
+        const quantity = Number(item.quantity);
+        const discount =
+          item.discountAmount && Number(item.discountAmount) > 0
+            ? {
+                type: 'FIXED_AMOUNT' as DiscountType,
+                value: Number(item.discountAmount),
+                amount: Number(item.discountAmount),
+                reason: 'From quotation',
+              }
+            : undefined;
+        const recalc = recalcPosCartLineFields({
+          quantity,
+          unitPrice,
+          costPrice,
+          discount,
+        });
+
         return {
           id: itemId,
           name: item.description,
           sku: item.sku || '',
-          unitPrice: Number(item.unitPrice),
-          costPrice: item.unitCost ? Number(item.unitCost) : 0,
-          quantity: Number(item.quantity),
+          unitPrice: recalc.unitPrice,
+          costPrice,
+          quantity: recalc.quantity,
           // Pre-tax line amount (NOT lineTotal — that includes tax and would double-count)
-          subtotal: Number(
-            item.subtotal != null
-              ? item.subtotal
-              : new Decimal(item.quantity)
-                  .times(item.unitPrice)
-                  .minus(item.discountAmount || 0)
-                  .toNumber(),
-          ),
+          subtotal: Number(item.subtotal != null ? item.subtotal : recalc.subtotal),
           isTaxable: item.isTaxable,
           taxRate: item.taxRate ?? 0,
           uom: item.uomName || 'unit',
           selectedUomId: item.uomId || undefined, // Convert null to undefined for Zod validation
           productType: productType as LineItem['productType'],
-          marginPct: 0,
-          discount:
-            item.discountAmount && Number(item.discountAmount) > 0
-              ? {
-                  type: 'FIXED_AMOUNT' as DiscountType,
-                  value: Number(item.discountAmount),
-                  amount: Number(item.discountAmount),
-                  reason: 'From quotation',
-                }
-              : undefined,
+          marginPct: recalc.marginPct,
+          discount: recalc.discount,
         };
       });
 
@@ -2586,9 +2598,7 @@ export default function POSPage() {
   // Price-mode SSOT = system_settings.tax_inclusive only (never infer from tax defs).
   const taxInclusivePricing = taxPreviewCtx.taxInclusive === true;
   const grandTotal = saleChargeTotal(subtotalAfterDiscount, tax, taxInclusivePricing);
-  const avgMargin = items.length
-    ? items.reduce((sum, i) => new Decimal(sum).plus(i.marginPct).toNumber(), 0) / items.length
-    : 0;
+  const avgMargin = computePosCartMarginPct(items, subtotalAfterDiscount);
 
   // Handler to add a service/non-inventory item to the cart
   const handleAddServiceItem = useCallback((serviceItem: LineItem) => {

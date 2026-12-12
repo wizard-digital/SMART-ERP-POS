@@ -1,0 +1,53 @@
+{
+  "timestamp": "2026-12-12T21:57:57.309Z",
+  "allPassed": true,
+  "passed": 9,
+  "total": 9,
+  "gates": [
+    {
+      "gate": "PG1_DRAFT_CANCELLED_GR_EXCLUDED",
+      "pass": true,
+      "detail": "returned 2 COMPLETED GRs (GR-E2E-2-1797112669398, GR-E2E-1-1797112669398); DRAFT/CANCELLED excluded"
+    },
+    {
+      "gate": "PG2_PG_NUMERIC_STRINGS_PARSED",
+      "pass": true,
+      "detail": "totalIn=4 (112000), totalOut=2 (84000), net=2"
+    },
+    {
+      "gate": "PG3_PURCHASES_TAB_FULL_LEDGER_VALUATION",
+      "pass": true,
+      "detail": "Dec GR row: bal=3 avg=27333.33 val=82000.00; summary currentValuation=54666.67, totalOut=2"
+    },
+    {
+      "gate": "PG4_DATE_FILTER_PRESERVES_OPENING_BALANCE",
+      "pass": true,
+      "detail": "Dec-only returned 1 visible row(s) (saleVisible=false); Dec 3 GR bal=3 (val=82000.00), summary currentValuation=54666.67"
+    },
+    {
+      "gate": "PG5_STOCK_MOVEMENT_UNIT_COST_USED",
+      "pass": true,
+      "detail": "ADJUSTMENT_IN unitCost=26000, runningValuation=26000 (product master cost_price=99999 was NOT used)"
+    },
+    {
+      "gate": "UI1_POS_SINGLE_ITEM_FEFO_MARGIN",
+      "pass": true,
+      "detail": "Bonjela added (42,000 / cost 28,000) -> Avg Margin: 33.3%"
+    },
+    {
+      "gate": "UI2_POS_WEIGHTED_AVG_MARGIN",
+      "pass": true,
+      "detail": "2 items (42k @ 33.3% + 1M @ 5.0%) -> rendered Avg Margin: 6.1% (expected 6.1%, NOT unweighted 19.2%)"
+    },
+    {
+      "gate": "UI3_POS_LINE_DISCOUNT_UPDATES_MARGIN",
+      "pass": true,
+      "detail": "After 14,000 line discount on Bonjela -> row contains 0.0% (Bonjela cool mint gel 15g Margin: 0.0% pc − + per pc UGX 42,000 UGX 28,000(-UGX 14,000) ✕% ×), Avg Margin: 4.9%"
+    },
+    {
+      "gate": "UI4_PRODUCT_HISTORY_PURCHASES_TAB_RENDER",
+      "pass": true,
+      "detail": "Purchases tab modal: Total IN=112,000 (true), Total OUT=84,000 (true), Current Valuation snippet=[Current Valuation UGX 54,666.67 Received Batch: BATCH-20261203-008 2026-12-03] (true), Dec GR Balance=3 (true), no UGX 0 (true), no DRAFT/CANCELLED (true)"
+    }
+  ]
+}

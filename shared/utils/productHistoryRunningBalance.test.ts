@@ -48,4 +48,23 @@ describe('applyProductHistoryRunningBalances', () => {
     expect(new Set(qtys).size).toBe(3);
     expect(qtys).toEqual([8, 6, 10]);
   });
+
+  it('computes totalInValue from unitCost when totalCost is omitted (Bonjela Purchases tab)', () => {
+    const { items, summary } = applyProductHistoryRunningBalances([
+      { eventDate: '2026-12-05T10:00:00.000Z', quantityChange: -1, lineTotal: 42000, unitCost: 28000 },
+      { eventDate: '2026-12-03T13:38:14.000Z', quantityChange: 2, unitCost: 28000 },
+      { eventDate: '2026-10-01T10:00:00.000Z', quantityChange: -1, lineTotal: 42000, unitCost: 30000 },
+      { eventDate: '2026-09-21T16:38:25.000Z', quantityChange: 1, unitCost: 30000 },
+    ]);
+
+    expect(summary.totalInQuantity).toBe(3);
+    expect(summary.totalInValue).toBe(86000);
+    expect(summary.totalOutQuantity).toBe(2);
+    expect(summary.netQuantityChange).toBe(1);
+    expect(summary.currentValuation).toBe(28000);
+    // Newest event (2026-12-05 sale): 1 pc left @ 28,000
+    expect(items[0].runningQuantity).toBe(1);
+    expect(items[0].averageCost).toBe(28000);
+    expect(items[0].runningValuation).toBe(28000);
+  });
 });

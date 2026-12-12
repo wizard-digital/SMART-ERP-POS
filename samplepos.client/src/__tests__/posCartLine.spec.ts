@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  computePosCartMarginPct,
   getPosLineMinUnitPrice,
   isPosLineBlockedByCatalogCost,
   isPosLineRevenueBelowCatalogCost,
@@ -75,5 +76,43 @@ describe('posCartLine', () => {
         costPrice: 1000,
       }),
     ).toBe(true);
+  });
+
+  it('computes line marginPct from net revenue after line discount (not gross unitPrice)', () => {
+    const atBreakEven = recalcPosCartLineFields({
+      quantity: 1,
+      unitPrice: 42000,
+      costPrice: 28000,
+      discount: { type: 'FIXED_AMOUNT', value: 14000, amount: 14000, reason: 'promo' },
+    });
+    expect(atBreakEven.subtotal).toBe(28000);
+    expect(atBreakEven.marginPct).toBeCloseTo(0, 4);
+
+    const noDiscount = recalcPosCartLineFields({
+      quantity: 1,
+      unitPrice: 42000,
+      costPrice: 28000,
+    });
+    expect(noDiscount.marginPct).toBeCloseTo(33.3333, 3);
+  });
+
+  it('computes revenue-weighted cart margin (never unweighted average of percentages)', () => {
+    // 1,000,000 @ 5% margin (cost 950,000) + 1,000 @ 90% margin (cost 100)
+    // True margin = (1,001,000 - 950,100) / 1,001,000 = 5.0849% (NOT (5+90)/2 = 47.5%)
+    const weighted = computePosCartMarginPct(
+      [
+        { quantity: 1, costPrice: 950000, subtotal: 1000000 },
+        { quantity: 1, costPrice: 100, subtotal: 1000 },
+      ],
+      1001000,
+    );
+    expect(weighted).toBeCloseTo(5.0849, 3);
+
+    // Cart discount lowers net revenue and cart margin: 42,000 - 2,000 = 40,000 vs cost 28,000 -> 30.0%
+    const withCartDiscount = computePosCartMarginPct(
+      [{ quantity: 1, costPrice: 28000, subtotal: 42000 }],
+      40000,
+    );
+    expect(withCartDiscount).toBeCloseTo(30.0, 4);
   });
 });
