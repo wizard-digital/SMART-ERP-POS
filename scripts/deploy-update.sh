@@ -161,14 +161,52 @@ docker compose -f docker-compose.deploy.yml build backend
 echo ">>> Building frontend..."
 docker compose -f docker-compose.deploy.yml build frontend
 
-# Web Push keys must live on the host .env (container FS is ephemeral).
-# Production never auto-generates inside Node — rotating keys would invalidate every phone.
-echo ">>> Ensuring VAPID keys persist in /opt/smarterp/.env..."
+# Host .env is durable; container FS is ephemeral.
 ENV_FILE="/opt/smarterp/.env"
 if [ ! -f "$ENV_FILE" ]; then
-  echo ">>> FATAL: $ENV_FILE not found — cannot configure OS push"
+  echo ">>> FATAL: $ENV_FILE not found — cannot configure production secrets"
   exit 1
 fi
+
+# Partner-transfer (.sptx) wrap secret — seals Ed25519 signing keys at rest.
+# Generate once; never rotate casually (existing sealed private keys become unreadable).
+echo ">>> Ensuring SPTX_KEY_ENCRYPTION_SECRET persists in /opt/smarterp/.env..."
+SPTX_PRESENT=$(grep -E '^SPTX_KEY_ENCRYPTION_SECRET=.+' "$ENV_FILE" | grep -vE '^SPTX_KEY_ENCRYPTION_SECRET=\s*$' || true)
+SPTX_VALUE="${SPTX_PRESENT#SPTX_KEY_ENCRYPTION_SECRET=}"
+SPTX_VALUE=$(printf '%s' "$SPTX_VALUE" | tr -d '\r' | sed 's/^"//;s/"$//')
+if [ "${#SPTX_VALUE}" -ge 32 ]; then
+  echo ">>> SPTX_KEY_ENCRYPTION_SECRET already present in host .env"
+else
+  echo ">>> Generating host-persisted SPTX_KEY_ENCRYPTION_SECRET (once)"
+  SPTX_NEW=$(openssl rand -hex 32)
+  if [ "${#SPTX_NEW}" -lt 32 ]; then
+    echo ">>> FATAL: openssl rand -hex 32 failed"
+    exit 1
+  fi
+  # Replace empty/short line or append.
+  if grep -qE '^SPTX_KEY_ENCRYPTION_SECRET=' "$ENV_FILE"; then
+    tmp_env=$(mktemp)
+    awk -v v="$SPTX_NEW" '
+      BEGIN { done=0 }
+      /^SPTX_KEY_ENCRYPTION_SECRET=/ {
+        print "SPTX_KEY_ENCRYPTION_SECRET=" v
+        done=1
+        next
+      }
+      { print }
+      END { if (!done) print "SPTX_KEY_ENCRYPTION_SECRET=" v }
+    ' "$ENV_FILE" >"$tmp_env"
+    cat "$tmp_env" >"$ENV_FILE"
+    rm -f "$tmp_env"
+  else
+    printf '\n# Partner transfer (.sptx) signing-key wrap — do not rotate casually\nSPTX_KEY_ENCRYPTION_SECRET=%s\n' "$SPTX_NEW" >>"$ENV_FILE"
+  fi
+  chmod 600 "$ENV_FILE" 2>/dev/null || true
+  echo ">>> SPTX_KEY_ENCRYPTION_SECRET written to host .env"
+fi
+
+# Web Push keys — production never auto-generates inside Node (rotating invalidates every phone).
+echo ">>> Ensuring VAPID keys persist in /opt/smarterp/.env..."
 VAPID_PUB_PRESENT=$(grep -E '^VAPID_PUBLIC_KEY=.+' "$ENV_FILE" | grep -vE '^VAPID_PUBLIC_KEY=\s*$' || true)
 VAPID_PRIV_PRESENT=$(grep -E '^VAPID_PRIVATE_KEY=.+' "$ENV_FILE" | grep -vE '^VAPID_PRIVATE_KEY=\s*$' || true)
 if [ -n "$VAPID_PUB_PRESENT" ] && [ -n "$VAPID_PRIV_PRESENT" ]; then

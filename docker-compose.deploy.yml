@@ -89,6 +89,9 @@ services:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?Set JWT_REFRESH_SECRET in .env}
+      # Seals Ed25519 partner-transfer (.sptx) signing keys at rest. Must be stable —
+      # rotating it makes existing sealed private keys unreadable.
+      SPTX_KEY_ENCRYPTION_SECRET: ${SPTX_KEY_ENCRYPTION_SECRET:?Set SPTX_KEY_ENCRYPTION_SECRET (>=32 chars) in .env}
       AR_GOVERNANCE_MODE: ${AR_GOVERNANCE_MODE:-warn}
       VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
       VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
