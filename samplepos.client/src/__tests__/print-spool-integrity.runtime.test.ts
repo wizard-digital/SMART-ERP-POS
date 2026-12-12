@@ -43,10 +43,20 @@ function installMemoryLocalStorage() {
   return store;
 }
 
-const printKitchenTicket = vi.fn(async () => undefined);
-const printRestaurantBill = vi.fn(async () => undefined);
-const updateStatus = vi.fn(async () => ({ data: { success: true } }));
-const listPending = vi.fn(async () => ({ data: { data: [] as unknown[] } }));
+const printKitchenTicket = vi.fn(async (...args: unknown[]): Promise<void> => {
+  void args;
+});
+const printRestaurantBill = vi.fn(async (...args: unknown[]): Promise<void> => {
+  void args;
+});
+const updateStatus = vi.fn(async (...args: unknown[]) => {
+  void args;
+  return { data: { success: true } };
+});
+const listPending = vi.fn(async (...args: unknown[]) => {
+  void args;
+  return { data: { data: [] as unknown[] } };
+});
 
 vi.mock('../lib/printRestaurant', () => ({
   printKitchenTicket: (...args: unknown[]) => printKitchenTicket(...args),
@@ -248,7 +258,9 @@ describe('RUNTIME — dispatcher marks PRINTED only after delivery resolves', ()
     const flushed = await flushPendingPrintJobs({ online: false });
     expect(flushed.delivered).toBe(1);
     expect(printKitchenTicket).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(printKitchenTicket).mock.calls[0][0].kotNumber || true).toBeTruthy();
+    expect(
+      (vi.mocked(printKitchenTicket).mock.calls[0][0] as { kotNumber?: string }).kotNumber || true,
+    ).toBeTruthy();
   });
 
   it('STEP normalize preserves createdAt for flush decisions', () => {

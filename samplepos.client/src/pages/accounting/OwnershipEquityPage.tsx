@@ -31,8 +31,9 @@ type Register = {
 
 const tabs = ['Holders', 'Holdings', 'History', 'Issues', 'Transfers', 'Dividends', 'Loans'] as const;
 
-function unwrap<T>(payload: { data?: { data?: T } }): T {
-  return (payload.data?.data ?? payload.data) as T;
+function unwrap<T>(payload: { data?: unknown }): T {
+  const body = payload.data as { data?: T } | undefined;
+  return (body?.data ?? body) as T;
 }
 
 export default function OwnershipEquityPage() {

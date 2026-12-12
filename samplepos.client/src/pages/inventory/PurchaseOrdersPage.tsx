@@ -185,6 +185,7 @@ interface POItemRow {
   ordered_quantity?: number | string;
   unitCost?: number | string;
   unit_price?: number | string;
+  lineTotal?: number | string;
   receivedQuantity?: number | string;
   received_quantity?: number | string;
   gross_received_quantity?: number | string;

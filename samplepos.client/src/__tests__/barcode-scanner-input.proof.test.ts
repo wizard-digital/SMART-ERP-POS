@@ -13,6 +13,11 @@ import {
 
 const results: string[] = [];
 
+/** Test double: the hook only reads tagName / isContentEditable / getAttribute. */
+function fakeTarget(o: Record<string, unknown>): EventTarget {
+  return o as unknown as EventTarget;
+}
+
 function pass(label: string) {
   results.push(`- PASS ${label}`);
 }
@@ -24,32 +29,32 @@ describe('PROOF: barcode scanner vs physical keyboard (behavioral)', () => {
 
   it('does not capture keydown when a text/search input is focused', () => {
     expect(
-      shouldCaptureBarcodeKeydownGlobally({
+      shouldCaptureBarcodeKeydownGlobally(fakeTarget({
         tagName: 'INPUT',
         getAttribute: (name: string) => (name === 'type' ? 'text' : null),
-      }),
+      })),
     ).toBe(false);
     expect(
-      shouldCaptureBarcodeKeydownGlobally({
+      shouldCaptureBarcodeKeydownGlobally(fakeTarget({
         tagName: 'INPUT',
         getAttribute: (name: string) => (name === 'type' ? 'search' : null),
-      }),
+      })),
     ).toBe(false);
     pass('focused text/search input — wedge hook skipped (typing allowed)');
   });
 
   it('does not capture keydown for textarea, select, or contenteditable', () => {
-    expect(shouldCaptureBarcodeKeydownGlobally({ tagName: 'TEXTAREA' })).toBe(false);
-    expect(shouldCaptureBarcodeKeydownGlobally({ tagName: 'SELECT' })).toBe(false);
+    expect(shouldCaptureBarcodeKeydownGlobally(fakeTarget({ tagName: 'TEXTAREA' }))).toBe(false);
+    expect(shouldCaptureBarcodeKeydownGlobally(fakeTarget({ tagName: 'SELECT' }))).toBe(false);
     expect(
-      shouldCaptureBarcodeKeydownGlobally({ tagName: 'DIV', isContentEditable: true }),
+      shouldCaptureBarcodeKeydownGlobally(fakeTarget({ tagName: 'DIV', isContentEditable: true })),
     ).toBe(false);
     pass('other editable fields — wedge hook skipped');
   });
 
   it('captures wedge globally when focus is outside fields', () => {
-    expect(shouldCaptureBarcodeKeydownGlobally({ tagName: 'BUTTON' })).toBe(true);
-    expect(shouldCaptureBarcodeKeydownGlobally({ tagName: 'BODY' })).toBe(true);
+    expect(shouldCaptureBarcodeKeydownGlobally(fakeTarget({ tagName: 'BUTTON' }))).toBe(true);
+    expect(shouldCaptureBarcodeKeydownGlobally(fakeTarget({ tagName: 'BODY' }))).toBe(true);
     expect(shouldCaptureBarcodeKeydownGlobally(null)).toBe(true);
     pass('unfocused floor — global wedge capture active');
   });

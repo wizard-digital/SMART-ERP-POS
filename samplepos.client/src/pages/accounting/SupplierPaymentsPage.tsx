@@ -1711,8 +1711,8 @@ const SupplierPaymentsPage: React.FC = () => {
                                                     status: bill.status,
                                                     documentType: bill.documentType,
                                                     invoiceNumber: bill.invoiceNumber,
-                                                    amountPaid: bill.amountPaid,
-                                                    creditsApplied: bill.creditsApplied,
+                                                    amountPaid: bill.amountPaid?.toString(),
+                                                    creditsApplied: bill.creditsApplied?.toString(),
                                                 }) && (
                                                     <Button
                                                         variant="outline"

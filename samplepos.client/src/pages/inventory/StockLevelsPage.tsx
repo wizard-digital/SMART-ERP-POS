@@ -193,7 +193,7 @@ export default function StockLevelsPage() {
 
   // Extract stock levels from API response
   const stockLevels = useMemo(
-    () => unwrapStockLevelRows(rawStockData) as StockLevelItem[],
+    () => unwrapStockLevelRows(rawStockData) as unknown as StockLevelItem[],
     [rawStockData],
   );
 

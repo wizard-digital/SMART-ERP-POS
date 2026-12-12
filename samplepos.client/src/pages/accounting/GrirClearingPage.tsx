@@ -321,17 +321,17 @@ export default function GrirClearingPage() {
   const ledgerBalance = residualsData?.trueGlBalance ?? balance.trueGlBalance ?? 0;
 
   const searchItems: GrirOpenItem[] = useMemo(
-    () => (Array.isArray(searchResults) ? searchResults : []),
+    () => (Array.isArray(searchResults) ? (searchResults as GrirOpenItem[]) : []),
     [searchResults]
   );
 
   const candidates: MatchCandidate[] = useMemo(
-    () => (Array.isArray(candidatesData) ? candidatesData : []),
+    () => (Array.isArray(candidatesData) ? (candidatesData as MatchCandidate[]) : []),
     [candidatesData]
   );
 
   const grItems: GrItemDetail[] = useMemo(
-    () => (Array.isArray(grItemsData) ? grItemsData : []),
+    () => (Array.isArray(grItemsData) ? (grItemsData as GrItemDetail[]) : []),
     [grItemsData]
   );
 
@@ -1072,7 +1072,7 @@ export default function GrirClearingPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
-              {history.map((h: Record<string, unknown>, idx: number) => (
+              {(history as Record<string, unknown>[]).map((h, idx) => (
                 <tr key={idx} className="hover:bg-gray-50">
                   <td className="px-4 py-2">{fmtDate(h.matchedAt as string | null)}</td>
                   <td className="px-4 py-2 text-right">{fmtDecimal(h.poAmount as number | null)}</td>

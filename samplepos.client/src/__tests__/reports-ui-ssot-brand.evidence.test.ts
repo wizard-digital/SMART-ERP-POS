@@ -11,8 +11,6 @@ import { readFileSync, writeFileSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 
 const repoRoot = path.resolve(__dirname, '../../..');
-const clientSrc = path.join(repoRoot, 'samplepos.client/src');
-
 type Gate = { id: string; ok: boolean; detail: string; evidence?: string };
 const gates: Gate[] = [];
 

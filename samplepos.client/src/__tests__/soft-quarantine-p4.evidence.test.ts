@@ -65,7 +65,6 @@ describe('EVIDENCE — Soft quarantine P4 (auto-dispose after aging)', () => {
     );
     const routes = read('SamplePOS.Server/src/modules/loss-quarantine/lossQuarantineRoutes.ts');
     const jobs = read('SamplePOS.Server/src/services/expiryAutomationJobs.ts');
-    const server = read('SamplePOS.Server/src/server.ts');
     const settingsRepo = read(
       'SamplePOS.Server/src/modules/system-settings/systemSettingsRepository.ts',
     );

@@ -138,7 +138,7 @@ describe('FREE table ghost KOT — layered evidence', () => {
       startedGen: 5,
       paintGen: 5,
       cached: paidGhost,
-      incoming: { order: null, siblingChecks: [] },
+      incoming: { order: null, siblingChecks: [] } as never,
     });
     expect(cleared.order).toBeNull();
   });
@@ -154,7 +154,7 @@ describe('FREE table ghost KOT — layered evidence', () => {
       startedGen: 1,
       paintGen: 2,
       cached: painted,
-      incoming: { order: null },
+      incoming: { order: null } as never,
     });
     expect(kept.order?.items).toEqual(painted.order.items);
   });
@@ -200,7 +200,7 @@ describe('FREE table ghost KOT — layered evidence', () => {
     });
     expect(fireId).toBe(JAZZ_INCIDENT.orderId);
     // Chain: COMPLETED + fireId → server B gate → ERR_RESTAURANT_KOT
-    expect(JAZZ_INCIDENT.statusAtKot !== 'PENDING').toBe(true);
+    expect((JAZZ_INCIDENT.statusAtKot as string) !== 'PENDING').toBe(true);
   });
 
   it('CHAIN) FREE tile + pre-fix coalesce + KOT id = proven operator failure mode', () => {

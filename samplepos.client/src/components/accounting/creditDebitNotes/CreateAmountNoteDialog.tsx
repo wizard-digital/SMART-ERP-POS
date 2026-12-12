@@ -4,7 +4,7 @@
  * Customer credit notes use SelectCustomerInvoiceDialog → AdjustCustomerInvoiceModal.
  */
 
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { toast } from 'react-hot-toast';
 import {
     CreateCustomerDebitNoteSchema,

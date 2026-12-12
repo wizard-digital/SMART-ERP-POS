@@ -105,9 +105,8 @@ export function AdaptiveRowActions({
   menuLabel,
 }: AdaptiveRowActionsProps) {
   const layout = useAdaptiveLayoutOptional();
-  const childItems = Children.toArray(children).filter(
-    (c) => c != null && c !== false,
-  );
+  // Children.toArray already drops booleans/null/undefined; this keeps the explicit null guard.
+  const childItems = Children.toArray(children).filter((c) => c != null);
   const actionCount = actions?.length ?? childItems.length;
   const presentation =
     presentationOverride

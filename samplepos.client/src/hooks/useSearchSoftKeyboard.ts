@@ -2,7 +2,6 @@ import { useCallback, useRef, useState, type FocusEvent, type PointerEvent } fro
 import {
   applyInAppSoftKey,
   readInAppKeyboardContext,
-  requestSoftKeyboard,
   shouldCloseInAppKeyboardOnBlur,
   shouldOpenInAppKeyboard,
   type InAppSoftKey,

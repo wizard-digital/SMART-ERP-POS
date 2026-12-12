@@ -47,7 +47,7 @@ describe('PROOF: PO line total preservation', () => {
     gate(
       'PRESERVE_7000',
       synced.lineTotal === '7000.00' &&
-        synced.lineTotal !== '7000.08' &&
+        (synced.lineTotal as string) !== '7000.08' &&
         isPoLineMoneyConsistent(24, synced.unitCost, '7000.00') &&
         poLineTotal(24, synced.unitCost) === '7000.00',
       'typed 7000 stays 7000.00; unit precision only as needed',
@@ -58,7 +58,7 @@ describe('PROOF: PO line total preservation', () => {
       'SAVE_PRESERVES_TOTAL',
       fin.lineTotal === '7000.00' &&
         poLineTotal(24, fin.unitCost) === '7000.00' &&
-        fin.lineTotal !== '7000.08',
+        (fin.lineTotal as string) !== '7000.08',
       'save finalize keeps 7000 when line total was entered',
     );
 
@@ -115,7 +115,7 @@ describe('PROOF: PO line total preservation', () => {
     gate(
       'HYDRATE_PREFERS_STORED_TOTAL',
       hydratedMismatch.lineTotal === '7000.00' &&
-        hydratedMismatch.lineTotal !== '7000.08' &&
+        (hydratedMismatch.lineTotal as string) !== '7000.08' &&
         poLineTotal(24, hydratedMismatch.unitCost) === '7000.00',
       'hydrate prefers stored 7000 over 2dp unit that would yield 7000.08',
     );

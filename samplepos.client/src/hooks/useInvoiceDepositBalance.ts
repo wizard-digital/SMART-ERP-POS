@@ -41,7 +41,7 @@ export function useInvoiceDepositBalance(
         }
         const raw = (response.data?.data as { availableBalance?: unknown } | undefined)
           ?.availableBalance;
-        setAvailable(money2(raw ?? 0));
+        setAvailable(money2((raw ?? 0) as string | number));
         setStatus('ready');
       })
       .catch((err: unknown) => {

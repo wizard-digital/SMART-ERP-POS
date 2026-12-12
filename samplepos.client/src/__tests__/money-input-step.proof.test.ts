@@ -119,7 +119,11 @@ describe('PROOF: Money input spinner step SSOT (unit)', () => {
     const validated = validateProductValues(values, 'update');
     expect(validated.valid, JSON.stringify(validated.errors)).toBe(true);
     expect(validateProductPricing(200.11, 1200.06).valid).toBe(true);
-    const payload = buildCreateProductInput(values, { masterUoms });
+    const payload = buildCreateProductInput(values, {
+      masterUoms,
+      stockUomId: masterUoms[0].id,
+      purchaseConversionFactor: 1,
+    });
     expect(payload.ok).toBe(true);
     gate('TYPED_DECIMALS_OK', true, '200.11 / 1200.06 / 8.02');
   });

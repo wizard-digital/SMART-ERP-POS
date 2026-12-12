@@ -326,7 +326,7 @@ export function resolveStationPrintLabel(stationCodeOrName: string | null | unde
  * 2) Unmapped → fail closed (no Windows default / PDF ghost)
  * 3) Browser dialog only if emergency fallback is enabled on this terminal
  */
-async function printHtml(html: string, printerName?: string | null): Promise<void> {
+export async function printHtml(html: string, printerName?: string | null): Promise<void> {
   const name = normalizePrinterName(printerName);
   const allowBrowser = isRestaurantBrowserPrintFallbackEnabled();
 

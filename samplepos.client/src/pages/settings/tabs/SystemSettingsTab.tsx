@@ -43,6 +43,8 @@ interface TaxRate {
 
 interface SystemSettings {
     id: string;
+    historyProfile?: HistoryProfileId | null;
+    historyFamilies?: HistoryFamilyId[] | null;
     businessName: string;
     currencyCode: string;
     currencySymbol: string;

@@ -10,8 +10,8 @@ import { formatCurrency } from '../../utils/currency';
 import {
   getPosLineMinUnitPrice,
   isPosLineBlockedByCatalogCost,
-  type AtCostLayerSegment,
 } from '../../utils/posCartLine';
+import type { AtCostLayerSegment } from '../../utils/posCartAtCost';
 import { POS_ADAPTIVE_CLASSES } from '../../lib/posAdaptiveLayout';
 
 export type PosCartCompactLineItem = {
@@ -20,6 +20,8 @@ export type PosCartCompactLineItem = {
   uom: string;
   quantity: number;
   unitPrice: number;
+  /** Catalog cost per unit. Missing = unknown; treated as 0 so no cost floor is applied. */
+  costPrice?: number;
   subtotal: number;
   marginPct: number;
   productType?: 'inventory' | 'consumable' | 'service';
@@ -75,7 +77,7 @@ export function posCartCompactAlert(input: {
   atCostHint?: string | null;
 }): string | null {
   const { item, lineQtyOverStock, stockUom, pricingMode, atCostHint } = input;
-  if (isPosLineBlockedByCatalogCost(item, pricingMode)) {
+  if (isPosLineBlockedByCatalogCost({ ...item, costPrice: item.costPrice ?? 0 }, pricingMode)) {
     return 'Below cost — sale blocked';
   }
   if (lineQtyOverStock || stockUom.stockHint) {
@@ -172,7 +174,7 @@ export const PosCartCompactLine = forwardRef<HTMLDivElement, PosCartCompactLineP
         <PosUnitPriceInput
           dense
           value={item.unitPrice}
-          minUnitPrice={getPosLineMinUnitPrice(item, pricingMode)}
+          minUnitPrice={getPosLineMinUnitPrice({ ...item, costPrice: item.costPrice ?? 0 }, pricingMode)}
           atCostLine={pricingMode === 'AT_COST' || item.pricingRule?.scope === 'at_cost'}
           uomLabel={stockUom.uomLabel}
           productName={item.name}

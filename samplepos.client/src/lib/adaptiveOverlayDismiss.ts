@@ -7,7 +7,7 @@ export const ADAPTIVE_PORTAL_DISMISS_GUARD =
   '[data-radix-popper-content-wrapper],[data-radix-select-content],[data-radix-select-viewport],[data-radix-popover-content],[data-radix-dialog-content],[role="listbox"]';
 
 export type OverlayRoot = {
-  contains: (node: unknown) => boolean;
+  contains(node: Node | null): boolean;
 };
 
 export type OverlayPointerEvent = {
@@ -29,6 +29,6 @@ export function pointerEventStaysInsideOverlay(
   if (!root) return false;
   const target = event.target;
   if (target == null) return false;
-  if (root.contains(target)) return true;
+  if (typeof target === 'object' && root.contains(target as Node)) return true;
   return hasClosest(target) && Boolean(target.closest(ADAPTIVE_PORTAL_DISMISS_GUARD));
 }

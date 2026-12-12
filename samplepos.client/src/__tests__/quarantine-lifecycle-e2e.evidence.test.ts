@@ -143,7 +143,6 @@ describe('EVIDENCE — Quarantine lifecycle E2E (damage / expiry / return)', () 
 
   it('RETURN: customer-return quarantine (hard) vs supplier returns (AP path)', () => {
     const aging = read('SamplePOS.Server/src/modules/loss-quarantine/quarantineAgingService.ts');
-    const dispose = read('SamplePOS.Server/src/modules/loss-quarantine/lossDisposalService.ts');
     const returnInv = read('SamplePOS.Server/src/modules/inventory/warehouse/warehouseReturnInventoryService.ts');
     const grn = read('SamplePOS.Server/src/modules/return-grn/returnGrnService.ts');
     const page = read('samplepos.client/src/pages/inventory/QuarantineWorkqueuePage.tsx');

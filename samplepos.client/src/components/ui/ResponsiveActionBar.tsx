@@ -39,7 +39,7 @@ export function ResponsiveActionBar({
     ? 'pt-2 mt-auto border-t border-gray-100'
     : '';
 
-  const items = Children.toArray(children).filter((c) => c != null && c !== false);
+  const items = Children.toArray(children).filter((c) => c != null);
 
   if (!adaptiveCollapse) {
     return (

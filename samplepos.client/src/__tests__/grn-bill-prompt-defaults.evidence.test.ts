@@ -17,7 +17,6 @@ import {
   buildGrnBillPromptDefaults,
   defaultSupplierInvoiceNumberFromGr,
   formatGrnBillableTotalForInput,
-  GRN_BILL_PROMPT_COPY,
   isGrnBillRoundingReasonAllowed,
   isLikelyGrnBillDigitShiftTypo,
   isSupplierReportedTotalMatchingComputed,

@@ -144,7 +144,10 @@ export default function SalesTargetsPage() {
     void api
       .get('/users', { params: { limit: 200 } })
       .then((res) => {
-        const data = res.data?.data;
+        const data = res.data?.data as
+          | { users?: UserOption[]; items?: UserOption[] }
+          | UserOption[]
+          | undefined;
         const list = Array.isArray(data) ? data : data?.users || data?.items || [];
         setUsers(list as UserOption[]);
       })

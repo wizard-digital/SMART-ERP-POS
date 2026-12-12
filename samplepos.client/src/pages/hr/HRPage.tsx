@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, type ReactNode } from 'react';
 import { pickHrDisbursementAccount } from '@shared/hr/hrDisbursementAccount';
 import {
     buildHrActiveEmployeePickerParams,
@@ -954,7 +954,7 @@ function EmployeesTab() {
 
     const textInput = (key: keyof ReturnType<typeof emptyEmployeeForm>, placeholder = '') => (
         <input
-            value={form[key]}
+            value={String(form[key] ?? '')}
             onChange={(e) => setForm((f) => ({ ...f, [key]: e.target.value }))}
             className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm"
             placeholder={placeholder}
@@ -1473,7 +1473,7 @@ function PayrollTab() {
 
     const payMut = useMutation({
         mutationFn: () => {
-            const payload: Record<string, unknown> = {
+            const payload: { paymentAccountCode: string } & Record<string, unknown> = {
                 paymentAccountCode: payAccountCode,
                 mode: payMode,
             };

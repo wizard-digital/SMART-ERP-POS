@@ -145,7 +145,7 @@ describe('stock view Filters shop select — handler proof', () => {
   });
 
   it('old dismiss (contains-only) would have dropped the shop pick', () => {
-    const toolbar = { contains: () => false };
+    const toolbar = { contains: (_node: unknown) => false };
     const shopOption = portaledShopOption();
     const oldWouldClose = !toolbar.contains(shopOption);
     const nowStaysOpen = pointerEventStaysInsideOverlay(toolbar, { target: shopOption });

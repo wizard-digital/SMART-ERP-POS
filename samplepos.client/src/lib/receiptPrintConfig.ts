@@ -73,7 +73,7 @@ export async function fetchReceiptPrintConfig(): Promise<ReceiptPrintConfig> {
  * Default true when config missing so legacy tenants keep prior behavior.
  */
 export function isReceiptPrintingEnabled(
-  config: ReceiptPrintConfig | null | undefined,
+  config: Partial<ReceiptPrintConfig> | null | undefined,
 ): boolean {
   if (config == null) return true;
   return config.enabled !== false;
@@ -84,7 +84,7 @@ export function isReceiptPrintingEnabled(
  * Requires **both** master enable and autoPrint.
  */
 export function shouldAutoPrintAfterSale(
-  config: ReceiptPrintConfig | null | undefined,
+  config: Partial<ReceiptPrintConfig> | null | undefined,
 ): boolean {
   return isReceiptPrintingEnabled(config) && config?.autoPrint === true;
 }
@@ -95,7 +95,7 @@ export function shouldAutoPrintAfterSale(
  * Auto-print still drives POS dialog auto-open via shouldAutoPrintAfterSale.
  */
 export function shouldPrintReceiptOnSettlement(
-  config: ReceiptPrintConfig | null | undefined,
+  config: Partial<ReceiptPrintConfig> | null | undefined,
 ): boolean {
   return isReceiptPrintingEnabled(config);
 }

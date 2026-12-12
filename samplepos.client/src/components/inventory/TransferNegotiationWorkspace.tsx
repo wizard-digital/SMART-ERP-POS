@@ -159,7 +159,7 @@ function actionQtyToBase(
 
 function editedActionQtyPositive(
   edits: Record<string, LineEdit>,
-  stage: TransferNegotiationStage,
+  _stage: TransferNegotiationStage,
   transfer: StoreTransfer,
 ): boolean {
   for (const line of transfer.lines ?? []) {

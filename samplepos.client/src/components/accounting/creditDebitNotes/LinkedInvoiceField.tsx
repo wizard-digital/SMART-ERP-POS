@@ -59,7 +59,6 @@ export function LinkedInvoiceField({
                         ({formatCurrency(parseFloat(selected.totalAmount || '0'))})
                     </span>
                     <Button
-                        type="button"
                         variant="outline"
                         size="sm"
                         onClick={() => {
