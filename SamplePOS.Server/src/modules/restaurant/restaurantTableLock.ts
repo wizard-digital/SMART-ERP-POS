@@ -21,6 +21,10 @@ export function restaurantTableLockKey(tableId: string): string {
   return `restaurant_table_${tableId}`;
 }
 
+export function restaurantOrderLockKey(orderId: string): string {
+  return `restaurant_order_${orderId}`;
+}
+
 export function sortLockKeys(keys: string[]): string[] {
   return [...new Set(keys)].sort();
 }

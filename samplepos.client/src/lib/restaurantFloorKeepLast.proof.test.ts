@@ -132,7 +132,8 @@ describe('FOH keep-last floor — QueryObserver proofs', () => {
   }
 
   function observe(opts: ReturnType<typeof hooks>) {
-    const observer = new QueryObserver(qc, { ...opts, retry: false });
+    // placeholderData in hooks() returns a narrowed list; the observer generic is widened for the shared array.
+    const observer = new QueryObserver(qc, { ...opts, retry: false } as never) as unknown as QueryObserver<CachedRestaurantTable[]>;
     observers.push(observer);
     observer.subscribe(() => {});
     return observer;

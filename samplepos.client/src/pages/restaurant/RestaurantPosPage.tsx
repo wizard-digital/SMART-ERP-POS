@@ -48,6 +48,7 @@ import {
   allocateVoidQuantity,
   isServerOrderItemId,
 } from '../../lib/restaurantVoidQuantity';
+import { createKeyedMutationQueue } from '../../lib/restaurantMutationQueue';
 import {
   fohMenuAddBlockedMessage,
   resolveFohMenuAddTarget,
@@ -676,6 +677,9 @@ type CheckUiPayload = {
     firedAt: string;
     items: Array<{ productName: string; quantity: string }>;
   }>;
+  /** Set when server returned 403 ownership deny so UI never mistakes it for an empty table. */
+  ownershipDenied?: boolean;
+  ownershipDeniedMessage?: string;
 };
 
 function buildCheckUiFromJournal(
@@ -876,15 +880,14 @@ function checkUiAfterServerSeed(tableId: string, data: CheckUiPayload): CheckUiP
     });
   }
 
-  // Synced ticket: start from this check's server lines only + unsynced local adds.
+  // Synced ticket: server lines are authoritative (pending mutations were handled above).
+  // Never clamp server quantity down to a stale smaller journal quantity once synced.
   const journalById = new Map((local.order.items || []).map((it) => [it.id, it] as const));
   const itemsFromServer = (data.order.items || []).map((it) => {
     const j = journalById.get(it.id);
     if (!j) return it;
-    const jQty = Number(j.quantity) || 0;
     const sQty = Number(it.quantity) || 0;
-    // Prefer lower qty (partial void snap) without inventing foreign lines.
-    const quantity = jQty > 0 && jQty < sQty - 1e-9 ? jQty : sQty;
+    const quantity = sQty;
     return {
       ...it,
       quantity: String(quantity),
@@ -1132,8 +1135,14 @@ export default function RestaurantPosPage() {
    * while ticketTabs.length > 1 — that fights ticket drill-in and + Ticket.
    */
   const partyListLandedForTableRef = useRef<string | null>(null);
-  /** Online add: keep temp lines until their mutation soft-refresh finishes. */
-  const inFlightOptimisticLinesRef = useRef<Map<string, InFlightOptimisticLine>>(new Map());
+  /** Online add: keep temp lines scoped by table/order until their mutation settles. */
+  const inFlightOptimisticLinesRef = useRef<
+    Map<string, { tableId: string; orderId: string | null; line: InFlightOptimisticLine }>
+  >(new Map());
+  /** Per-table FIFO mutation queue: serializes rapid +1 / -1 / add / void writes. */
+  const tableMutationQueueRef = useRef(createKeyedMutationQueue());
+  /** Monotonic sequence for rapid ticket tab switching (safe with singleFlight). */
+  const ticketSwitchSeqRef = useRef(0);
   /** Increments on ticket paint so an older table GET cannot wipe a newer add. */
   const checkPaintGenRef = useRef(0);
 
@@ -1142,11 +1151,22 @@ export default function RestaurantPosPage() {
     data: CheckUiPayload,
     preferredKeyOrderId?: string | null,
   ) => {
-    // Clamp to journal (voids) first, then overlay in-flight optimistic adds.
+    // Clamp to journal (voids) first, then overlay ONLY this table/ticket's in-flight adds.
     const clamped = checkUiAfterServerSeed(tableId, data);
+    const targetOrderId = data.order?.id ?? preferredKeyOrderId ?? null;
+    const scopedInFlight: InFlightOptimisticLine[] = [];
+    for (const entry of inFlightOptimisticLinesRef.current.values()) {
+      if (entry.tableId !== tableId) continue;
+      // A pending line belongs to the ticket it was tapped on. Temp (tmp_ord_) ids must be scoped too,
+      // otherwise an in-flight add on one ticket paints onto a sibling ticket of the same table.
+      if (targetOrderId && entry.orderId && entry.orderId !== targetOrderId) {
+        continue;
+      }
+      scopedInFlight.push(entry.line);
+    }
     const merged = mergeInFlightOptimisticLines(
       clamped as OptimisticCheckPayload,
-      inFlightOptimisticLinesRef.current.values(),
+      scopedInFlight,
     ) as CheckUiPayload;
     // Drop optimistic tmp_ord_* ghosts before they reappear as fake sibling tickets.
     // After server SSOT, reset strip to order + siblings only (no stale UUID accumulation).
@@ -1403,18 +1423,18 @@ export default function RestaurantPosPage() {
           status === 403 ||
           /belongs to another waiter|another waiter|edit others|reassign/i.test(msg)
         ) {
-          toast.error(
-            /another waiter|edit others|reassign/i.test(msg)
-              ? msg
-              : 'This table belongs to another waiter. Ask a cashier or manager to open it.',
-            { id: 'restaurant-check-owned', duration: 4500 },
-          );
+          const deniedMsg = /another waiter|edit others|reassign/i.test(msg)
+            ? msg
+            : 'This table belongs to another waiter. Ask a cashier or manager to open it.';
+          toast.error(deniedMsg, { id: 'restaurant-check-owned', duration: 4500 });
           return attachSiblingTabs(
             {
               table: (cachedTable || { id: selectedTableId }) as RestaurantTable,
               order: null,
               meta: null,
               siblingChecks: [],
+              ownershipDenied: true,
+              ownershipDeniedMessage: deniedMsg,
             },
             tableTicketsRef.current.tabs,
           );
@@ -1471,8 +1491,10 @@ export default function RestaurantPosPage() {
       );
     },
     enabled: !!restaurantEnabled && !!selectedTableId,
-    // Seed null→orderId must not immediately re-GET the same check (table-pick lag).
-    staleTime: 20_000,
+    // Table open (activeOrderId === null) must always verify live server state so a stale
+    // FREE/empty cache never hides an occupied table. Bound ticket tabs stay warm briefly.
+    staleTime: activeOrderId ? 10_000 : 0,
+    refetchOnMount: 'always',
   });
 
   const categoriesQuery = useQuery({
@@ -1848,12 +1870,17 @@ export default function RestaurantPosPage() {
         (queryClient.getQueryData(displayKey) as CheckUiPayload | undefined);
       const tempLineId = newTempLineId();
       const unitPrice = Number(product.sellingPrice) || 0;
-      inFlightOptimisticLinesRef.current.set(tempLineId, {
+      const optimisticLine: InFlightOptimisticLine = {
         tempLineId,
         productId: product.id,
         productName: product.name,
         quantity,
         unitPrice,
+      };
+      inFlightOptimisticLinesRef.current.set(tempLineId, {
+        tableId: selectedTableId,
+        orderId: targetOrderId,
+        line: optimisticLine,
       });
       const optimistic = appendOptimisticMenuItem(
         prevSnapshot as OptimisticCheckPayload | undefined,
@@ -1886,106 +1913,123 @@ export default function RestaurantPosPage() {
       setPendingQtyDigits('');
       setMenuQtyPadOpen(false);
 
-      const apiOrderId = toServerRestaurantOrderId(targetOrderId);
+      const tableIdForAdd = selectedTableId;
+      return tableMutationQueueRef.current.enqueue(tableIdForAdd, async () => {
+        // Resolve the latest server orderId at execution time in case a prior queued add
+        // just created the server check from tmp_ord_*.
+        const apiOrderId =
+          toServerRestaurantOrderId(targetOrderId) ||
+          toServerRestaurantOrderId(activeOrderIdRef.current);
 
-      try {
-        const postItems = async (orderIdForApi: string | null | undefined) => {
-          const res = await api.restaurant.addItems({
-            tableId: selectedTableId,
-            orderId: orderIdForApi ?? undefined,
-            waiterId: selectedWaiterId,
-            customerId: selectedCustomer?.id || null,
-            guestName,
-            guestPhone,
-            deliveryAddress,
-            pickupLabel: guestDraft.pickupLabel.trim() || null,
-            items: [{ productId: product.id, quantity }],
-          });
-          return readRestaurantAddItemsPayload(res.data.data) || readRestaurantAddItemsPayload(res.data);
-        };
-        let added = await postItems(apiOrderId).catch(async (firstErr) => {
-          if (!apiOrderId || !isRestaurantCheckClosedError(firstErr)) throw firstErr;
-          // Paid/cancelled ticket still in cache — clear paint and retry only when
-          // the table has no other open check (siblings → refresh UI, don't open a 3rd).
-          setActiveOrderId(null);
-          void queryClient.invalidateQueries({
-            queryKey: ['restaurant', 'check', selectedTableId],
-          });
-          const details = axios.isAxiosError(firstErr)
-            ? (firstErr.response?.data as { details?: { openOrderIds?: string[] } } | undefined)
-                ?.details
-            : undefined;
-          const openIds = details?.openOrderIds;
-          if (Array.isArray(openIds) && openIds.length > 0) throw firstErr;
-          return postItems(undefined);
-        });
-        if (selectedTableId) {
-          const billOrderId = toServerRestaurantOrderId(added?.order?.id) || targetOrderId || order?.id;
-          if (billOrderId) clearRestaurantBillRequestedOffline(selectedTableId, billOrderId);
-        }
-        inFlightOptimisticLinesRef.current.delete(tempLineId);
-        if (!added) {
-          const res = await api.restaurant.getTableCheck(
-            selectedTableId,
-            apiOrderId ? { orderId: apiOrderId } : undefined,
-          );
-          const data = res.data.data as CheckUiPayload;
-          const stayOn =
-            toServerRestaurantOrderId(data.order?.id) ||
-            toServerRestaurantOrderId(targetOrderId) ||
-            null;
-          await queryClient.cancelQueries({ queryKey: ['restaurant', 'check', selectedTableId] });
-          paintServerCheckWithInFlight(selectedTableId, data, stayOn);
-          if (stayOn) setActiveOrderId(stayOn);
-          return { offline: false as const, refreshed: true as const, quantity };
-        }
-        await queryClient.cancelQueries({ queryKey: ['restaurant', 'check', selectedTableId] });
-        const prev =
-          (queryClient.getQueryData(displayKey) as CheckUiPayload | undefined) ||
-          (queryClient.getQueryData(checkKey) as CheckUiPayload | undefined);
-        const data: CheckUiPayload = {
-          table: added.table as CheckUiPayload['table'],
-          order: added.order as CheckUiPayload['order'],
-          meta: (added.meta as CheckUiPayload['meta']) || null,
-          siblingChecks: prev?.siblingChecks || [],
-        };
-        const stayOn = added.order.id;
-        paintServerCheckWithInFlight(selectedTableId, data, stayOn);
-        setActiveOrderId(stayOn);
-        const newest = [...(added.order.items || [])]
-          .reverse()
-          .find((it) => it.productId === product.id) as OrderItem | undefined;
-        if (stayOn && newest?.id && product.id) {
-          void openOrderTagPad({
-            orderId: stayOn,
-            itemId: newest.id,
-            productId: product.id,
-            productName: product.name,
-            existingNotes: newest.lineNotes,
-            existingTags: newest.orderTags,
-          });
-        }
-        return { offline: false as const, refreshed: true as const, quantity };
-      } catch (err) {
-        inFlightOptimisticLinesRef.current.delete(tempLineId);
         try {
-          const res = await api.restaurant.getTableCheck(
-            selectedTableId,
-            apiOrderId ? { orderId: apiOrderId } : undefined,
-          );
-          const data = res.data.data as CheckUiPayload;
-          const stayOn =
-            toServerRestaurantOrderId(data.order?.id) ||
-            toServerRestaurantOrderId(targetOrderId) ||
-            null;
-          paintServerCheckWithInFlight(selectedTableId, data, stayOn);
-          if (stayOn) setActiveOrderId(stayOn);
-          else setActiveOrderId(null);
-        } catch {
-          queryClient.setQueryData(checkKey, prevSnapshot);
+          const postItems = async (orderIdForApi: string | null | undefined) => {
+            const res = await api.restaurant.addItems({
+              tableId: tableIdForAdd,
+              orderId: orderIdForApi ?? undefined,
+              waiterId: selectedWaiterId,
+              customerId: selectedCustomer?.id || null,
+              guestName,
+              guestPhone,
+              deliveryAddress,
+              pickupLabel: guestDraft.pickupLabel.trim() || null,
+              items: [{ productId: product.id, quantity }],
+            });
+            return readRestaurantAddItemsPayload(res.data.data) || readRestaurantAddItemsPayload(res.data);
+          };
+          let added = await postItems(apiOrderId).catch(async (firstErr) => {
+            if (!apiOrderId || !isRestaurantCheckClosedError(firstErr)) throw firstErr;
+            // Paid/cancelled ticket still in cache — clear paint and retry only when
+            // the table has no other open check (siblings → refresh UI, don't open a 3rd).
+            setActiveOrderId(null);
+            activeOrderIdRef.current = null;
+            void queryClient.invalidateQueries({
+              queryKey: ['restaurant', 'check', tableIdForAdd],
+            });
+            const details = axios.isAxiosError(firstErr)
+              ? (firstErr.response?.data as { details?: { openOrderIds?: string[] } } | undefined)
+                  ?.details
+              : undefined;
+            const openIds = details?.openOrderIds;
+            if (Array.isArray(openIds) && openIds.length > 0) throw firstErr;
+            return postItems(undefined);
+          });
+          if (tableIdForAdd) {
+            const billOrderId = toServerRestaurantOrderId(added?.order?.id) || targetOrderId || order?.id;
+            if (billOrderId) clearRestaurantBillRequestedOffline(tableIdForAdd, billOrderId);
+          }
+          inFlightOptimisticLinesRef.current.delete(tempLineId);
+          if (!added) {
+            const res = await api.restaurant.getTableCheck(
+              tableIdForAdd,
+              apiOrderId ? { orderId: apiOrderId } : undefined,
+            );
+            const data = res.data.data as CheckUiPayload;
+            const stayOn =
+              toServerRestaurantOrderId(data.order?.id) ||
+              toServerRestaurantOrderId(targetOrderId) ||
+              null;
+            await queryClient.cancelQueries({ queryKey: ['restaurant', 'check', tableIdForAdd] });
+            paintServerCheckWithInFlight(tableIdForAdd, data, stayOn);
+            if (stayOn) {
+              setActiveOrderId(stayOn);
+              activeOrderIdRef.current = stayOn;
+            }
+            return { offline: false as const, refreshed: true as const, quantity };
+          }
+          await queryClient.cancelQueries({ queryKey: ['restaurant', 'check', tableIdForAdd] });
+          const prev =
+            (queryClient.getQueryData(displayKey) as CheckUiPayload | undefined) ||
+            (queryClient.getQueryData(checkKey) as CheckUiPayload | undefined);
+          const data: CheckUiPayload = {
+            table: added.table as CheckUiPayload['table'],
+            order: added.order as CheckUiPayload['order'],
+            meta: (added.meta as CheckUiPayload['meta']) || null,
+            siblingChecks: prev?.siblingChecks || [],
+          };
+          const stayOn = added.order.id;
+          paintServerCheckWithInFlight(tableIdForAdd, data, stayOn);
+          setActiveOrderId(stayOn);
+          activeOrderIdRef.current = stayOn;
+          const newest = [...(added.order.items || [])]
+            .reverse()
+            .find((it) => it.productId === product.id) as OrderItem | undefined;
+          if (stayOn && newest?.id && product.id) {
+            void openOrderTagPad({
+              orderId: stayOn,
+              itemId: newest.id,
+              productId: product.id,
+              productName: product.name,
+              existingNotes: newest.lineNotes,
+              existingTags: newest.orderTags,
+            });
+          }
+          return { offline: false as const, refreshed: true as const, quantity };
+        } catch (err) {
+          inFlightOptimisticLinesRef.current.delete(tempLineId);
+          try {
+            const res = await api.restaurant.getTableCheck(
+              tableIdForAdd,
+              apiOrderId ? { orderId: apiOrderId } : undefined,
+            );
+            const data = res.data.data as CheckUiPayload;
+            const stayOn =
+              toServerRestaurantOrderId(data.order?.id) ||
+              toServerRestaurantOrderId(targetOrderId) ||
+              null;
+            paintServerCheckWithInFlight(tableIdForAdd, data, stayOn);
+            if (stayOn) {
+              setActiveOrderId(stayOn);
+              activeOrderIdRef.current = stayOn;
+            } else {
+              setActiveOrderId(null);
+              activeOrderIdRef.current = null;
+            }
+          } catch {
+            queryClient.setQueryData(checkKey, prevSnapshot);
+          }
+          throw err;
         }
-        throw err;
-      }
+      });
     },
     onSuccess: (data) => {
       setPendingQtyDigits('');
@@ -2506,7 +2550,7 @@ export default function RestaurantPosPage() {
       if (queryClient.getQueryData(key)) continue;
       void queryClient.prefetchQuery({
         queryKey: key,
-        staleTime: 60_000,
+        staleTime: 5_000,
         queryFn: async () => {
           const res = await api.restaurant.getTableCheck(
             selectedTableId,
@@ -2567,6 +2611,8 @@ export default function RestaurantPosPage() {
     return;
     }
     // Fresh table: 2+ or occupied-without-sole-count → party list (no last-ticket flash).
+    ticketSwitchSeqRef.current += 1;
+    setLoadingTicketId(null);
     setGuestDraft({ guestName: '', guestPhone: '', deliveryAddress: '', pickupLabel: '' });
     setSelectedCustomer(null);
     setActiveOrderId(null);
@@ -2721,19 +2767,29 @@ export default function RestaurantPosPage() {
     markRestaurantCheckSettledInJournal(orderId, kind, opts);
     if (tableId) {
       clearRestaurantBillRequestedOffline(tableId, orderId);
+      let remainingTabs: typeof tableTicketsRef.current.tabs = [];
       if (tableTicketsRef.current.tableId === tableId) {
+        remainingTabs = scrubRestaurantTicketTabs(tableTicketsRef.current.tabs).filter(
+          (t) => t.id !== orderId,
+        );
         tableTicketsRef.current = {
           tableId,
-          tabs: scrubRestaurantTicketTabs(tableTicketsRef.current.tabs).filter(
-            (t) => t.id !== orderId,
-          ),
+          tabs: remainingTabs,
         };
       }
-      // Only free the floor tile when no other open journal check remains on that table.
-      const stillOpen = deriveRestaurantOpenChecks(getAllEvents(), getAllSyncState()).some(
+      // Only free the floor tile when NO other open check remains in either the
+      // local journal OR the known server sibling list for this table.
+      const stillOpenInJournal = deriveRestaurantOpenChecks(getAllEvents(), getAllSyncState()).some(
         (c) => c.tableId === tableId && c.orderId !== orderId,
       );
-      if (!stillOpen) {
+      const currentTableRow = (
+        queryClient.getQueryData(restaurantTablesQueryKey(user?.id, isOnline)) as
+          | RestaurantTable[]
+          | undefined
+      )?.find((t) => t.id === tableId);
+      const stillOpenOnServer =
+        remainingTabs.length > 0 || Number(currentTableRow?.openCheckCount || 0) > 1;
+      if (!stillOpenInJournal && !stillOpenOnServer) {
         paintRestaurantTableFreeOffline(tableId);
         queryClient.setQueryData(
           restaurantTablesQueryKey(user?.id, isOnline),
@@ -2751,6 +2807,16 @@ export default function RestaurantPosPage() {
                     guestName: null,
                   }
                 : t,
+            ),
+        );
+      } else if (remainingTabs.length > 0) {
+        queryClient.setQueryData(
+          restaurantTablesQueryKey(user?.id, isOnline),
+          (prev: RestaurantTable[] | undefined) =>
+            patchTableRowFloorFigures(
+              prev,
+              tableId,
+              floorFiguresFromTicketTabs(remainingTabs),
             ),
         );
       }
@@ -3490,9 +3556,6 @@ export default function RestaurantPosPage() {
         ];
     }
     tableTicketsRef.current = { tableId: selectedTableId, tabs: knownTabs };
-    const tabMeta =
-      knownTabs.find((t) => t.id === orderId) ||
-      ticketTabs.find((t) => t.id === orderId);
     const fromJournal = buildCheckUiFromJournal(selectedTableId, orderId, cachedTable);
     // Never paint another ticket's lines under this selection (journal preferred miss).
     const journalOk =
@@ -3507,49 +3570,19 @@ export default function RestaurantPosPage() {
     const cacheOk =
       !!fromCache?.order && fromCache.order.id === orderId ? fromCache : null;
 
-    const shell: CheckUiPayload = {
-      table: (cachedTable ||
-        checkQuery.data?.table || { id: selectedTableId }) as RestaurantTable,
-      order: {
-        id: orderId,
-        orderNumber: tabMeta?.orderNumber || cacheOk?.order?.orderNumber || '…',
-        status: 'PENDING',
-        // Empty until authority arrives — do not copy previous ticket's lines.
-        items: cacheOk?.order?.items || journalOk?.order?.items || [],
-        subtotal: String(cacheOk?.order?.subtotal ?? 0),
-        discountAmount: String(cacheOk?.order?.discountAmount ?? 0),
-        taxAmount: String(cacheOk?.order?.taxAmount ?? 0),
-        totalAmount: String(
-          cacheOk?.order?.totalAmount ?? tabMeta?.totalAmount ?? 0,
-        ),
-        notes: cacheOk?.order?.notes ?? journalOk?.order?.notes ?? null,
-        customerId: cacheOk?.order?.customerId ?? null,
-      },
-      meta: cacheOk?.meta || journalOk?.meta || null,
-      siblingChecks: knownTabs.map((t) => ({
-        id: t.id,
-        orderNumber: t.orderNumber,
-        totalAmount: t.totalAmount,
-        createdAt: new Date().toISOString(),
-        notes: t.note ?? null,
-      })),
-    };
+    const instant = journalOk || cacheOk
+      ? attachSiblingTabs(journalOk || cacheOk!, knownTabs, selectedTableId)
+      : null;
 
-    const instant = attachSiblingTabs(
-      journalOk || cacheOk || shell,
-      knownTabs,
-      selectedTableId,
-    );
-    // Final belt: if painted order id drifted, force shell for this orderId.
-    const paint =
-      instant.order?.id === orderId
-        ? instant
-        : attachSiblingTabs(shell, knownTabs, selectedTableId);
-
-    queryClient.setQueryData(
-      ['restaurant', 'check', selectedTableId, orderId, isOnline],
-      paint,
-    );
+    // Only seed React Query cache when we actually have real lines/data for this orderId.
+    // Never write an empty shell (items: []) into cache — placeholderData supplies the loading
+    // shell so a transient network failure cannot poison the cache with an empty ticket.
+    if (instant && instant.order?.id === orderId) {
+      queryClient.setQueryData(
+        ['restaurant', 'check', selectedTableId, orderId, isOnline],
+        instant,
+      );
+    }
     setActiveOrderId(orderId);
     activeOrderIdRef.current = orderId;
     requestAnimationFrame(() => {
@@ -3569,25 +3602,36 @@ export default function RestaurantPosPage() {
       return;
     }
 
+    // Monotonic sequence so rapid ticket switches never apply stale responses
+    // or send out-of-order activateCheck pointer writes (and never cancel shared singleFlight GETs).
+    const switchSeq = ++ticketSwitchSeqRef.current;
+    const switchTableId = selectedTableId;
+
     void (async () => {
-      const silentCfg = { silentErrorToast: true, silentForbidden: true } as const;
+      const silentCfg = {
+        silentErrorToast: true,
+        silentForbidden: true,
+      } as const;
       try {
         // Load selected ticket lines first (GET). Pointer update is best-effort —
         // never toast "wrong table" / Invalid request on a switch (Toast/Samba pattern).
         let data: CheckUiPayload | null = null;
+        let authoritativeClosed = false;
+        let transientErr: unknown = null;
         try {
           const getRes = await api.restaurant.getTableCheck(
-            selectedTableId,
+            switchTableId,
             { orderId: serverOrderId },
             silentCfg,
           );
+          if (switchSeq !== ticketSwitchSeqRef.current) return;
           const got = getRes.data.data as CheckUiPayload;
           if (got.order?.id === serverOrderId || got.order?.id === orderId) {
             data = got;
           } else {
             // Authority said this id is not an open check here — use returned party strip.
             const alive = ticketTabsFromPayload(got);
-            tableTicketsRef.current = { tableId: selectedTableId, tabs: alive };
+            tableTicketsRef.current = { tableId: switchTableId, tabs: alive };
             if (got.order?.id) {
               data = got;
               setActiveOrderId(got.order.id);
@@ -3597,10 +3641,11 @@ export default function RestaurantPosPage() {
               activeOrderIdRef.current = alive[0].id;
               try {
                 const r2 = await api.restaurant.getTableCheck(
-                  selectedTableId,
+                  switchTableId,
                   { orderId: alive[0].id },
                   silentCfg,
                 );
+                if (switchSeq !== ticketSwitchSeqRef.current) return;
                 data = r2.data.data as CheckUiPayload;
               } catch {
                 data = got;
@@ -3609,49 +3654,64 @@ export default function RestaurantPosPage() {
               data = got;
             }
           }
-        } catch {
+        } catch (getErr) {
+          if (switchSeq !== ticketSwitchSeqRef.current) return;
+          const structured = getStructuredError(getErr);
+          const status =
+            structured.status ??
+            (getErr as { response?: { status?: number } })?.response?.status;
+          authoritativeClosed = status === 400 || status === 404;
+          transientErr = getErr;
           data = null;
         }
 
-        // Best-effort floor pointer; ignore membership errors (GET is SSOT for display).
+        if (switchSeq !== ticketSwitchSeqRef.current) return;
+
+        // Best-effort floor pointer ONLY if this switch is still the latest active selection.
         if (data?.order?.id && isServerOrderUuid(data.order.id)) {
           void api.restaurant
             .activateCheck(
-              selectedTableId,
+              switchTableId,
               { orderId: data.order.id },
-              silentCfg,
+              { silentErrorToast: true, silentForbidden: true },
             )
             .catch(() => undefined);
         }
 
         if (!data) {
-          tableTicketsRef.current = {
-            tableId: selectedTableId,
-            tabs: scrubRestaurantTicketTabs(tableTicketsRef.current.tabs).filter(
-              (t) => t.id !== orderId,
-            ),
-          };
-          bumpJournal();
-          void queryClient.invalidateQueries({
-            queryKey: ['restaurant', 'check', selectedTableId],
-          });
+          // Never drop a live tab from tableTicketsRef on transient 5xx/network errors.
+          if (authoritativeClosed && tableTicketsRef.current.tableId === switchTableId) {
+            tableTicketsRef.current = {
+              tableId: switchTableId,
+              tabs: scrubRestaurantTicketTabs(tableTicketsRef.current.tabs).filter(
+                (t) => t.id !== orderId,
+              ),
+            };
+            bumpJournal();
+            void queryClient.invalidateQueries({
+              queryKey: ['restaurant', 'check', switchTableId],
+            });
+          } else if (transientErr && activeOrderIdRef.current === orderId) {
+            toastApiError(transientErr, 'Could not load ticket — tap again to retry');
+          }
           return;
         }
 
         const paintOrderId = data.order?.id || orderId;
-        const clamped = checkUiAfterServerSeed(selectedTableId, data);
-        if (tableTicketsRef.current.tableId !== selectedTableId) return;
+        const clamped = checkUiAfterServerSeed(switchTableId, data);
+        if (tableTicketsRef.current.tableId !== switchTableId) return;
         // Drop result if user already switched away from this request target
         // (or from an id we auto-selected after fallthrough).
         if (
-          activeOrderIdRef.current !== orderId &&
-          activeOrderIdRef.current !== paintOrderId
+          switchSeq !== ticketSwitchSeqRef.current ||
+          (activeOrderIdRef.current !== orderId &&
+            activeOrderIdRef.current !== paintOrderId)
         ) {
           return;
         }
         const liveTabs = ticketTabsFromPayload(clamped);
         tableTicketsRef.current = {
-          tableId: selectedTableId,
+          tableId: switchTableId,
           tabs: liveTabs.length
             ? liveTabs
             : scrubRestaurantTicketTabs(tableTicketsRef.current.tabs).filter(
@@ -3659,11 +3719,11 @@ export default function RestaurantPosPage() {
               ),
         };
         queryClient.setQueryData(
-          ['restaurant', 'check', selectedTableId, paintOrderId, isOnline],
+          ['restaurant', 'check', switchTableId, paintOrderId, isOnline],
           attachSiblingTabs(
             clamped,
             tableTicketsRef.current.tabs,
-            selectedTableId,
+            switchTableId,
           ),
         );
         if (paintOrderId !== activeOrderIdRef.current) {
@@ -3672,7 +3732,9 @@ export default function RestaurantPosPage() {
         }
         bumpJournal();
       } catch (err) {
-        if (activeOrderIdRef.current !== orderId) return;
+        if (switchSeq !== ticketSwitchSeqRef.current || activeOrderIdRef.current !== orderId) {
+          return;
+        }
         // Only unexpected errors (GET already silent for membership).
         toastApiError(err, 'Failed to open ticket');
       } finally {
@@ -3821,13 +3883,10 @@ export default function RestaurantPosPage() {
         knownTabs,
         selectedTableId,
       );
-      // Paint under new ticket key only — do NOT invalidate check (menu target stays live).
+      // Paint under new ticket key only — do NOT overwrite [selectedTableId, null] with an
+      // empty ticket (reopening the table from the floor must never hit a cached empty shell).
       queryClient.setQueryData(
         ['restaurant', 'check', selectedTableId, newId, isOnline],
-        painted,
-      );
-      queryClient.setQueryData(
-        ['restaurant', 'check', selectedTableId, null, isOnline],
         painted,
       );
       setActiveOrderId(newId);
@@ -4433,6 +4492,14 @@ export default function RestaurantPosPage() {
       /** Toast/Samba: void this many units across the selected lines (default = all). */
       voidQuantity?: number;
       lines?: OrderItem[];
+      /** Re-match consolidated group against live cache inside the serialized queue. */
+      groupMatch?: {
+        productId: string | null;
+        productName: string;
+        kitchenSent: boolean;
+        lineNotes: string | null;
+        unitPrice: number;
+      };
     },
   ) => {
     if (!order || itemIds.length === 0) return;
@@ -4440,84 +4507,97 @@ export default function RestaurantPosPage() {
       toast.error('You need restaurant.order permission to void lines');
       return;
     }
-    const targetLines = (opts?.lines || orderLines).filter((l) => itemIds.includes(l.id));
-    if (targetLines.length === 0) {
+
+    const initialTargetLines = (opts?.lines || orderLines).filter((l) => itemIds.includes(l.id));
+    if (initialTargetLines.length === 0) {
       toast.error('Line not found on this check — refresh and try again');
       invalidateCheck();
       return;
     }
 
-    const totalQty = targetLines.reduce((s, l) => s + (Number(l.quantity) || 0), 0);
-    const wouldVoidSent = targetLines.some((l) => !!l.kitchenSentAt);
+    const initialTotalQty = initialTargetLines.reduce((s, l) => s + (Number(l.quantity) || 0), 0);
+    const wouldVoidSent = initialTargetLines.some((l) => !!l.kitchenSentAt);
     if (wouldVoidSent && !canVoidSent) {
       toast.error(RESTAURANT_VOID_SENT_RESTRICTED_MESSAGE);
       return;
     }
-    let voidQty = opts?.voidQuantity;
-    if (voidQty === undefined) {
-      if (totalQty > 1 && !opts?.skipConfirm) {
+    let requestedVoidQty = opts?.voidQuantity;
+    if (requestedVoidQty === undefined) {
+      if (initialTotalQty > 1 && !opts?.skipConfirm) {
         // Touch qty pad (never window.prompt) — Toast/Samba partial void.
         setLineSheet(null);
         setQtyPadSheet({
           purpose: 'void-qty',
           itemIds,
-          lines: targetLines,
-          productName: targetLines[0]?.productName || 'items',
-          kitchenSent: targetLines.some((l) => !!l.kitchenSentAt),
-          max: totalQty,
+          lines: initialTargetLines,
+          productName: initialTargetLines[0]?.productName || 'items',
+          kitchenSent: initialTargetLines.some((l) => !!l.kitchenSentAt),
+          max: initialTotalQty,
           digits: '1',
         });
         return;
       }
-      voidQty = totalQty;
+      requestedVoidQty = initialTotalQty;
     }
-    if (!(voidQty > 0) || voidQty > totalQty) {
-      toast.error(`Cannot void ${voidQty} — only ${totalQty} on the check`);
+    if (!(requestedVoidQty > 0) || requestedVoidQty > initialTotalQty) {
+      toast.error(`Cannot void ${requestedVoidQty} — only ${initialTotalQty} on the check`);
       return;
     }
 
-    let voidItems: Array<{ itemId: string; quantity: number }>;
-    try {
-      voidItems = allocateVoidQuantity(
-        targetLines.map((l) => ({ id: l.id, quantity: Number(l.quantity) || 0 })),
-        voidQty,
-      );
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Invalid void quantity');
-      return;
-    }
-
-    const hasKot = targetLines.some(
-      (l) => voidItems.some((v) => v.itemId === l.id) && l.kitchenSentAt,
-    );
-    if (hasKot && !canVoidSent) {
-      toast.error(RESTAURANT_VOID_SENT_RESTRICTED_MESSAGE);
-      return;
-    }
-    const voidLineIds = voidItems.map((v) => v.itemId);
-    const qtyMap = Object.fromEntries(voidItems.map((v) => [v.itemId, v.quantity]));
-    if (hasKot && !opts?.reason?.trim()) {
+    if (wouldVoidSent && !opts?.reason?.trim()) {
+      let initialVoidItems: Array<{ itemId: string; quantity: number }>;
+      try {
+        initialVoidItems = allocateVoidQuantity(
+          initialTargetLines.map((l) => ({ id: l.id, quantity: Number(l.quantity) || 0 })),
+          requestedVoidQty,
+        );
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : 'Invalid void quantity');
+        return;
+      }
       setLineSheet(null);
       setQtyPadSheet(null);
       setVoidReasonDraft('');
       setVoidReasonSheet({
-        itemIds: voidLineIds,
-        lines: targetLines,
-        voidQuantity: voidQty,
+        itemIds: initialVoidItems.map((v) => v.itemId),
+        lines: initialTargetLines,
+        voidQuantity: requestedVoidQty,
       });
       return;
     }
 
+    const tableIdForVoid = selectedTableId;
+    const targetOrderIdAtClick = order.id;
+
     // Journal-local checks: never POST ofl_ord_*/ofl_line_* to UUID APIs (online or offline).
-    if (preferLocalRestaurantWrites(order.id)) {
+    if (preferLocalRestaurantWrites(targetOrderIdAtClick)) {
+      let voidItems: Array<{ itemId: string; quantity: number }>;
+      try {
+        voidItems = allocateVoidQuantity(
+          initialTargetLines.map((l) => ({ id: l.id, quantity: Number(l.quantity) || 0 })),
+          requestedVoidQty,
+        );
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : 'Invalid void quantity');
+        return;
+      }
+      const hasKot = initialTargetLines.some(
+        (l) => voidItems.some((v) => v.itemId === l.id) && l.kitchenSentAt,
+      );
+      if (hasKot && !canVoidSent) {
+        toast.error(RESTAURANT_VOID_SENT_RESTRICTED_MESSAGE);
+        return;
+      }
+      const voidLineIds = voidItems.map((v) => v.itemId);
+      const qtyMap = Object.fromEntries(voidItems.map((v) => [v.itemId, v.quantity]));
       const reason =
         opts?.reason?.trim() ||
         (hasKot ? 'Customer changed mind' : 'Removed before kitchen send');
 
       const events = getAllEvents();
       const syncState = getAllSyncState();
-      const derived = selectedTableId
-        ? deriveRestaurantCheckForTable(selectedTableId, events, syncState, order.id)
+      const derived = tableIdForVoid
+        ? deriveRestaurantCheckForTable(tableIdForVoid, events, syncState, targetOrderIdAtClick)
         : null;
       if (!derived) {
         toast.error('Local check not found in journal');
@@ -4571,7 +4651,7 @@ export default function RestaurantPosPage() {
         setSelectedLineIds([]);
         if (hasKot) invalidateMenuStock();
         if (next.lines.length === 0) {
-          settleCheckOnFloor(order.id, selectedTableId, 'CANCELLED', {
+          settleCheckOnFloor(targetOrderIdAtClick, tableIdForVoid, 'CANCELLED', {
             reason: reason || 'Removed last lines',
           });
           setActiveOrderId(null);
@@ -4580,17 +4660,17 @@ export default function RestaurantPosPage() {
             hasKot ? 'Check voided — table freed' : 'Check cancelled — table freed',
           );
         } else {
-          if (selectedTableId) clearRestaurantBillRequestedOffline(selectedTableId, order.id);
-          paintJournalCheck(selectedTableId, next.orderId);
+          if (tableIdForVoid) clearRestaurantBillRequestedOffline(tableIdForVoid, targetOrderIdAtClick);
+          paintJournalCheck(tableIdForVoid, next.orderId);
           toast.success(
             hasKot
               ? voidTickets.length > 0
-                ? `Voided ${voidQty} — ${voidTickets.length} VOID ticket(s)`
-                : voidQty < totalQty
-                  ? `Voided ${voidQty} (will sync)`
+                ? `Voided ${requestedVoidQty} — ${voidTickets.length} VOID ticket(s)`
+                : requestedVoidQty < initialTotalQty
+                  ? `Voided ${requestedVoidQty} (will sync)`
                   : 'Voided — kitchen notified (will sync)'
-              : voidQty < totalQty
-                ? `Removed ${voidQty}`
+              : requestedVoidQty < initialTotalQty
+                ? `Removed ${requestedVoidQty}`
                 : 'Line(s) removed',
           );
         }
@@ -4602,158 +4682,291 @@ export default function RestaurantPosPage() {
 
     if (!isOnline) {
       toast.error(
-        hasKot
+        wouldVoidSent
           ? 'Void requires online connection (kitchen must be notified)'
           : 'Cannot remove lines offline — open check missing from journal',
       );
       return;
     }
 
-    const serverVoidOrderId =
-      toServerRestaurantOrderId(order.id) || toServerRestaurantOrderId(activeOrderId);
-    const liveVoidItems = voidItems.filter(
-      (v) =>
-        isServerOrderItemId(v.itemId) &&
-        targetLines.some((l) => l.id === v.itemId),
-    );
-    const tempVoidIds = voidItems
-      .map((v) => v.itemId)
-      .filter((id) => isTempRestaurantId(id) || !isServerOrderItemId(id));
+    if (!tableIdForVoid) return;
 
-    const paintDroppedTemps = () => {
-      if (!selectedTableId || tempVoidIds.length === 0) return false;
-      const displayKey = ['restaurant', 'check', selectedTableId, activeOrderId, isOnline] as const;
-      const prev = queryClient.getQueryData(displayKey) as CheckUiPayload | undefined;
-      const next = dropOptimisticCheckLines(prev as OptimisticCheckPayload | undefined, tempVoidIds);
-      if (!next) return false;
-      checkPaintGenRef.current += 1;
-      queryClient.setQueryData(displayKey, next);
-      if (next.order?.id) {
-        queryClient.setQueryData(
-          ['restaurant', 'check', selectedTableId, next.order.id, isOnline],
-          next,
-        );
+    // Serialize online voids per table with +1/add mutations so rapid taps never send stale itemIds.
+    await tableMutationQueueRef.current.enqueue(tableIdForVoid, async () => {
+      const activeIdNow = activeOrderIdRef.current;
+      const livePayload =
+        (queryClient.getQueryData([
+          'restaurant',
+          'check',
+          tableIdForVoid,
+          activeIdNow,
+          isOnline,
+        ]) as CheckUiPayload | undefined) ||
+        (queryClient.getQueryData([
+          'restaurant',
+          'check',
+          tableIdForVoid,
+          targetOrderIdAtClick,
+          isOnline,
+        ]) as CheckUiPayload | undefined) ||
+        (queryClient.getQueryData([
+          'restaurant',
+          'check',
+          tableIdForVoid,
+          null,
+          isOnline,
+        ]) as CheckUiPayload | undefined);
+
+      const liveOrder = livePayload?.order ?? null;
+      const liveItems = liveOrder?.items ?? [];
+
+      // If an earlier queued tap already cancelled/closed this check, stop quietly.
+      if (opts?.groupMatch && (!liveOrder || liveItems.length === 0)) {
+        return;
       }
-      for (const id of tempVoidIds) inFlightOptimisticLinesRef.current.delete(id);
-      return true;
-    };
 
-    if (liveVoidItems.length === 0) {
-      if (paintDroppedTemps()) {
+      const freshTargetLines = opts?.groupMatch
+        ? liveItems.filter((l) => {
+            const g = opts.groupMatch!;
+            const sameProd = g.productId
+              ? l.productId === g.productId
+              : l.productName === g.productName;
+            const sameSent = !!l.kitchenSentAt === g.kitchenSent;
+            const sameNote =
+              kotLineNotesMergeKey(l.lineNotes) === kotLineNotesMergeKey(g.lineNotes);
+            const samePrice = Math.abs((Number(l.unitPrice) || 0) - g.unitPrice) < 0.005;
+            return sameProd && sameSent && sameNote && samePrice;
+          })
+        : liveItems.filter((l) => itemIds.includes(l.id));
+
+      const targetLines = freshTargetLines.length > 0 ? freshTargetLines : (opts?.groupMatch ? [] : initialTargetLines);
+      if (targetLines.length === 0) {
+        // Group already drained by prior queued rapid taps — clean no-op.
+        if (opts?.groupMatch) return;
+        toast.error('Ticket lines out of date — refreshing…');
+        setSelectedLineIds([]);
+        invalidateCheck();
+        return;
+      }
+
+      const totalQty = targetLines.reduce((s, l) => s + (Number(l.quantity) || 0), 0);
+      const voidQty = Math.min(requestedVoidQty!, totalQty);
+      if (!(voidQty > 0)) return;
+
+      let voidItems: Array<{ itemId: string; quantity: number }>;
+      try {
+        voidItems = allocateVoidQuantity(
+          targetLines.map((l) => ({ id: l.id, quantity: Number(l.quantity) || 0 })),
+          voidQty,
+        );
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : 'Invalid void quantity');
+        return;
+      }
+
+      const hasKot = targetLines.some(
+        (l) => voidItems.some((v) => v.itemId === l.id) && l.kitchenSentAt,
+      );
+      if (hasKot && !canVoidSent) {
+        toast.error(RESTAURANT_VOID_SENT_RESTRICTED_MESSAGE);
+        return;
+      }
+
+      const serverVoidOrderId =
+        toServerRestaurantOrderId(liveOrder?.id) ||
+        toServerRestaurantOrderId(order.id) ||
+        toServerRestaurantOrderId(activeIdNow);
+      const liveVoidItems = voidItems.filter(
+        (v) =>
+          isServerOrderItemId(v.itemId) &&
+          targetLines.some((l) => l.id === v.itemId),
+      );
+      const tempVoidIds = voidItems
+        .map((v) => v.itemId)
+        .filter((id) => isTempRestaurantId(id) || !isServerOrderItemId(id));
+
+      const paintDroppedTemps = () => {
+        if (!tableIdForVoid || tempVoidIds.length === 0) return false;
+        const displayKey = ['restaurant', 'check', tableIdForVoid, activeIdNow, isOnline] as const;
+        const prev =
+          (queryClient.getQueryData(displayKey) as CheckUiPayload | undefined) || livePayload;
+        const next = dropOptimisticCheckLines(prev as OptimisticCheckPayload | undefined, tempVoidIds);
+        if (!next) return false;
+        checkPaintGenRef.current += 1;
+        queryClient.setQueryData(displayKey, next);
+        if (next.order?.id) {
+          queryClient.setQueryData(
+            ['restaurant', 'check', tableIdForVoid, next.order.id, isOnline],
+            next,
+          );
+        }
+        for (const id of tempVoidIds) inFlightOptimisticLinesRef.current.delete(id);
+        return true;
+      };
+
+      if (liveVoidItems.length === 0) {
+        if (paintDroppedTemps()) {
+          setLineSheet(null);
+          setQtyPadSheet(null);
+          setVoidReasonSheet(null);
+          setSelectedLineIds([]);
+          toast.success(voidQty < totalQty ? `Removed ${voidQty}` : 'Line(s) removed');
+          return;
+        }
+        toast.error('Ticket lines out of date — refreshing…');
+        setSelectedLineIds([]);
+        invalidateCheck();
+        return;
+      }
+
+      if (!serverVoidOrderId) {
+        toast.error('Ticket is still saving — try minus again');
+        return;
+      }
+
+      const reason =
+        opts?.reason?.trim() ||
+        (hasKot ? 'Customer changed mind' : 'Removed before kitchen send');
+
+      setBusy(true);
+      try {
+        const res = await api.restaurant.voidItems(
+          serverVoidOrderId,
+          {
+            items: liveVoidItems,
+            reason,
+          },
+          { silentErrorToast: true },
+        );
+        const data = res.data.data as {
+          voidKots?: VoidKotPrint[];
+          printJobs?: ClientPrintJob[];
+          checkCancelled?: boolean;
+          order?: OrderDetail | null;
+          meta?: CheckMeta | null;
+        };
+        if (hasKot && (data.voidKots?.length || 0) > 0) {
+          await printVoidTickets(data.voidKots || [], reason, data.printJobs);
+          publishLanKdsBoardChanged('KOT_VOIDED');
+        }
         setLineSheet(null);
         setQtyPadSheet(null);
         setVoidReasonSheet(null);
         setSelectedLineIds([]);
-        toast.success(voidQty < totalQty ? `Removed ${voidQty}` : 'Line(s) removed');
-        return;
-      }
-      toast.error('Ticket lines out of date — refreshing…');
-      setSelectedLineIds([]);
-      invalidateCheck();
-      return;
-    }
-
-    if (!serverVoidOrderId) {
-      toast.error('Ticket is still saving — try minus again');
-      return;
-    }
-
-    const reason =
-      opts?.reason?.trim() ||
-      (hasKot ? 'Customer changed mind' : 'Removed before kitchen send');
-
-    setBusy(true);
-    try {
-      const res = await api.restaurant.voidItems(
-        serverVoidOrderId,
-        {
-          items: liveVoidItems,
-          reason,
-        },
-        { silentErrorToast: true },
-      );
-      const data = res.data.data as {
-        voidKots?: VoidKotPrint[];
-        printJobs?: ClientPrintJob[];
-        checkCancelled?: boolean;
-      };
-      if (hasKot && (data.voidKots?.length || 0) > 0) {
-        await printVoidTickets(data.voidKots || [], reason, data.printJobs);
-        publishLanKdsBoardChanged('KOT_VOIDED');
-      }
-      setLineSheet(null);
-      setQtyPadSheet(null);
-      setVoidReasonSheet(null);
-      if (data.checkCancelled) {
-        settleCheckOnFloor(serverVoidOrderId, selectedTableId, 'CANCELLED', { reason });
-        toast.success(hasKot ? 'Check voided — table freed' : 'Check cancelled — table freed');
-        setActiveOrderId(null);
-        returnToFloor();
-      } else {
-        toast.success(
-          hasKot && (data.voidKots?.length || 0) > 0
-            ? `Voided ${voidQty} — ${data.voidKots!.length} VOID ticket(s)`
-            : hasKot
-              ? `Voided ${voidQty}`
-              : `Removed ${voidQty}`,
-        );
-      }
-      setSelectedLineIds([]);
-      invalidateCheck();
-      if (hasKot) invalidateMenuStock();
-    } catch (err) {
-      const msg = apiErr(err, hasKot ? 'Void failed' : 'Remove failed');
-      const alreadyClosed =
-        /Open restaurant check required to void/i.test(msg) ||
-        (axios.isAxiosError(err) &&
-          (err.response?.data as { error_code?: string } | undefined)?.error_code ===
-            'ERR_RESTAURANT_VOID' &&
-          /Open restaurant check/i.test(msg));
-      const linesMissing =
-        /no longer on this check|different check|lines are missing from this check/i.test(msg);
-      if (alreadyClosed && selectedTableId) {
-        try {
-          const res = await api.restaurant.getTableCheck(
-            selectedTableId,
-            { orderId: serverVoidOrderId },
-            { silentErrorToast: true, silentForbidden: true },
-          );
-          const live = res.data.data as CheckUiPayload;
-          if (
-            live.order?.id &&
-            toServerRestaurantOrderId(live.order.id) &&
-            live.order.status === 'PENDING'
-          ) {
-            paintServerCheckWithInFlight(selectedTableId, live, live.order.id);
-            setActiveOrderId(live.order.id);
-            toast.error('Ticket was out of date — refreshed. Try void again.');
-            setSelectedLineIds([]);
-            setLineSheet(null);
-            return;
+        if (data.checkCancelled) {
+          settleCheckOnFloor(serverVoidOrderId, tableIdForVoid, 'CANCELLED', { reason });
+          toast.success(hasKot ? 'Check voided — table freed' : 'Check cancelled — table freed');
+          setActiveOrderId(null);
+          activeOrderIdRef.current = null;
+          returnToFloor();
+        } else {
+          // Immediately paint the authoritative updated order returned by voidItems
+          // BEFORE releasing the queue/busy lock so rapid subsequent taps see live itemIds.
+          if (data.order) {
+            await queryClient.cancelQueries({ queryKey: ['restaurant', 'check', tableIdForVoid] });
+            const baseTable =
+              livePayload?.table ||
+              (tablesQuery.data?.find((t) => t.id === tableIdForVoid) ?? { id: tableIdForVoid }) as RestaurantTable;
+            paintServerCheckWithInFlight(
+              tableIdForVoid,
+              {
+                table: baseTable,
+                order: data.order,
+                meta: data.meta ?? livePayload?.meta ?? null,
+                siblingChecks: livePayload?.siblingChecks || checkQuery.data?.siblingChecks || [],
+                voids: livePayload?.voids ?? checkQuery.data?.voids,
+              },
+              data.order.id,
+            );
+            setActiveOrderId(data.order.id);
+            activeOrderIdRef.current = data.order.id;
+            void queryClient.invalidateQueries({ queryKey: ['restaurant', 'tables'] });
+            if (hasKot) void queryClient.invalidateQueries({ queryKey: ['restaurant', 'kitchen'] });
+          } else {
+            invalidateCheck();
           }
-        } catch {
-          // GET miss → treat as closed below.
+          toast.success(
+            hasKot && (data.voidKots?.length || 0) > 0
+              ? `Voided ${voidQty} — ${data.voidKots!.length} VOID ticket(s)`
+              : hasKot
+                ? `Voided ${voidQty}`
+                : `Removed ${voidQty}`,
+          );
         }
-        settleCheckOnFloor(serverVoidOrderId, selectedTableId, 'CANCELLED', {
-          reason: reason || 'Check already closed',
-        });
-        setActiveOrderId(null);
-        returnToFloor();
-        toast.success('Check was already closed — table freed');
-      } else if (linesMissing) {
-        toast.error(msg.includes('different check')
-          ? 'Those lines belong to another open ticket — switch tabs and try again'
-          : 'Ticket was out of date — refreshed. Try void again.');
-        setSelectedLineIds([]);
-        setLineSheet(null);
-        invalidateCheck();
-      } else {
-        toastApiError(err, hasKot ? 'Void failed' : 'Remove failed');
+        if (hasKot) invalidateMenuStock();
+      } catch (err) {
+        const msg = apiErr(err, hasKot ? 'Void failed' : 'Remove failed');
+        const alreadyClosed =
+          /Open restaurant check required to void/i.test(msg) ||
+          (axios.isAxiosError(err) &&
+            (err.response?.data as { error_code?: string } | undefined)?.error_code ===
+              'ERR_RESTAURANT_VOID' &&
+            /Open restaurant check/i.test(msg));
+        const linesMissing =
+          /no longer on this check|different check|lines are missing from this check/i.test(msg);
+        if (alreadyClosed && tableIdForVoid) {
+          try {
+            const res = await api.restaurant.getTableCheck(
+              tableIdForVoid,
+              { orderId: serverVoidOrderId },
+              { silentErrorToast: true, silentForbidden: true },
+            );
+            const live = res.data.data as CheckUiPayload;
+            if (
+              live.order?.id &&
+              toServerRestaurantOrderId(live.order.id) &&
+              live.order.status === 'PENDING'
+            ) {
+              paintServerCheckWithInFlight(tableIdForVoid, live, live.order.id);
+              setActiveOrderId(live.order.id);
+              activeOrderIdRef.current = live.order.id;
+              toast.error('Ticket was out of date — refreshed. Try void again.');
+              setSelectedLineIds([]);
+              setLineSheet(null);
+              return;
+            }
+          } catch {
+            // GET miss → treat as closed below.
+          }
+          settleCheckOnFloor(serverVoidOrderId, tableIdForVoid, 'CANCELLED', {
+            reason: reason || 'Check already closed',
+          });
+          setActiveOrderId(null);
+          activeOrderIdRef.current = null;
+          returnToFloor();
+          toast.success('Check was already closed — table freed');
+        } else if (linesMissing) {
+          // Immediately refresh authoritative server check so any subsequent queued step sees truth.
+          try {
+            const res = await api.restaurant.getTableCheck(
+              tableIdForVoid,
+              { orderId: serverVoidOrderId },
+              { silentErrorToast: true, silentForbidden: true },
+            );
+            const live = res.data.data as CheckUiPayload;
+            if (live.order?.id) {
+              paintServerCheckWithInFlight(tableIdForVoid, live, live.order.id);
+            } else {
+              invalidateCheck();
+            }
+          } catch {
+            invalidateCheck();
+          }
+          toast.error(
+            msg.includes('different check')
+              ? 'Those lines belong to another open ticket — switch tabs and try again'
+              : 'Ticket was out of date — refreshed. Try void again.',
+          );
+          setSelectedLineIds([]);
+          setLineSheet(null);
+        } else {
+          toastApiError(err, hasKot ? 'Void failed' : 'Remove failed');
+          invalidateCheck();
+        }
+      } finally {
+        setBusy(false);
       }
-      if (!linesMissing) invalidateCheck();
-    } finally {
-      setBusy(false);
-    }
+    });
   };
 
   /** Samba Void: highlight lines first, then void (qty pad asks how many when needed). */
@@ -4826,18 +5039,23 @@ export default function RestaurantPosPage() {
       return;
     }
     const targetOrderId = plusTargetOrderId;
-    const displayKey = ['restaurant', 'check', selectedTableId, activeOrderId, isOnline] as const;
-    const checkKey = ['restaurant', 'check', selectedTableId, targetOrderId, isOnline] as const;
+    const tableIdForPlus = selectedTableId;
+    const displayKey = ['restaurant', 'check', tableIdForPlus, activeOrderId, isOnline] as const;
+    const checkKey = ['restaurant', 'check', tableIdForPlus, targetOrderId, isOnline] as const;
     const prevSnapshot =
       (queryClient.getQueryData(checkKey) as CheckUiPayload | undefined) ||
       (queryClient.getQueryData(displayKey) as CheckUiPayload | undefined);
     const tempLineId = newTempLineId();
     inFlightOptimisticLinesRef.current.set(tempLineId, {
-      tempLineId,
-      productId,
-      productName: group.productName,
-      quantity: 1,
-      unitPrice: group.unitPrice,
+      tableId: tableIdForPlus,
+      orderId: targetOrderId,
+      line: {
+        tempLineId,
+        productId,
+        productName: group.productName,
+        quantity: 1,
+        unitPrice: group.unitPrice,
+      },
     });
     const optimistic = appendOptimisticMenuItem(
       prevSnapshot as OptimisticCheckPayload | undefined,
@@ -4869,88 +5087,102 @@ export default function RestaurantPosPage() {
       targetOrderId,
       displayedOrderId: activeOrderId,
     })) {
-      queryClient.setQueryData(['restaurant', 'check', selectedTableId, id, isOnline], optimistic);
+      queryClient.setQueryData(['restaurant', 'check', tableIdForPlus, id, isOnline], optimistic);
     }
+    checkPaintGenRef.current += 1;
     setLineSheet(null);
-    const apiOrderId = toServerRestaurantOrderId(targetOrderId);
-    try {
-      const postItems = async (orderIdForApi: string | null | undefined) => {
-        const res = await api.restaurant.addItems({
-          tableId: selectedTableId,
-          orderId: orderIdForApi ?? undefined,
-          waiterId: selectedWaiterId,
-          items: [{ productId, quantity: 1 }],
-        });
-        return readRestaurantAddItemsPayload(res.data.data) || readRestaurantAddItemsPayload(res.data);
-      };
-      let added = await postItems(apiOrderId).catch(async (firstErr) => {
-        if (!apiOrderId || !isRestaurantCheckClosedError(firstErr)) throw firstErr;
-        setActiveOrderId(null);
-        void queryClient.invalidateQueries({
-          queryKey: ['restaurant', 'check', selectedTableId],
-        });
-        const details = axios.isAxiosError(firstErr)
-          ? (firstErr.response?.data as { details?: { openOrderIds?: string[] } } | undefined)
-              ?.details
-          : undefined;
-        const openIds = details?.openOrderIds;
-        if (Array.isArray(openIds) && openIds.length > 0) throw firstErr;
-        return postItems(undefined);
-      });
-      if (selectedTableId && plusTargetOrderId) {
-        clearRestaurantBillRequestedOffline(selectedTableId, plusTargetOrderId);
-      }
-      inFlightOptimisticLinesRef.current.delete(tempLineId);
-      if (!added) {
-        const plusRefreshId = toServerRestaurantOrderId(plusTargetOrderId) || undefined;
-        const res = await api.restaurant.getTableCheck(
-          selectedTableId,
-          plusRefreshId ? { orderId: plusRefreshId } : undefined,
-        );
-        const data = res.data.data as CheckUiPayload;
-        const stayOn =
-          toServerRestaurantOrderId(data.order?.id) ||
-          toServerRestaurantOrderId(plusTargetOrderId) ||
-          null;
-        await queryClient.cancelQueries({ queryKey: ['restaurant', 'check', selectedTableId] });
-        paintServerCheckWithInFlight(selectedTableId, data, stayOn);
-        if (stayOn) setActiveOrderId(stayOn);
-        toast.success('+1 added');
-        return;
-      }
-      await queryClient.cancelQueries({ queryKey: ['restaurant', 'check', selectedTableId] });
-      const prev =
-        (queryClient.getQueryData(displayKey) as CheckUiPayload | undefined) ||
-        (queryClient.getQueryData(checkKey) as CheckUiPayload | undefined);
-      const data: CheckUiPayload = {
-        table: added.table as CheckUiPayload['table'],
-        order: added.order as CheckUiPayload['order'],
-        meta: (added.meta as CheckUiPayload['meta']) || null,
-        siblingChecks: prev?.siblingChecks || [],
-      };
-      paintServerCheckWithInFlight(selectedTableId, data, added.order.id);
-      setActiveOrderId(added.order.id);
-      toast.success('+1 added');
-    } catch (err) {
-      inFlightOptimisticLinesRef.current.delete(tempLineId);
+
+    await tableMutationQueueRef.current.enqueue(tableIdForPlus, async () => {
+      const apiOrderId =
+        toServerRestaurantOrderId(targetOrderId) ||
+        toServerRestaurantOrderId(activeOrderIdRef.current);
       try {
-        const plusRefreshId = toServerRestaurantOrderId(plusTargetOrderId) || undefined;
-        const res = await api.restaurant.getTableCheck(
-          selectedTableId,
-          plusRefreshId ? { orderId: plusRefreshId } : undefined,
-        );
-        const data = res.data.data as CheckUiPayload;
-        const stayOn =
-          toServerRestaurantOrderId(data.order?.id) ||
-          toServerRestaurantOrderId(plusTargetOrderId) ||
-          null;
-        paintServerCheckWithInFlight(selectedTableId, data, stayOn);
-        if (stayOn) setActiveOrderId(stayOn);
-      } catch {
-        queryClient.setQueryData(checkKey, prevSnapshot);
+        const postItems = async (orderIdForApi: string | null | undefined) => {
+          const res = await api.restaurant.addItems({
+            tableId: tableIdForPlus,
+            orderId: orderIdForApi ?? undefined,
+            waiterId: selectedWaiterId,
+            items: [{ productId, quantity: 1 }],
+          });
+          return readRestaurantAddItemsPayload(res.data.data) || readRestaurantAddItemsPayload(res.data);
+        };
+        let added = await postItems(apiOrderId).catch(async (firstErr) => {
+          if (!apiOrderId || !isRestaurantCheckClosedError(firstErr)) throw firstErr;
+          setActiveOrderId(null);
+          activeOrderIdRef.current = null;
+          void queryClient.invalidateQueries({
+            queryKey: ['restaurant', 'check', tableIdForPlus],
+          });
+          const details = axios.isAxiosError(firstErr)
+            ? (firstErr.response?.data as { details?: { openOrderIds?: string[] } } | undefined)
+                ?.details
+            : undefined;
+          const openIds = details?.openOrderIds;
+          if (Array.isArray(openIds) && openIds.length > 0) throw firstErr;
+          return postItems(undefined);
+        });
+        if (tableIdForPlus && plusTargetOrderId) {
+          clearRestaurantBillRequestedOffline(tableIdForPlus, plusTargetOrderId);
+        }
+        inFlightOptimisticLinesRef.current.delete(tempLineId);
+        if (!added) {
+          const plusRefreshId = toServerRestaurantOrderId(plusTargetOrderId) || undefined;
+          const res = await api.restaurant.getTableCheck(
+            tableIdForPlus,
+            plusRefreshId ? { orderId: plusRefreshId } : undefined,
+          );
+          const data = res.data.data as CheckUiPayload;
+          const stayOn =
+            toServerRestaurantOrderId(data.order?.id) ||
+            toServerRestaurantOrderId(plusTargetOrderId) ||
+            null;
+          await queryClient.cancelQueries({ queryKey: ['restaurant', 'check', tableIdForPlus] });
+          paintServerCheckWithInFlight(tableIdForPlus, data, stayOn);
+          if (stayOn) {
+            setActiveOrderId(stayOn);
+            activeOrderIdRef.current = stayOn;
+          }
+          toast.success('+1 added');
+          return;
+        }
+        await queryClient.cancelQueries({ queryKey: ['restaurant', 'check', tableIdForPlus] });
+        const prev =
+          (queryClient.getQueryData(displayKey) as CheckUiPayload | undefined) ||
+          (queryClient.getQueryData(checkKey) as CheckUiPayload | undefined);
+        const data: CheckUiPayload = {
+          table: added.table as CheckUiPayload['table'],
+          order: added.order as CheckUiPayload['order'],
+          meta: (added.meta as CheckUiPayload['meta']) || null,
+          siblingChecks: prev?.siblingChecks || [],
+        };
+        paintServerCheckWithInFlight(tableIdForPlus, data, added.order.id);
+        setActiveOrderId(added.order.id);
+        activeOrderIdRef.current = added.order.id;
+        toast.success('+1 added');
+      } catch (err) {
+        inFlightOptimisticLinesRef.current.delete(tempLineId);
+        try {
+          const plusRefreshId = toServerRestaurantOrderId(plusTargetOrderId) || undefined;
+          const res = await api.restaurant.getTableCheck(
+            tableIdForPlus,
+            plusRefreshId ? { orderId: plusRefreshId } : undefined,
+          );
+          const data = res.data.data as CheckUiPayload;
+          const stayOn =
+            toServerRestaurantOrderId(data.order?.id) ||
+            toServerRestaurantOrderId(plusTargetOrderId) ||
+            null;
+          paintServerCheckWithInFlight(tableIdForPlus, data, stayOn);
+          if (stayOn) {
+            setActiveOrderId(stayOn);
+            activeOrderIdRef.current = stayOn;
+          }
+        } catch {
+          queryClient.setQueryData(checkKey, prevSnapshot);
+        }
+        toastApiError(err, 'Failed to add');
       }
-      toastApiError(err, 'Failed to add');
-    }
+    });
   };
 
   /**
@@ -4963,6 +5195,13 @@ export default function RestaurantPosPage() {
       lines: group.lines,
       reason: group.kitchenSent ? undefined : 'Quantity decreased',
       skipConfirm: !group.kitchenSent,
+      groupMatch: {
+        productId: group.productId,
+        productName: group.productName,
+        kitchenSent: group.kitchenSent,
+        lineNotes: group.lineNotes,
+        unitPrice: group.unitPrice,
+      },
     });
   };
 
@@ -6498,8 +6737,63 @@ export default function RestaurantPosPage() {
                       </li>
                     ) : null}
                   </ul>
-                ) : loadingTicketId && loadingTicketId === (order?.id || activeOrderId) && orderLines.length === 0 ? (
-                  <div className="py-8 text-center space-y-2">
+                ) : isOnline && checkQuery.isError && orderLines.length === 0 ? (
+                  <div
+                    className="py-6 text-center space-y-3 px-3"
+                    data-ticket-load-error="true"
+                  >
+                    <p className="text-sm font-semibold text-red-700">
+                      Couldn&apos;t load table ticket
+                    </p>
+                    <p className="text-xs text-stone-500">
+                      Check your connection and retry — do not assume this table is empty.
+                    </p>
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void checkQuery.refetch()}
+                        className={`${touchBtn} bg-emerald-600 text-white min-h-11 px-4`}
+                        data-ticket-retry-load="true"
+                      >
+                        Retry
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => returnToFloor()}
+                        className={`${touchBtnGhost} min-h-11 px-4`}
+                      >
+                        ← Back to tables
+                      </button>
+                    </div>
+                  </div>
+                ) : checkQuery.data?.ownershipDenied && orderLines.length === 0 ? (
+                  <div
+                    className="py-6 text-center space-y-3 px-3"
+                    data-ticket-ownership-denied="true"
+                  >
+                    <p className="text-sm font-semibold text-amber-800">
+                      Table owned by another waiter
+                    </p>
+                    <p className="text-xs text-stone-500">
+                      {checkQuery.data.ownershipDeniedMessage ||
+                        'Ask a cashier or manager to open or reassign this table.'}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => returnToFloor()}
+                      className={`${touchBtnGhost} min-h-11 px-4`}
+                    >
+                      ← Back to tables
+                    </button>
+                  </div>
+                ) : (loadingTicketId &&
+                    loadingTicketId === (order?.id || activeOrderId) &&
+                    orderLines.length === 0) ||
+                  (isOnline &&
+                    !order &&
+                    orderLines.length === 0 &&
+                    (checkQuery.isPending || (checkQuery.isFetching && !checkQuery.isFetched))) ? (
+                  <div className="py-8 text-center space-y-2" data-ticket-loading="true">
                     <p className="text-sm font-semibold text-stone-700">Loading ticket…</p>
                     <p className="text-xs text-stone-500">
                       Items for this ticket will appear here

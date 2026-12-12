@@ -300,6 +300,7 @@ describe('Restaurant offline-first ops (behavioral proof)', () => {
     expect(
       seedRestaurantCheckFromServer({
         orderId: emptyId,
+        orderNumber: 'ORD-EMPTY',
         tableId: 't-empty-seed',
         items: [],
       }),
@@ -330,6 +331,7 @@ describe('Restaurant offline-first ops (behavioral proof)', () => {
     const before = getAllEvents().length;
     refreshRestaurantCheckSeedFromServer({
       orderId,
+      orderNumber: 'ORD-REF',
       tableId: 't-ref-same',
       items: [
         {

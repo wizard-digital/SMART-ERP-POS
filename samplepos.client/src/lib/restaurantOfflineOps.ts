@@ -8,6 +8,7 @@ import {
   generateEventKey,
   getAllEvents,
   getAllSyncState,
+  getUnsyncedEvents,
   type EventLine,
   type EventPayment,
   type RestaurantOrderChannel,
@@ -186,14 +187,17 @@ export function hasPendingRestaurantMutations(orderId: string): boolean {
 
 /**
  * Last non-seed ORDER_UPDATED line snapshot for a check.
- * Survives ACK'd offline voids that never deleted server rows (pre-fix sync).
+ * When `pendingOnly` is true, inspects only unsynced journal events so an
+ * older already-synced offline snapshot can never delete items added online later.
  */
 export function getLastNonSeedRestaurantLineSnapshot(
   orderId: string,
+  opts?: { pendingOnly?: boolean },
 ): ReconcileDesiredLine[] | null {
   if (!orderId) return null;
+  const events = opts?.pendingOnly ? getUnsyncedEvents() : getAllEvents();
   let last: ReconcileDesiredLine[] | null = null;
-  for (const e of getAllEvents()) {
+  for (const e of events) {
     if (e.eventType !== 'ORDER_UPDATED') continue;
     if (e.orderId !== orderId) continue;
     if (e.key.startsWith('seed_')) continue;
@@ -208,8 +212,10 @@ export function getLastNonSeedRestaurantLineSnapshot(
 }
 
 /**
- * Ticket truth for Complete Sale: prefer the stricter of FOH lines vs last journal void snapshot.
- * Heals orders whose offline voids were ACK'd before server reconcile existed.
+ * Ticket truth for Complete Sale: when unsynced local mutations exist, prefer
+ * the stricter pending journal void snapshot over resurrected FOH lines.
+ * Once all offline edits have synced, live online FOH lines are authoritative
+ * so newly added items are never dropped by an older synced snapshot.
  */
 export function resolveDesiredLinesBeforePay(
   orderId: string,
@@ -224,7 +230,7 @@ export function resolveDesiredLinesBeforePay(
     productId: it.productId || undefined,
     quantity: Number(it.quantity) || 0,
   }));
-  const snap = getLastNonSeedRestaurantLineSnapshot(orderId);
+  const snap = getLastNonSeedRestaurantLineSnapshot(orderId, { pendingOnly: true });
   if (!snap || snap.length === 0) return foh;
   if (foh.length === 0) return snap;
   return totalLineQuantity(snap) < totalLineQuantity(foh) - 1e-9 ? snap : foh;
@@ -345,7 +351,7 @@ export function refreshRestaurantCheckSeedFromServer(
 ): void {
   if (!input.orderId || !input.tableId) return;
   if (hasPendingRestaurantMutations(input.orderId)) return;
-  let serverLines: EventLine[] = (input.items || []).map((it) => {
+  const serverLines: EventLine[] = (input.items || []).map((it) => {
     const qty = Number(it.quantity) || 0;
     const unitPrice = Number(it.unitPrice) || 0;
     const productId = it.productId || `custom_${it.id}`;
@@ -363,26 +369,6 @@ export function refreshRestaurantCheckSeedFromServer(
       productType: it.productType || resolveOfflineProductType(productId),
     });
   });
-  const voidSnap = getLastNonSeedRestaurantLineSnapshot(input.orderId);
-  if (voidSnap && totalLineQuantity(voidSnap) < totalLineQuantity(
-    serverLines.map((l) => ({ lineId: l.lineId, productId: l.productId, quantity: l.quantity })),
-  ) - 1e-9) {
-    const wantById = new Map(
-      voidSnap.filter((l) => l.lineId).map((l) => [l.lineId!, Number(l.quantity) || 0]),
-    );
-    serverLines = serverLines
-      .map((l) => {
-        if (!l.lineId || !wantById.has(l.lineId)) return null;
-        const want = wantById.get(l.lineId)!;
-        if (!(want > 0)) return null;
-        return {
-          ...l,
-          quantity: want,
-          subtotal: want * l.unitPrice,
-        };
-      })
-      .filter((l): l is EventLine => !!l);
-  }
   const existing = deriveRestaurantCheckForTable(
     input.tableId,
     getAllEvents(),

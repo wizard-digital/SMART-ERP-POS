@@ -57,7 +57,7 @@ describe('restaurant RBAC grant ↔ enforce consistency', () => {
     expect(routes).toContain("needed = isRestaurantCheck ? 'restaurant.pay' : 'orders.pay'");
   });
 
-  it('restaurant void/cancel require restaurant.order only (no orders.cancel bypass)', () => {
+  it('restaurant void requires restaurant.order; whole-check cancel requires restaurant.manage (no orders.cancel bypass)', () => {
     const routes = readFileSync(
       resolve(root, 'SamplePOS.Server/src/modules/restaurant/restaurantRoutes.ts'),
       'utf8',
@@ -65,8 +65,9 @@ describe('restaurant RBAC grant ↔ enforce consistency', () => {
     expect(routes).toMatch(
       /router\.post\(\s*'\/checks\/:orderId\/void-items',\s*requirePermission\('restaurant\.order'\)/,
     );
+    // Deliberate policy: waiters/cashiers cannot cancel an entire check (see routes comment).
     expect(routes).toMatch(
-      /router\.post\(\s*'\/checks\/:orderId\/cancel',\s*requirePermission\('restaurant\.order'\)/,
+      /'\/checks\/:orderId\/cancel',[\s\S]{0,200}?requirePermission\('restaurant\.manage'\)/,
     );
     expect(routes).not.toMatch(/void-items[\s\S]{0,120}orders\.cancel/);
     expect(routes).not.toMatch(/checks\/:orderId\/cancel[\s\S]{0,120}orders\.cancel/);

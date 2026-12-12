@@ -6,9 +6,19 @@
 import type { Pool, PoolClient } from 'pg';
 import Decimal from 'decimal.js';
 import { UnitOfWork } from '../../db/unitOfWork.js';
-import { restaurantTableLockKey, withRestaurantTableLocks } from './restaurantTableLock.js';
+import {
+  restaurantOrderLockKey,
+  restaurantTableLockKey,
+  withRestaurantTableLocks,
+} from './restaurantTableLock.js';
 import { tableHasColumn } from '../../db/schemaColumnCache.js';
-import { BusinessError, ForbiddenError, NotFoundError, ValidationError } from '../../middleware/errorHandler.js';
+import {
+  AppError,
+  BusinessError,
+  ForbiddenError,
+  NotFoundError,
+  ValidationError,
+} from '../../middleware/errorHandler.js';
 import { Money } from '../../utils/money.js';
 import { normalizeProductIdForDb } from '../../utils/productIdBoundary.js';
 import { resolveSaleItemUom } from '../products/uomService.js';
@@ -656,8 +666,29 @@ export const restaurantService = {
       orderId = siblings[0]!.id;
     }
 
-    // Heal floor pointer only after the actor is allowed to open the chosen check.
-    if (orderId && !sameUuid(table.currentOrderId, orderId) && isPendingOnThisTable(orderId)) {
+    // Opening a table without an explicit ticket id: if the current floor pointer is an
+    // abandoned empty (+ Ticket) header while another accessible sibling has items, open
+    // the populated sibling so waiters never mistake an occupied table for empty.
+    if (!safeActive && orderId) {
+      const poolForPick =
+        !sharedCounter && actor && !canEditOtherWaitersChecks(actor) ? scopedSiblings : siblings;
+      const chosen = poolForPick.find((s) => sameUuid(s.id, orderId));
+      if (chosen && chosen.itemCount === 0) {
+        const nonEmpty = poolForPick.find((s) => s.itemCount > 0);
+        if (nonEmpty) {
+          orderId = nonEmpty.id;
+        }
+      }
+    }
+
+    // Heal floor pointer ONLY when current_order_id is missing or no longer a valid pending check
+    // on this table. Never clobber current_order_id on a read-only sibling GET (e.g. prefetch);
+    // explicit tab switching uses POST /activate-check.
+    if (
+      orderId &&
+      (!table.currentOrderId || !isPendingOnThisTable(table.currentOrderId)) &&
+      isPendingOnThisTable(orderId)
+    ) {
       await restaurantRepository.setTableCurrentOrder(pool, tableId, orderId);
     }
 
@@ -669,9 +700,17 @@ export const restaurantService = {
           await restaurantRepository.releaseTableByOrderId(pool, orderId);
           order = null;
         }
-      } catch {
-        await restaurantRepository.releaseTableByOrderId(pool, orderId);
-        order = null;
+      } catch (err) {
+        const isNotFound =
+          err instanceof NotFoundError ||
+          (err instanceof AppError && err.statusCode === 404);
+        if (isNotFound) {
+          await restaurantRepository.releaseTableByOrderId(pool, orderId);
+          order = null;
+        } else {
+          // Never wipe table.current_order_id or return empty on transient DB/pool errors.
+          throw err;
+        }
       }
     }
 
@@ -1517,239 +1556,256 @@ export const restaurantService = {
       voidRequests.set(row.itemId, (typeof prev === 'number' ? prev : 0) + row.quantity);
     }
     const uniqueIds = [...voidRequests.keys()];
+    const metaForLock = await restaurantRepository.getOrderRestaurantMeta(pool, orderId);
+    const lockKeys = metaForLock?.tableId
+      ? [restaurantTableLockKey(metaForLock.tableId)]
+      : [restaurantOrderLockKey(orderId)];
 
-    const result = await UnitOfWork.run(pool, async (client: PoolClient) => {
-      const order = await ordersRepository.getById(client, orderId);
-      if (!order || order.status !== 'PENDING') {
-        throw new BusinessError('Open restaurant check required to void', 'ERR_RESTAURANT_VOID');
-      }
-      const meta = await restaurantRepository.getOrderRestaurantMeta(client, orderId);
-      if (!meta || meta.orderChannel === 'RETAIL') {
-        throw new BusinessError('Not a restaurant check', 'ERR_RESTAURANT_CHANNEL');
-      }
-      await requireOrderMutationAccess(
-        client,
-        meta,
-        input.actor || { userId: input.voidedBy },
-      );
-
-      const rows = await restaurantRepository.listOrderItemsForVoid(client, orderId, uniqueIds);
-      const foundIds = new Set(rows.map((r) => r.id));
-      const missingIds = uniqueIds.filter((id) => !foundIds.has(id));
-      // Stale FOH itemIds (already voided, swapped check, optimism) — drop ghosts, void what remains.
-      // All missing → hard fail with guidance (not a silent no-op).
-      if (rows.length === 0) {
-        let elsewhere = 0;
-        try {
-          const hit = await client.query(
-            `SELECT COUNT(*)::int AS n FROM pos_order_items WHERE id = ANY($1::uuid[])`,
-            [uniqueIds],
-          );
-          elsewhere = Number(hit.rows[0]?.n || 0);
-        } catch {
-          elsewhere = 0;
+    return withRestaurantTableLocks(pool, lockKeys, async () => {
+      const result = await UnitOfWork.run(pool, async (client: PoolClient) => {
+        const order = await ordersRepository.getById(client, orderId);
+        if (!order || order.status !== 'PENDING') {
+          throw new BusinessError('Open restaurant check required to void', 'ERR_RESTAURANT_VOID');
         }
-        throw new ValidationError(
-          elsewhere > 0
-            ? 'Those lines are on a different check — switch the ticket tab and try again'
-            : 'Those lines are no longer on this check — refresh the table and try again',
+        const meta = await restaurantRepository.getOrderRestaurantMeta(client, orderId);
+        if (!meta || meta.orderChannel === 'RETAIL') {
+          throw new BusinessError('Not a restaurant check', 'ERR_RESTAURANT_CHANNEL');
+        }
+        // The lock was chosen from a pre-lock read; make sure we actually hold the lock for the current table.
+        const lockedKey = lockKeys[0];
+        const currentKey = meta.tableId
+          ? restaurantTableLockKey(meta.tableId)
+          : restaurantOrderLockKey(orderId);
+        if (currentKey !== lockedKey) {
+          throw new BusinessError(
+            'Check moved to another table — refresh and try again',
+            'ERR_RESTAURANT_CHECK_MOVED',
+          );
+        }
+        await requireOrderMutationAccess(
+          client,
+          meta,
+          input.actor || { userId: input.voidedBy },
         );
-      }
-      if (missingIds.length > 0) {
-        logger.warn('voidCheckItems: ignoring stale item ids not on check', {
-          orderId,
-          missingCount: missingIds.length,
-          foundCount: rows.length,
-        });
-      }
 
-      type VoidSlice = (typeof rows)[number] & { voidQuantity: number };
-      const slices: VoidSlice[] = [];
-      for (const row of rows) {
-        const onHand = Money.toNumber(Money.parseDb(row.quantity));
-        const req = voidRequests.get(row.id);
-        const want = req === 'FULL' || req === undefined ? onHand : req;
-        if (want > onHand + 1e-9) {
+        const rows = await restaurantRepository.listOrderItemsForVoid(client, orderId, uniqueIds);
+        const foundIds = new Set(rows.map((r) => r.id));
+        const missingIds = uniqueIds.filter((id) => !foundIds.has(id));
+        // Stale FOH itemIds (already voided, swapped check, optimism) — drop ghosts, void what remains.
+        // All missing → hard fail with guidance (not a silent no-op).
+        if (rows.length === 0) {
+          let elsewhere = 0;
+          try {
+            const hit = await client.query(
+              `SELECT COUNT(*)::int AS n FROM pos_order_items WHERE id = ANY($1::uuid[])`,
+              [uniqueIds],
+            );
+            elsewhere = Number(hit.rows[0]?.n || 0);
+          } catch {
+            elsewhere = 0;
+          }
           throw new ValidationError(
-            `Cannot void ${want} of "${row.productName}" — only ${onHand} on the check`,
+            elsewhere > 0
+              ? 'Those lines are on a different check — switch the ticket tab and try again'
+              : 'Those lines are no longer on this check — refresh the table and try again',
           );
         }
-        slices.push({ ...row, voidQuantity: want });
-      }
-
-      const sentSlices = slices.filter((r) => !!r.kitchenSentAt);
-      if (
-        sentSlices.length > 0 &&
-        !canVoidKitchenSentRestaurantItems(input.actor || { userId: input.voidedBy })
-      ) {
-        throw new ForbiddenError(RESTAURANT_VOID_SENT_RESTRICTED_MESSAGE);
-      }
-      const voidKots: KotRecord[] = [];
-      const printJobs: PrintJobRecord[] = [];
-
-      if (sentSlices.length > 0) {
-        // Restore inventory issued at KOT before removing/reducing lines.
-        for (const slice of sentSlices) {
-          await restoreStockOnRestaurantKotVoid(client, {
+        if (missingIds.length > 0) {
+          logger.warn('voidCheckItems: ignoring stale item ids not on check', {
             orderId,
-            orderItemId: slice.id,
-            productId: slice.productId,
-            productName: slice.productName,
-            lineQuantity: Money.toNumber(Money.parseDb(slice.quantity)),
-            voidQuantity: slice.voidQuantity,
-            voidedBy: input.voidedBy,
-            reason,
-            uomId: slice.uomId,
+            missingCount: missingIds.length,
+            foundCount: rows.length,
           });
         }
 
-        const byStation = new Map<
-          string,
-          { station: RestaurantStationRecord; items: VoidSlice[] }
-        >();
-        for (const item of sentSlices) {
-          const resolved = await restaurantRepository.resolveStationForVoidItem(
-            client,
-            item.id,
-            item.kitchenStation,
-          );
-          const key = String(resolved.code ?? '').toUpperCase();
-          const bucket = byStation.get(key) || { station: resolved, items: [] };
-          bucket.items.push(item);
-          byStation.set(key, bucket);
+        type VoidSlice = (typeof rows)[number] & { voidQuantity: number };
+        const slices: VoidSlice[] = [];
+        for (const row of rows) {
+          const onHand = Money.toNumber(Money.parseDb(row.quantity));
+          const req = voidRequests.get(row.id);
+          const want = req === 'FULL' || req === undefined ? onHand : req;
+          if (want > onHand + 1e-9) {
+            throw new ValidationError(
+              `Cannot void ${want} of "${row.productName}" — only ${onHand} on the check`,
+            );
+          }
+          slices.push({ ...row, voidQuantity: want });
         }
-        const voidedByName = await lookupUserDisplayName(client, input.voidedBy);
-        for (const { station, items } of byStation.values()) {
-          const kot = await restaurantRepository.createKot(client, {
-            orderId,
-            tableCode: meta.tableCode,
-            tableName: meta.tableName,
-            waiterName: voidedByName || meta.waiterName,
-            station: station.code,
-            firedBy: input.voidedBy,
-            ticketKind: 'VOID',
-            voidReason: reason,
-            items: toConsolidatedKotItems(
-              items.map((it) => ({
-                id: it.id,
-                productId: it.productId,
-                productName: it.productName,
-                quantity: it.voidQuantity,
-                lineNotes: it.lineNotes,
-              })),
-            ),
-          });
-          kot.printerName = station.printerName;
-          applyKotActorNames(kot, voidedByName, meta.waiterName);
-          voidKots.push(kot);
-          const voidJob = await printJobsService.enqueue(client, {
-            documentType: 'VOID_KOT',
-            targetPrinter: station.printerName,
-            payloadJson: kotToPrintPayload(kot, meta, station),
-            sourceType: 'restaurant_kot',
-            sourceId: kot.id,
-            orderId,
-            stationCode: station.code,
-          });
-          if (voidJob) printJobs.push(voidJob);
-        }
-      }
 
-      const deleteIds: string[] = [];
-      for (const slice of slices) {
-        const onHand = Money.toNumber(Money.parseDb(slice.quantity));
-        const remaining = new Decimal(onHand).minus(slice.voidQuantity);
-        if (remaining.lte(0)) {
-          deleteIds.push(slice.id);
-        } else {
-          // Same proportional discount math as split — keep line discount consistent with qty.
-          const lineDiscount = Money.toNumber(Money.parseDb(String(slice.discountAmount || 0)));
-          const remainDiscount =
-            onHand > 0
-              ? Number(
-                  new Decimal(lineDiscount)
-                    .times(remaining)
-                    .div(onHand)
-                    .toFixed(2),
-                )
-              : 0;
-          const ok = await restaurantRepository.reduceOrderItemQuantity(
-            client,
-            orderId,
-            slice.id,
-            remaining.toNumber(),
-            { discountAmount: remainDiscount },
-          );
-          if (!ok) {
-            throw new BusinessError('Failed to reduce voided line quantity', 'ERR_RESTAURANT_VOID');
+        const sentSlices = slices.filter((r) => !!r.kitchenSentAt);
+        if (
+          sentSlices.length > 0 &&
+          !canVoidKitchenSentRestaurantItems(input.actor || { userId: input.voidedBy })
+        ) {
+          throw new ForbiddenError(RESTAURANT_VOID_SENT_RESTRICTED_MESSAGE);
+        }
+        const voidKots: KotRecord[] = [];
+        const printJobs: PrintJobRecord[] = [];
+
+        if (sentSlices.length > 0) {
+          // Restore inventory issued at KOT before removing/reducing lines.
+          for (const slice of sentSlices) {
+            await restoreStockOnRestaurantKotVoid(client, {
+              orderId,
+              orderItemId: slice.id,
+              productId: slice.productId,
+              productName: slice.productName,
+              lineQuantity: Money.toNumber(Money.parseDb(slice.quantity)),
+              voidQuantity: slice.voidQuantity,
+              voidedBy: input.voidedBy,
+              reason,
+              uomId: slice.uomId,
+            });
+          }
+
+          const byStation = new Map<
+            string,
+            { station: RestaurantStationRecord; items: VoidSlice[] }
+          >();
+          for (const item of sentSlices) {
+            const resolved = await restaurantRepository.resolveStationForVoidItem(
+              client,
+              item.id,
+              item.kitchenStation,
+            );
+            const key = String(resolved.code ?? '').toUpperCase();
+            const bucket = byStation.get(key) || { station: resolved, items: [] };
+            bucket.items.push(item);
+            byStation.set(key, bucket);
+          }
+          const voidedByName = await lookupUserDisplayName(client, input.voidedBy);
+          for (const { station, items } of byStation.values()) {
+            const kot = await restaurantRepository.createKot(client, {
+              orderId,
+              tableCode: meta.tableCode,
+              tableName: meta.tableName,
+              waiterName: voidedByName || meta.waiterName,
+              station: station.code,
+              firedBy: input.voidedBy,
+              ticketKind: 'VOID',
+              voidReason: reason,
+              items: toConsolidatedKotItems(
+                items.map((it) => ({
+                  id: it.id,
+                  productId: it.productId,
+                  productName: it.productName,
+                  quantity: it.voidQuantity,
+                  lineNotes: it.lineNotes,
+                })),
+              ),
+            });
+            kot.printerName = station.printerName;
+            applyKotActorNames(kot, voidedByName, meta.waiterName);
+            voidKots.push(kot);
+            const voidJob = await printJobsService.enqueue(client, {
+              documentType: 'VOID_KOT',
+              targetPrinter: station.printerName,
+              payloadJson: kotToPrintPayload(kot, meta, station),
+              sourceType: 'restaurant_kot',
+              sourceId: kot.id,
+              orderId,
+              stationCode: station.code,
+            });
+            if (voidJob) printJobs.push(voidJob);
           }
         }
-      }
-      if (deleteIds.length > 0) {
-        const deleted = await restaurantRepository.deleteOrderItems(client, orderId, deleteIds);
-        if (deleted !== deleteIds.length) {
-          throw new BusinessError('Failed to void all selected lines', 'ERR_RESTAURANT_VOID');
+
+        const deleteIds: string[] = [];
+        for (const slice of slices) {
+          const onHand = Money.toNumber(Money.parseDb(slice.quantity));
+          const remaining = new Decimal(onHand).minus(slice.voidQuantity);
+          if (remaining.lte(0)) {
+            deleteIds.push(slice.id);
+          } else {
+            // Same proportional discount math as split — keep line discount consistent with qty.
+            const lineDiscount = Money.toNumber(Money.parseDb(String(slice.discountAmount || 0)));
+            const remainDiscount =
+              onHand > 0
+                ? Number(
+                    new Decimal(lineDiscount)
+                      .times(remaining)
+                      .div(onHand)
+                      .toFixed(2),
+                  )
+                : 0;
+            const ok = await restaurantRepository.reduceOrderItemQuantity(
+              client,
+              orderId,
+              slice.id,
+              remaining.toNumber(),
+              { discountAmount: remainDiscount },
+            );
+            if (!ok) {
+              throw new BusinessError('Failed to reduce voided line quantity', 'ERR_RESTAURANT_VOID');
+            }
+          }
         }
-      }
+        if (deleteIds.length > 0) {
+          const deleted = await restaurantRepository.deleteOrderItems(client, orderId, deleteIds);
+          if (deleted !== deleteIds.length) {
+            throw new BusinessError('Failed to void all selected lines', 'ERR_RESTAURANT_VOID');
+          }
+        }
 
-      const fresh = await ordersRepository.getById(client, orderId);
-      const remainingLines = fresh?.items || [];
-      if (remainingLines.length === 0) {
-        return { voidKots, printJobs, checkCancelled: true as const, meta };
-      }
+        const fresh = await ordersRepository.getById(client, orderId);
+        const remainingLines = fresh?.items || [];
+        if (remainingLines.length === 0) {
+          return { voidKots, printJobs, checkCancelled: true as const, meta };
+        }
 
-      const tax = await computeRestaurantDocumentTax(
-        client,
-        remainingLines,
-        fresh?.customerId,
-      );
-      await restaurantRepository.updateOrderTotals(
-        client,
-        orderId,
-        recalcFromItems(remainingLines, tax),
-      );
+        const tax = await computeRestaurantDocumentTax(
+          client,
+          remainingLines,
+          fresh?.customerId,
+        );
+        await restaurantRepository.updateOrderTotals(
+          client,
+          orderId,
+          recalcFromItems(remainingLines, tax),
+        );
 
-      const stillSent = remainingLines.some((it) => !!it.kitchenSentAt);
-      if (!stillSent) {
-        await restaurantRepository.patchOrderRestaurantFields(client, orderId, {
-          kitchenStatus: 'NONE',
-        });
-      }
+        const stillSent = remainingLines.some((it) => !!it.kitchenSentAt);
+        if (!stillSent) {
+          await restaurantRepository.patchOrderRestaurantFields(client, orderId, {
+            kitchenStatus: 'NONE',
+          });
+        }
 
-      return { voidKots, printJobs, checkCancelled: false as const, meta };
-    });
-
-    if (result.checkCancelled) {
-      await ordersService.cancelOrder(pool, orderId, input.voidedBy, reason);
-      await this.releaseTableForOrder(pool, orderId, {
-        bumpVoids: true,
-        updatedBy: input.voidedBy,
+        return { voidKots, printJobs, checkCancelled: false as const, meta };
       });
-      logger.info('Restaurant check voided completely', { orderId, reason });
+
+      if (result.checkCancelled) {
+        await ordersService.cancelOrder(pool, orderId, input.voidedBy, reason);
+        await this.releaseTableForOrder(pool, orderId, {
+          bumpVoids: true,
+          updatedBy: input.voidedBy,
+        });
+        logger.info('Restaurant check voided completely', { orderId, reason });
+        return {
+          voidKots: result.voidKots,
+          printJobs: result.printJobs,
+          checkCancelled: true,
+          order: null,
+          meta: result.meta,
+        };
+      }
+
+      logger.info('Restaurant lines voided', {
+        orderId,
+        itemCount: input.items.length,
+        voidedLineCount: result.voidKots.reduce((n, k) => n + (k.items?.length || 0), 0),
+        voidKotCount: result.voidKots.length,
+        reason,
+      });
+
       return {
         voidKots: result.voidKots,
         printJobs: result.printJobs,
-        checkCancelled: true,
-        order: null,
-        meta: result.meta,
+        checkCancelled: false,
+        order: await ordersService.getOrder(pool, orderId),
+        meta: await restaurantRepository.getOrderRestaurantMeta(pool, orderId),
       };
-    }
-
-    logger.info('Restaurant lines voided', {
-      orderId,
-      itemCount: input.items.length,
-      voidedLineCount: result.voidKots.reduce((n, k) => n + (k.items?.length || 0), 0),
-      voidKotCount: result.voidKots.length,
-      reason,
     });
-
-    return {
-      voidKots: result.voidKots,
-      printJobs: result.printJobs,
-      checkCancelled: false,
-      order: await ordersService.getOrder(pool, orderId),
-      meta: await restaurantRepository.getOrderRestaurantMeta(pool, orderId),
-    };
   },
 
   async listKitchenBoard(pool: Pool, filters?: { station?: string | null }): Promise<KotRecord[]> {
@@ -2095,105 +2151,119 @@ export const restaurantService = {
     }
     await requireOrderMutationAccess(pool, meta, actor || { userId: cancelledBy });
 
-    // Notify kitchen for any already-fired lines before cancelling the check.
-    // Restore KOT-issued inventory (same as voidCheckItems).
-    const { voidKots, printJobs } = await UnitOfWork.run(pool, async (client: PoolClient) => {
-      const sent = await restaurantRepository.listKitchenSentItems(client, orderId);
-      if (sent.length === 0) return { voidKots: [] as KotRecord[], printJobs: [] as PrintJobRecord[] };
+    const lockKeys = meta.tableId
+      ? [restaurantTableLockKey(meta.tableId)]
+      : [restaurantOrderLockKey(orderId)];
 
-      for (const item of sent) {
-        const qty = Money.toNumber(Money.parseDb(item.quantity));
-        await restoreStockOnRestaurantKotVoid(client, {
-          orderId,
-          orderItemId: item.id,
-          productId: item.productId,
-          productName: item.productName,
-          lineQuantity: qty,
-          voidQuantity: qty,
-          voidedBy: cancelledBy,
-          reason: reason.trim() || 'Check cancelled',
-        });
-      }
+    return withRestaurantTableLocks(pool, lockKeys, async () => {
+      // Notify kitchen for any already-fired lines before cancelling the check.
+      // Restore KOT-issued inventory (same as voidCheckItems).
+      const { voidKots, printJobs } = await UnitOfWork.run(pool, async (client: PoolClient) => {
+        const currentOrder = await ordersRepository.getById(client, orderId);
+        if (!currentOrder || currentOrder.status !== 'PENDING') {
+          throw new BusinessError(
+            'Open restaurant check required to cancel',
+            'ERR_RESTAURANT_CHECK_CLOSED',
+          );
+        }
 
-      const byStation = new Map<
-        string,
-        { station: RestaurantStationRecord; items: typeof sent }
-      >();
-      for (const item of sent) {
-        const resolved = await restaurantRepository.resolveStationForVoidItem(
-          client,
-          item.id,
-          item.kitchenStation,
-        );
-        const key = String(resolved.code ?? '').toUpperCase();
-        const bucket = byStation.get(key) || { station: resolved, items: [] };
-        bucket.items.push(item);
-        byStation.set(key, bucket);
-      }
+        const sent = await restaurantRepository.listKitchenSentItems(client, orderId);
+        if (sent.length === 0) return { voidKots: [] as KotRecord[], printJobs: [] as PrintJobRecord[] };
 
-      const cancelledByName = await lookupUserDisplayName(client, cancelledBy);
-      const kots: KotRecord[] = [];
-      const jobs: PrintJobRecord[] = [];
-      for (const { station, items } of byStation.values()) {
-        const kot = await restaurantRepository.createKot(client, {
-          orderId,
-          tableCode: meta.tableCode,
-          tableName: meta.tableName,
-          waiterName: cancelledByName || meta.waiterName,
-          station: station.code,
-          firedBy: cancelledBy,
-          ticketKind: 'VOID',
-          voidReason: reason.trim() || 'Check cancelled',
-          items: toConsolidatedKotItems(
-            items.map((it) => ({
-              id: it.id,
-              productId: it.productId,
-              productName: it.productName,
-              quantity: Money.toNumber(Money.parseDb(it.quantity)),
-              lineNotes: it.lineNotes,
-            })),
-          ),
-        });
-        kot.printerName = station.printerName;
-        applyKotActorNames(kot, cancelledByName, meta.waiterName);
-        kots.push(kot);
-        const cancelJob = await printJobsService.enqueue(client, {
-          documentType: 'VOID_KOT',
-          targetPrinter: station.printerName,
-          payloadJson: kotToPrintPayload(kot, meta, station),
-          sourceType: 'restaurant_kot',
-          sourceId: kot.id,
-          orderId,
-          stationCode: station.code,
-        });
-        if (cancelJob) jobs.push(cancelJob);
-      }
-      return { voidKots: kots, printJobs: jobs };
+        for (const item of sent) {
+          const qty = Money.toNumber(Money.parseDb(item.quantity));
+          await restoreStockOnRestaurantKotVoid(client, {
+            orderId,
+            orderItemId: item.id,
+            productId: item.productId,
+            productName: item.productName,
+            lineQuantity: qty,
+            voidQuantity: qty,
+            voidedBy: cancelledBy,
+            reason: reason.trim() || 'Check cancelled',
+          });
+        }
+
+        const byStation = new Map<
+          string,
+          { station: RestaurantStationRecord; items: typeof sent }
+        >();
+        for (const item of sent) {
+          const resolved = await restaurantRepository.resolveStationForVoidItem(
+            client,
+            item.id,
+            item.kitchenStation,
+          );
+          const key = String(resolved.code ?? '').toUpperCase();
+          const bucket = byStation.get(key) || { station: resolved, items: [] };
+          bucket.items.push(item);
+          byStation.set(key, bucket);
+        }
+
+        const cancelledByName = await lookupUserDisplayName(client, cancelledBy);
+        const kots: KotRecord[] = [];
+        const jobs: PrintJobRecord[] = [];
+        for (const { station, items } of byStation.values()) {
+          const kot = await restaurantRepository.createKot(client, {
+            orderId,
+            tableCode: meta.tableCode,
+            tableName: meta.tableName,
+            waiterName: cancelledByName || meta.waiterName,
+            station: station.code,
+            firedBy: cancelledBy,
+            ticketKind: 'VOID',
+            voidReason: reason.trim() || 'Check cancelled',
+            items: toConsolidatedKotItems(
+              items.map((it) => ({
+                id: it.id,
+                productId: it.productId,
+                productName: it.productName,
+                quantity: Money.toNumber(Money.parseDb(it.quantity)),
+                lineNotes: it.lineNotes,
+              })),
+            ),
+          });
+          kot.printerName = station.printerName;
+          applyKotActorNames(kot, cancelledByName, meta.waiterName);
+          kots.push(kot);
+          const cancelJob = await printJobsService.enqueue(client, {
+            documentType: 'VOID_KOT',
+            targetPrinter: station.printerName,
+            payloadJson: kotToPrintPayload(kot, meta, station),
+            sourceType: 'restaurant_kot',
+            sourceId: kot.id,
+            orderId,
+            stationCode: station.code,
+          });
+          if (cancelJob) jobs.push(cancelJob);
+        }
+        return { voidKots: kots, printJobs: jobs };
+      });
+
+      const order = await ordersService.cancelOrder(
+        pool,
+        orderId,
+        cancelledBy,
+        reason.trim() || 'Cancelled from restaurant POS',
+      );
+      await this.releaseTableForOrder(pool, orderId, {
+        bumpVoids: true,
+        updatedBy: cancelledBy,
+      });
+      publishNotificationEvent({
+        pool,
+        typeKey: 'RESTAURANT_ORDER_CANCELLED',
+        entityType: 'restaurant_order',
+        entityId: orderId,
+        idempotencyKey: `RESTAURANT_ORDER_CANCELLED:restaurant_order:${orderId}`,
+        payload: {
+          summary: `Restaurant check cancelled`,
+          documentRef: order.orderNumber || orderId,
+        },
+        actorUserId: cancelledBy,
+      });
+      return { order, tableId: meta.tableId, voidKots, printJobs };
     });
-
-    const order = await ordersService.cancelOrder(
-      pool,
-      orderId,
-      cancelledBy,
-      reason.trim() || 'Cancelled from restaurant POS',
-    );
-    await this.releaseTableForOrder(pool, orderId, {
-      bumpVoids: true,
-      updatedBy: cancelledBy,
-    });
-    publishNotificationEvent({
-      pool,
-      typeKey: 'RESTAURANT_ORDER_CANCELLED',
-      entityType: 'restaurant_order',
-      entityId: orderId,
-      idempotencyKey: `RESTAURANT_ORDER_CANCELLED:restaurant_order:${orderId}`,
-      payload: {
-        summary: `Restaurant check cancelled`,
-        documentRef: order.orderNumber || orderId,
-      },
-      actorUserId: cancelledBy,
-    });
-    return { order, tableId: meta.tableId, voidKots, printJobs };
   },
 
   // ─── Phase 3: Recipes / BOM ───────────────────────────────────────────
@@ -2379,12 +2449,6 @@ export const restaurantService = {
     await requireOrderMutationAccess(pool, primaryMeta, ownership);
     await requireOrderMutationAccess(pool, secondaryMeta, ownership);
 
-    const primary = await ordersService.getOrder(pool, primaryOrderId);
-    const secondary = await ordersService.getOrder(pool, secondaryOrderId);
-    if (primary.status !== 'PENDING' || secondary.status !== 'PENDING') {
-      throw new BusinessError('Both checks must be open to merge', 'ERR_RESTAURANT_CHECK_CLOSED');
-    }
-
     // Samba: merge only tickets on the same dining table.
     if (!primaryMeta.tableId || primaryMeta.tableId !== secondaryMeta.tableId) {
       throw new ValidationError(
@@ -2392,53 +2456,60 @@ export const restaurantService = {
       );
     }
 
-    const secondaryItems = secondary.items || [];
-    if (secondaryItems.length === 0) {
-      throw new ValidationError('Secondary check has no items');
-    }
-
-    const itemIds = secondaryItems.map((i) => i.id);
-    await UnitOfWork.run(pool, async (client: PoolClient) => {
-      const moved = await restaurantRepository.moveOrderItems(client, itemIds, primaryOrderId);
-      if (moved !== itemIds.length) {
-        throw new BusinessError('Failed to move all items for merge', 'ERR_RESTAURANT_MERGE');
+    const mergeTableId = primaryMeta.tableId;
+    return withRestaurantTableLocks(pool, [restaurantTableLockKey(mergeTableId)], async () => {
+      const primary = await ordersService.getOrder(pool, primaryOrderId);
+      const secondary = await ordersService.getOrder(pool, secondaryOrderId);
+      if (primary.status !== 'PENDING' || secondary.status !== 'PENDING') {
+        throw new BusinessError('Both checks must be open to merge', 'ERR_RESTAURANT_CHECK_CLOSED');
       }
-      await restaurantRepository.reassignKotsToOrder(client, secondaryOrderId, primaryOrderId);
 
-      const primaryFresh = await ordersRepository.getById(client, primaryOrderId);
-      // Recalc from items after move
-      const items = primaryFresh?.items || [];
-      const tax = await computeRestaurantDocumentTax(
-        client,
-        items,
-        primaryFresh?.customerId,
+      const secondaryItems = secondary.items || [];
+      if (secondaryItems.length === 0) {
+        throw new ValidationError('Secondary check has no items');
+      }
+
+      const itemIds = secondaryItems.map((i) => i.id);
+      await UnitOfWork.run(pool, async (client: PoolClient) => {
+        const moved = await restaurantRepository.moveOrderItems(client, itemIds, primaryOrderId);
+        if (moved !== itemIds.length) {
+          throw new BusinessError('Failed to move all items for merge', 'ERR_RESTAURANT_MERGE');
+        }
+        await restaurantRepository.reassignKotsToOrder(client, secondaryOrderId, primaryOrderId);
+
+        const primaryFresh = await ordersRepository.getById(client, primaryOrderId);
+        // Recalc from items after move
+        const items = primaryFresh?.items || [];
+        const tax = await computeRestaurantDocumentTax(
+          client,
+          items,
+          primaryFresh?.customerId,
+        );
+        const totals = recalcFromItems(items, tax);
+        await restaurantRepository.updateOrderTotals(client, primaryOrderId, totals);
+      });
+
+      await ordersService.cancelOrder(
+        pool,
+        secondaryOrderId,
+        actorId,
+        `Merged into ${primary.orderNumber}`,
       );
-      const totals = recalcFromItems(items, tax);
-      await restaurantRepository.updateOrderTotals(client, primaryOrderId, totals);
-    });
+      await this.releaseTableForOrder(pool, secondaryOrderId);
 
-    await ordersService.cancelOrder(
-      pool,
-      secondaryOrderId,
-      actorId,
-      `Merged into ${primary.orderNumber}`,
-    );
-    await this.releaseTableForOrder(pool, secondaryOrderId);
-
-    // Ensure primary owns its floor pointer when on a table
-    if (primaryMeta.tableId) {
-      const table = await restaurantRepository.getTableById(pool, primaryMeta.tableId);
+      // Ensure primary owns its floor pointer when on a table
+      const table = await restaurantRepository.getTableById(pool, mergeTableId);
       if (table && (!table.currentOrderId || table.currentOrderId === secondaryOrderId)) {
-        await restaurantRepository.setTableCurrentOrder(pool, primaryMeta.tableId, primaryOrderId);
+        await restaurantRepository.setTableCurrentOrder(pool, mergeTableId, primaryOrderId);
       }
-    }
 
-    logger.info('Restaurant checks merged', { primaryOrderId, secondaryOrderId });
-    return {
-      order: await ordersService.getOrder(pool, primaryOrderId),
-      meta: await restaurantRepository.getOrderRestaurantMeta(pool, primaryOrderId),
-      cancelledOrderId: secondaryOrderId,
-    };
+      logger.info('Restaurant checks merged', { primaryOrderId, secondaryOrderId });
+      return {
+        order: await ordersService.getOrder(pool, primaryOrderId),
+        meta: await restaurantRepository.getOrderRestaurantMeta(pool, primaryOrderId),
+        cancelledOrderId: secondaryOrderId,
+      };
+    });
   },
 
   /**
@@ -2490,55 +2561,9 @@ export const restaurantService = {
       sourceMeta,
       input.actor || { userId: input.actorId },
     );
-    const source = await ordersService.getOrder(pool, sourceOrderId);
-    if (source.status !== 'PENDING') {
-      throw new BusinessError('Only open checks can split', 'ERR_RESTAURANT_CHECK_CLOSED');
-    }
-
-    const sourceItems = source.items || [];
-    const byId = new Map(sourceItems.map((i) => [i.id, i]));
-    type MoveSlice = {
-      itemId: string;
-      onHand: number;
-      moveQty: number;
-      unitPrice: number;
-      discountAmount: number;
-    };
-    const slices: MoveSlice[] = [];
-    for (const [itemId, req] of moveRequests) {
-      const row = byId.get(itemId);
-      if (!row) {
-        throw new ValidationError('One or more lines are not on this check');
-      }
-      const onHand = Money.toNumber(Money.parseDb(String(row.quantity)));
-      const moveQty = req === 'FULL' ? onHand : req;
-      if (moveQty > onHand + 1e-9) {
-        throw new ValidationError(
-          `Cannot move ${moveQty} of "${row.productName}" — only ${onHand} on the check`,
-        );
-      }
-      slices.push({
-        itemId,
-        onHand,
-        moveQty,
-        unitPrice: Money.toNumber(Money.parseDb(String(row.unitPrice))),
-        discountAmount: Money.toNumber(Money.parseDb(String(row.discountAmount || 0))),
-      });
-    }
-
-    // After moves, at least one unit must remain on the source check.
-    let remainingUnits = sourceItems.reduce(
-      (s, it) => s + Money.toNumber(Money.parseDb(String(it.quantity))),
-      0,
-    );
-    for (const slice of slices) remainingUnits -= slice.moveQty;
-    if (remainingUnits <= 1e-9) {
-      throw new ValidationError('Cannot split all lines — leave at least one on the source check');
-    }
-
     const sameTable =
       !!input.sameTable || input.targetTableId === sourceMeta.tableId;
-    let targetTable = await restaurantRepository.getTableById(pool, input.targetTableId);
+    const targetTable = await restaurantRepository.getTableById(pool, input.targetTableId);
     if (!targetTable || !targetTable.isActive) throw new NotFoundError('Target table');
 
     if (!sameTable) {
@@ -2552,19 +2577,71 @@ export const restaurantService = {
     const lockKeys = sameTable
       ? [restaurantTableLockKey(sourceMeta.tableId!)]
       : [
-          restaurantTableLockKey(sourceMeta.tableId!),
+          ...(sourceMeta.tableId ? [restaurantTableLockKey(sourceMeta.tableId)] : [restaurantOrderLockKey(sourceOrderId)]),
           restaurantTableLockKey(input.targetTableId),
         ];
 
+    type MoveSlice = {
+      itemId: string;
+      onHand: number;
+      moveQty: number;
+      unitPrice: number;
+      discountAmount: number;
+    };
     let newOrderId = '';
+    let splitSliceCount = 0;
     await withRestaurantTableLocks(pool, lockKeys, async () => {
       await UnitOfWork.run(pool, async (client: PoolClient) => {
+        // Lock source order rows inside the table lock so concurrent voids/splits cannot race.
+        await client.query(
+          `SELECT id FROM pos_order_items WHERE order_id = $1 FOR UPDATE`,
+          [sourceOrderId],
+        );
+        const source = await ordersRepository.getById(client, sourceOrderId);
+        if (!source || source.status !== 'PENDING') {
+          throw new BusinessError('Only open checks can split', 'ERR_RESTAURANT_CHECK_CLOSED');
+        }
+
+        const sourceItems = source.items || [];
+        const byId = new Map(sourceItems.map((i) => [i.id, i]));
+        const slices: MoveSlice[] = [];
+        for (const [itemId, req] of moveRequests) {
+          const row = byId.get(itemId);
+          if (!row) {
+            throw new ValidationError('One or more lines are not on this check');
+          }
+          const onHand = Money.toNumber(Money.parseDb(String(row.quantity)));
+          const moveQty = req === 'FULL' ? onHand : req;
+          if (moveQty > onHand + 1e-9) {
+            throw new ValidationError(
+              `Cannot move ${moveQty} of "${row.productName}" — only ${onHand} on the check`,
+            );
+          }
+          slices.push({
+            itemId,
+            onHand,
+            moveQty,
+            unitPrice: Money.toNumber(Money.parseDb(String(row.unitPrice))),
+            discountAmount: Money.toNumber(Money.parseDb(String(row.discountAmount || 0))),
+          });
+        }
+
+        // After moves, at least one unit must remain on the source check.
+        let remainingUnits = sourceItems.reduce(
+          (s, it) => s + Money.toNumber(Money.parseDb(String(it.quantity))),
+          0,
+        );
+        for (const slice of slices) remainingUnits -= slice.moveQty;
+        if (remainingUnits <= 1e-9) {
+          throw new ValidationError('Cannot split all lines — leave at least one on the source check');
+        }
+        splitSliceCount = slices.length;
+
         if (!sameTable) {
           const lockedTo = await restaurantRepository.getTableById(client, input.targetTableId);
           if (!lockedTo || lockedTo.status !== 'FREE' || lockedTo.currentOrderId) {
             throw new BusinessError('Target table must be free', 'ERR_RESTAURANT_TABLE_BUSY');
           }
-          targetTable = lockedTo;
         }
 
         const destTableId = sameTable ? sourceMeta.tableId! : input.targetTableId;
@@ -2683,7 +2760,7 @@ export const restaurantService = {
     logger.info('Restaurant check split', {
       sourceOrderId,
       newOrderId,
-      itemCount: slices.length,
+      itemCount: splitSliceCount,
       sameTable,
       targetTableId: input.targetTableId,
     });

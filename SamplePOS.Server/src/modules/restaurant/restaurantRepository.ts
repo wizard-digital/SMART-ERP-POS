@@ -519,12 +519,14 @@ export const restaurantRepository = {
       waiterName: string | null;
       /** FOA ticket note (user-facing; system shell notes filtered on FOH). */
       notes: string | null;
+      itemCount: number;
     }>
   > {
     const result = await conn.query(
       `SELECT o.id, o.order_number, o.total_amount, o.created_at,
               o.waiter_id, uw.full_name AS waiter_name,
-              o.notes
+              o.notes,
+              (SELECT COUNT(*)::int FROM pos_order_items oi WHERE oi.order_id = o.id) AS item_count
        FROM pos_orders o
        LEFT JOIN users uw ON uw.id = o.waiter_id
        WHERE o.table_id = $1
@@ -533,14 +535,21 @@ export const restaurantRepository = {
        ORDER BY o.created_at ASC`,
       [tableId],
     );
-    return result.rows.map((r) => convertKeysToCamelCase(r) as {
-      id: string;
-      orderNumber: string;
-      totalAmount: string;
-      createdAt: string;
-      waiterId: string | null;
-      waiterName: string | null;
-      notes: string | null;
+    return result.rows.map((r) => {
+      const camel = convertKeysToCamelCase(r) as {
+        id: string;
+        orderNumber: string;
+        totalAmount: string;
+        createdAt: string;
+        waiterId: string | null;
+        waiterName: string | null;
+        notes: string | null;
+        itemCount?: number | string;
+      };
+      return {
+        ...camel,
+        itemCount: Number(camel.itemCount ?? 0),
+      };
     });
   },
 
@@ -1021,7 +1030,8 @@ export const restaurantRepository = {
        FROM pos_order_items oi
        LEFT JOIN products p ON p.id = oi.product_id
        WHERE oi.order_id = $1 AND oi.id = ANY($2::uuid[])
-       ORDER BY oi.product_name`,
+       ORDER BY oi.product_name
+       FOR UPDATE OF oi`,
       [orderId, itemIds],
     );
     return result.rows.map(
@@ -1067,7 +1077,8 @@ export const restaurantRepository = {
        FROM pos_order_items oi
        LEFT JOIN products p ON p.id = oi.product_id
        WHERE oi.order_id = $1 AND oi.kitchen_sent_at IS NOT NULL
-       ORDER BY oi.product_name`,
+       ORDER BY oi.product_name
+       FOR UPDATE OF oi`,
       [orderId],
     );
     return result.rows.map(

@@ -268,7 +268,7 @@ describe('Restaurant optimistic online add (behavioral proof)', () => {
         startedGen: 1,
         paintGen: 2,
         cached: painted,
-        incoming: empty,
+        incoming: empty as never,
       }).order?.items,
     ).toEqual(painted.order.items);
     // Same open check id with momentarily empty items — keep paint.
@@ -309,7 +309,7 @@ describe('Restaurant optimistic online add (behavioral proof)', () => {
       startedGen: 5,
       paintGen: 5,
       cached: paidGhost,
-      incoming: freeTable,
+      incoming: freeTable as never,
     });
     expect(cleared.order).toBeNull();
     expect(cleared.order?.items).toBeUndefined();
@@ -561,7 +561,7 @@ describe('CASHIER: ticket note stays on the check after items', () => {
       startedGen: 2,
       paintGen: 2,
       cached: withItem,
-      incoming,
+      incoming: incoming as never,
     });
     expect(coalesced.order?.items.length).toBeGreaterThan(0);
     expect(displayTicketNote(coalesced.order?.notes)).toBe('No ice');

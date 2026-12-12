@@ -1,0 +1,53 @@
+{
+  "timestamp": "2026-12-12T21:36:25.283Z",
+  "passed": 9,
+  "failed": 0,
+  "total": 9,
+  "results": [
+    {
+      "gate": "PG1_CONCURRENT_VOID_LOCK",
+      "pass": true,
+      "detail": "4 parallel -1 ok=4/4 -> qty=1, total=15000; final 2 parallel -> fulfilled=1, rejected=\"Open restaurant check required to void\", order=CANCELLED, table=FREE"
+    },
+    {
+      "gate": "PG2_CONCURRENT_CANCEL_LOCK",
+      "pass": true,
+      "detail": "2 parallel cancelCheck -> fulfilled=1, rejected=\"ERR_RESTAURANT_CHECK_CLOSED\", voidKotCount=1"
+    },
+    {
+      "gate": "PG3_EMPTY_HEADER_AND_PREFETCH_POINTER",
+      "pass": true,
+      "detail": "defaultOpen.order=POPULATED, items=1, ptrAfterPrefetch=KEPT_POPULATED"
+    },
+    {
+      "gate": "PG4_CONCURRENT_SPLIT_AND_VOID",
+      "pass": true,
+      "detail": "split=fulfilled, void=fulfilled, totalUnitsAcrossTable=3 (expected 3)"
+    },
+    {
+      "gate": "UI1_SLOW_TABLE_OPEN_NO_EMPTY_FLASH",
+      "pass": true,
+      "detail": "loadingVisible=true, emptyFlashed=false, wingsVisible=true"
+    },
+    {
+      "gate": "UI4_RAPID_MINUS_NO_STALE_ID_ERRORS",
+      "pass": true,
+      "detail": "remainingLines=0, voidCalls=4, distinctIds=4, server400s=0, errorToast=false"
+    },
+    {
+      "gate": "UI2_TRANSIENT_503_RETRY_NO_EMPTY",
+      "pass": true,
+      "detail": "errBanner=true, emptyVisible=false, pastaAfterRetry=true"
+    },
+    {
+      "gate": "UI3_REOPEN_FREE_TABLE_FRESH_FETCH",
+      "pass": true,
+      "detail": "pizzaVisibleImmediatelyOnReopen=true"
+    },
+    {
+      "gate": "UI5_RAPID_TICKET_SWITCH_NO_STALE_OVERWRITE",
+      "pass": true,
+      "detail": "pastaInTicket=true, pizzaInTicket=false, activateCalls=[\"20000000-0000-4000-8000-00000000004b\"]"
+    }
+  ]
+}
