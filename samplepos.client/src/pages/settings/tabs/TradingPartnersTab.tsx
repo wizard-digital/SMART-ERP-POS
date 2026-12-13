@@ -35,7 +35,7 @@ function isIdentityCard(v: unknown): v is TenantIdentityCard {
 }
 
 function IdentityCardPanel({ canManage }: { canManage: boolean }) {
-  const { data: card, isLoading } = usePartnerIdentity();
+  const { data: card, isLoading, isError, error, refetch, isFetching } = usePartnerIdentity();
   const { data: keys = [] } = useSigningKeys(canManage);
   const rotate = useRotateSigningKey();
   const json = useMemo(() => (card ? JSON.stringify(card, null, 2) : ''), [card]);
@@ -63,20 +63,34 @@ function IdentityCardPanel({ canManage }: { canManage: boolean }) {
     <section className="rounded-lg bg-white p-6 shadow-sm" data-testid="partners-identity">
       <h2 className="text-lg font-semibold text-gray-900">Your signing identity</h2>
       <p className="mt-1 text-sm text-gray-600">
-        Every exported transfer is signed with this tenant's Ed25519 key. Share the <em>public</em> identity card with partners so they can trust your packages. The private key never leaves the server.
+        Every exported transfer is signed with this business's key. Share your identity card with partners so they can trust your packages. The private key never leaves the server.
       </p>
-      {isLoading || !card ? (
-        <p className="mt-3 text-sm text-gray-500">Loading…</p>
+      {isLoading ? (
+        <p className="mt-3 text-sm text-gray-500" aria-busy="true">Loading signing identity…</p>
+      ) : isError || !card ? (
+        <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950" data-testid="identity-load-error">
+          <p>Signing identity could not be loaded{error ? `: ${getErrorMessage(error)}` : '.'}</p>
+          <button
+            type="button"
+            onClick={() => void refetch()}
+            disabled={isFetching}
+            className="mt-2 rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-sm font-medium hover:bg-amber-50 disabled:opacity-50"
+            data-testid="identity-retry"
+          >
+            {isFetching ? 'Retrying…' : 'Retry'}
+          </button>
+        </div>
       ) : (
-        <div className="mt-3 grid gap-3 md:grid-cols-2">
+        <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <dl className="space-y-1 text-sm">
-            <div className="flex gap-2"><dt className="w-28 text-gray-500">Tenant</dt><dd className="font-medium">{card.tenantName} <span className="text-gray-500">({card.tenantSlug})</span></dd></div>
-            <div className="flex gap-2"><dt className="w-28 text-gray-500">Tenant ID</dt><dd className="font-mono text-xs">{card.tenantId}</dd></div>
-            <div className="flex gap-2"><dt className="w-28 text-gray-500">Algorithm</dt><dd>{card.keyAlgorithm} · key v{card.keyVersion}</dd></div>
+            <div className="flex gap-2"><dt className="w-28 text-gray-500">Business</dt><dd className="font-medium">{card.tenantName}</dd></div>
+            <div className="flex gap-2"><dt className="w-28 text-gray-500">Reference</dt><dd>{card.tenantSlug}</dd></div>
+            <div className="flex gap-2"><dt className="w-28 text-gray-500">Key version</dt><dd>v{card.keyVersion}</dd></div>
             <div className="flex gap-2"><dt className="w-28 text-gray-500">Fingerprint</dt><dd className="font-mono text-xs break-all" data-testid="identity-fingerprint">{card.keyFingerprint}</dd></div>
           </dl>
           <div className="flex flex-col gap-2">
-            <textarea readOnly value={json} rows={6} className="w-full rounded border border-gray-300 bg-gray-50 p-2 font-mono text-[11px]" data-testid="identity-json" />
+            {/* Identity card bytes stay off-screen; Copy/Download still share the full card. */}
+            <textarea readOnly value={json} rows={1} className="sr-only" aria-hidden tabIndex={-1} data-testid="identity-json" />
             <div className="flex flex-wrap gap-2">
               <button type="button" onClick={() => void copy()} className="rounded-lg bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700" data-testid="identity-copy">Copy identity card</button>
               <button type="button" onClick={download} className="rounded-lg border border-gray-300 px-3 py-1.5 text-sm hover:bg-gray-50">Download</button>
@@ -145,8 +159,15 @@ function RegisterPartnerForm({ onDone }: { onDone: () => void }) {
   return (
     <div className="mt-4 rounded-lg border border-blue-200 bg-blue-50/40 p-4" data-testid="partner-register-form">
       <h3 className="text-sm font-semibold text-gray-900">Register a trusted partner</h3>
-      <label className="mt-2 block text-xs text-gray-700">Paste the partner's identity card (JSON) — fields fill automatically
-        <textarea value={pasted} onChange={(e) => applyPaste(e.target.value)} rows={3} className="mt-1 w-full rounded border border-gray-300 p-2 font-mono text-[11px]" placeholder='{"tenantId": "...", "publicKey": "...", ...}' data-testid="partner-paste" />
+      <label className="mt-2 block text-xs text-gray-700">Paste the identity card your partner shared — fields fill automatically
+        <textarea
+          value={pasted}
+          onChange={(e) => applyPaste(e.target.value)}
+          rows={3}
+          className="mt-1 w-full rounded border border-gray-300 p-2 text-sm"
+          placeholder="Paste identity card here"
+          data-testid="partner-paste"
+        />
       </label>
       <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
         <label className="text-xs text-gray-700">Partner tenant ID
@@ -155,13 +176,13 @@ function RegisterPartnerForm({ onDone }: { onDone: () => void }) {
         <label className="text-xs text-gray-700">Partner name
           <input value={form.partnerName} onChange={(e) => setForm({ ...form, partnerName: e.target.value })} className="mt-1 w-full rounded border border-gray-300 px-2 py-1.5 text-sm" data-testid="partner-name" />
         </label>
-        <label className="text-xs text-gray-700">Reference (slug)
+        <label className="text-xs text-gray-700">Reference
           <input value={form.partnerReference} onChange={(e) => setForm({ ...form, partnerReference: e.target.value })} className="mt-1 w-full rounded border border-gray-300 px-2 py-1.5 text-sm" />
         </label>
         <label className="text-xs text-gray-700">Key version
           <input type="number" min={1} value={form.keyVersion} onChange={(e) => setForm({ ...form, keyVersion: Number(e.target.value) || 1 })} className="mt-1 w-full rounded border border-gray-300 px-2 py-1.5 text-sm" />
         </label>
-        <label className="text-xs text-gray-700 sm:col-span-2">Ed25519 public key (base64, 32 bytes)
+        <label className="text-xs text-gray-700 sm:col-span-2">Public key
           <input value={form.publicKey} onChange={(e) => setForm({ ...form, publicKey: e.target.value })} className="mt-1 w-full rounded border border-gray-300 px-2 py-1.5 font-mono text-xs" data-testid="partner-public-key" />
         </label>
       </div>
@@ -203,7 +224,7 @@ function PartnerRow({ p, canManage }: { p: TradingPartner; canManage: boolean })
         </td>
         <td className="px-3 py-2 font-mono text-[11px]">
           <div title={p.keyFingerprint}>{p.keyFingerprint.slice(0, 24)}…</div>
-          <div className="text-gray-500">{p.keyAlgorithm} v{p.keyVersion}</div>
+          <div className="text-gray-500">Key v{p.keyVersion}</div>
         </td>
         <td className="px-3 py-2 text-xs">
           <label className="flex items-center gap-1"><input type="checkbox" disabled={!canManage || !active} checked={p.allowInbound} onChange={(e) => update.mutate({ partnerId: p.id, allowInbound: e.target.checked }, { onError: onErr })} /> Inbound</label>
@@ -218,11 +239,11 @@ function PartnerRow({ p, canManage }: { p: TradingPartner; canManage: boolean })
                 <button
                   type="button"
                   onClick={() => {
-                    const text = window.prompt('Paste the partner\'s NEW identity card (JSON):');
+                    const text = window.prompt("Paste the partner's new identity card:");
                     if (!text) return;
                     let card: unknown;
-                    try { card = JSON.parse(text); } catch { toast.error('Not valid JSON'); return; }
-                    if (!isIdentityCard(card)) { toast.error('Not an identity card'); return; }
+                    try { card = JSON.parse(text); } catch { toast.error('That identity card could not be read'); return; }
+                    if (!isIdentityCard(card)) { toast.error('That is not a valid identity card'); return; }
                     const reason = window.prompt('Rotation reason:');
                     if (!reason?.trim()) return;
                     rotate.mutate({ partnerId: p.id, publicKey: card.publicKey, keyVersion: card.keyVersion, reason: reason.trim() }, { onSuccess: () => toast.success('Partner key rotated'), onError: onErr });

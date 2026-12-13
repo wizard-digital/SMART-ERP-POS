@@ -314,6 +314,14 @@ describe('cross-tenant transfer — two real tenant databases', () => {
     expect(notSptx.errors.join(' ')).toMatch(/Not a SPTX package/);
     const ackAsTransfer = await importService.validate(b, TENANT_B, { ...pkg, kind: 'ACKNOWLEDGEMENT' });
     expect(ackAsTransfer.errors.join(' ')).toMatch(/acknowledgement/i);
+    expect(ackAsTransfer.errors.join(' ')).toMatch(/Import acknowledgement/i);
+    // Wrappers that operators sometimes save from network/devtools must unwrap to the same envelope.
+    const wrappedOk = await importService.validate(b, TENANT_B, { package: pkg });
+    expect(wrappedOk.errors.join(' ')).not.toMatch(/Not a SPTX package/);
+    expect(wrappedOk.destinationMatches).toBe(true);
+    const doubleEncoded = await importService.validate(b, TENANT_B, JSON.stringify(pkg));
+    expect(doubleEncoded.destinationMatches).toBe(true);
+    await expect(dispatchService.importAcknowledgement(a, TENANT_A, pkg, clerkA)).rejects.toThrow(/transfer package/i);
     const huge = { ...pkg, manifest: { ...(pkg.manifest as SptxManifest), dispatch: { ...(pkg.manifest as SptxManifest).dispatch, notes: 'x'.repeat(shared.SPTX_MAX_PACKAGE_BYTES + 10) } } };
     const hugePreview = await importService.validate(b, TENANT_B, huge);
     expect(hugePreview.errors.join(' ')).toMatch(/exceeds/);
@@ -552,11 +560,13 @@ describe('cross-tenant transfer — two real tenant databases', () => {
     expect(recon.events.map((e) => e.eventType)).toContain('IMPORT_POSTED');
     prove('G', 'reconciliation-view', { events: recon.events.map((e) => e.eventType), lines: recon.lines });
 
-    // Acknowledgement back to A
+    // Acknowledgement back to A (including { package: … } wrapper normalize)
     const ack = await importService.buildAcknowledgement(b, TENANT_B, imp.id, clerk(usersB));
     expect(ack.pkg.kind).toBe('ACKNOWLEDGEMENT');
     expect(ack.pkg.signature.keyFingerprint).toBe(cardB.keyFingerprint);
-    const ackInA = await dispatchService.importAcknowledgement(a, TENANT_A, ack.pkg, clerkA);
+    expect(shared.acknowledgementPackagePreflightError(ack.pkg)).toBeNull();
+    expect(shared.acknowledgementPackagePreflightError(pkg)).toMatch(/transfer package/i);
+    const ackInA = await dispatchService.importAcknowledgement(a, TENANT_A, { package: ack.pkg }, clerkA);
     expect(ackInA.status).toBe('ACKNOWLEDGED');
     expect(ackInA.acknowledgement?.receiverStatus).toBe('RECEIVED_POSTED');
     expect(ackInA.acknowledgement?.acceptedQtyTotal).toBe(12);

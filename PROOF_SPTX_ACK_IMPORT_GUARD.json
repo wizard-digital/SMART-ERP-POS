@@ -1,0 +1,47 @@
+{
+  "artifact": "PROOF_SPTX_ACK_IMPORT_GUARD",
+  "verdict": "PASS",
+  "at": "2026-12-13T07:07:44.938Z",
+  "client": "http://localhost:5173",
+  "api": "http://localhost:3001",
+  "outDir": "C:\\Users\\Chase\\AppData\\Local\\Temp\\sptx-ack-guard-H8xRN2",
+  "steps": [
+    {
+      "n": 1,
+      "step": "api-login",
+      "ok": true,
+      "email": "admin@samplepos.com",
+      "permissionCount": 133
+    },
+    {
+      "n": 2,
+      "step": "ack-button-label",
+      "label": "Import acknowledgement (-ack.sptx)",
+      "ok": true,
+      "url": "http://localhost:5173/inventory/partner-transfers"
+    },
+    {
+      "n": 3,
+      "step": "reject-transfer-file",
+      "toast": "This file is a transfer package (.sptx), not an acknowledgement. Ask your partner to open Partner inbound → that transfer → Download acknowledgement (the file name ends with -ack.sptx), then import that file here.",
+      "ok": true
+    },
+    {
+      "n": 4,
+      "step": "reject-identity-card",
+      "toast": "Acknowledgement package is malformed (format: Invalid literal value, expected \"SPTX\"; version: Invalid literal value, expected 1; kind: Required; integrity: Required; signature: Required)",
+      "ok": true
+    },
+    {
+      "n": 5,
+      "step": "api-reject-transfer",
+      "status": 400,
+      "error": "This file is a transfer package (.sptx), not an acknowledgement. Ask your partner to open Partner inbound → that transfer → Download acknowledgement (the file name ends with -ack.sptx), then import that file here.",
+      "ok": true
+    }
+  ],
+  "shots": [
+    "C:\\Users\\Chase\\AppData\\Local\\Temp\\sptx-ack-guard-H8xRN2\\01-transfer-as-ack.png",
+    "C:\\Users\\Chase\\AppData\\Local\\Temp\\sptx-ack-guard-H8xRN2\\02-identity-as-ack.png"
+  ]
+}

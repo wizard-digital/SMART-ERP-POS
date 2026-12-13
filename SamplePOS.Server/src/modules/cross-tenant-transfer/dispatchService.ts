@@ -22,8 +22,10 @@ import {
   SptxAcknowledgementManifestSchema,
   SptxManifestSchema,
   SptxPackageEnvelopeSchema,
+  acknowledgementPackagePreflightError,
   canTransitionDispatch,
   canonicalJsonStringify,
+  normalizeSptxPackagePayload,
   round6,
   type CreateDispatchInput,
   type DispatchDocument,
@@ -560,22 +562,23 @@ export const dispatchService = {
    * and references our transfer UUID. Updates status to ACKNOWLEDGED and stores the summary.
    */
   async importAcknowledgement(pool: Pool, tenant: TenantIdentity, rawPackage: unknown, actor: Actor): Promise<DispatchDocument> {
-    const env = SptxPackageEnvelopeSchema.safeParse(rawPackage);
-    if (!env.success) throw new ValidationError('Acknowledgement package is malformed');
-    if (env.data.kind !== 'ACKNOWLEDGEMENT') throw new ValidationError('Package is not an acknowledgement');
-    if (!manifestHashMatches(env.data.manifest, env.data.integrity.manifestSha256)) {
+    const normalized = normalizeSptxPackagePayload(rawPackage);
+    const preflight = acknowledgementPackagePreflightError(normalized);
+    if (preflight) throw new ValidationError(preflight);
+    const env = SptxPackageEnvelopeSchema.parse(normalized);
+    if (!manifestHashMatches(env.manifest, env.integrity.manifestSha256)) {
       throw new ValidationError('Acknowledgement integrity hash does not match');
     }
-    const parsed = SptxAcknowledgementManifestSchema.safeParse(env.data.manifest);
+    const parsed = SptxAcknowledgementManifestSchema.safeParse(env.manifest);
     if (!parsed.success) throw new ValidationError('Acknowledgement manifest is invalid');
     const ack: SptxAcknowledgementManifest = parsed.data;
     if (ack.destination.tenantId !== tenant.tenantId) {
       throw new BusinessError('Acknowledgement is addressed to a different tenant', 'ERR_CT_WRONG_DESTINATION');
     }
-    const partner = await tradingPartnerRepository.findByTenantAndFingerprint(pool, ack.sender.tenantId, env.data.signature.keyFingerprint);
+    const partner = await tradingPartnerRepository.findByTenantAndFingerprint(pool, ack.sender.tenantId, env.signature.keyFingerprint);
     if (!partner) throw new BusinessError('Acknowledgement signer is not a registered trading partner key', 'ERR_CT_UNTRUSTED_SENDER');
     if (partner.trustStatus !== 'ACTIVE') throw new BusinessError(`Partner key is ${partner.trustStatus}`, 'ERR_CT_PARTNER_NOT_ACTIVE');
-    if (!verifyManifestSignature(ack, env.data.signature.value, partner.publicKey)) {
+    if (!verifyManifestSignature(ack, env.signature.value, partner.publicKey)) {
       throw new BusinessError('Acknowledgement signature is invalid', 'ERR_CT_SIGNATURE_INVALID');
     }
     const client = await pool.connect();

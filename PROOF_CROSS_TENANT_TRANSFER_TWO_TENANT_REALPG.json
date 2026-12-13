@@ -1,20 +1,20 @@
 {
   "title": "PROOF_CROSS_TENANT_TRANSFER_TWO_TENANT_REALPG",
-  "runAt": "2026-12-06T18:34:09.361Z",
+  "runAt": "2026-12-13T07:03:29.930Z",
   "verdict": "PASS",
   "databases": {
-    "senderA": "sp_scratch_4d460cf5",
-    "receiverB": "sp_scratch_d36dadf9",
+    "senderA": "sp_scratch_bb42bbb6",
+    "receiverB": "sp_scratch_1dd8586b",
     "template": "pos_template@661"
   },
   "tenants": {
     "A": {
-      "tenantId": "4d91e17f-e6a8-4289-bd32-7006892b1fe6",
+      "tenantId": "0e8bfd9d-af30-423f-b15b-39f562be600a",
       "tenantSlug": "alpha-foods",
       "tenantName": "Alpha Foods Ltd"
     },
     "B": {
-      "tenantId": "69a70b98-267c-460f-941e-5bffc681668c",
+      "tenantId": "06e41289-3186-4166-b769-4720be757e5a",
       "tenantSlug": "beta-mart",
       "tenantName": "Beta Mart Ltd"
     }
@@ -24,8 +24,8 @@
       "section": "A",
       "name": "identity-cards",
       "detail": {
-        "aFingerprint": "cc2ab7aab7f61405",
-        "bFingerprint": "25a7c50fe76294a1",
+        "aFingerprint": "87e529b2ecc3228d",
+        "bFingerprint": "1c31e4bf62dbccac",
         "privateKeySealed": true
       }
     },
@@ -33,8 +33,8 @@
       "section": "A",
       "name": "mutual-trust",
       "detail": {
-        "partnerBinA": "54148292",
-        "partnerAinB": "ae6d47f4",
+        "partnerBinA": "90c7bbbb",
+        "partnerAinB": "4052b441",
         "duplicateKeyRejected": true
       }
     },
@@ -91,7 +91,7 @@
       "detail": {
         "fileName": "XT-2026-00002.sptx",
         "bytes": 2510,
-        "sha256": "6f2a880c8efcec4a",
+        "sha256": "56e00a83f00f952c",
         "signatureVerified": true
       }
     },
@@ -111,7 +111,7 @@
           "Sender \"Alpha Foods Ltd\" is not a registered trading partner"
         ],
         "unknownKey": [
-          "Package signed with an unknown key (fingerprint a240553516391fa1…) for partner Alpha Foods Ltd. Register the rotated key before importing."
+          "Package signed with an unknown key (fingerprint 1ce2d6a84c130439…) for partner Alpha Foods Ltd. Register the rotated key before importing."
         ],
         "badVersion": [
           "Unsupported package version 2 (supported: 1)"
@@ -133,7 +133,7 @@
           "Signing key of Alpha Foods Ltd was revoked (compromised laptop)"
         ],
         "rotatedVersion": 2,
-        "newPartnerRecord": "3f367650",
+        "newPartnerRecord": "6c904edf",
         "oldPackageStillRefused": true
       }
     },
@@ -141,7 +141,7 @@
       "section": "D",
       "name": "import-created",
       "detail": {
-        "importId": "b508f097",
+        "importId": "a2c8f640",
         "status": "PRODUCT_REVIEW_REQUIRED",
         "matches": [
           "MATCHED_BARCODE",
@@ -184,9 +184,9 @@
       "detail": {
         "clerkForbidden": true,
         "created": {
-          "sku": "A-ONLY-SPICE-MXC6K9T3",
+          "sku": "A-ONLY-SPICE-MXLHZ2FH",
           "name": "Spice Mix 200g",
-          "barcode": "5900MXC6K9T33",
+          "barcode": "5900MXLHZ2FH3",
           "cost_price": "0.00",
           "selling_price": "5.00",
           "is_taxable": false,
@@ -199,14 +199,14 @@
       "section": "E",
       "name": "map-ambiguous",
       "detail": {
-        "mappedTo": "ddc6e840",
+        "mappedTo": "f5718d03",
         "status": "READY_FOR_VERIFICATION",
         "grnItems": 4,
         "mappings": [
-          "SHARED-OIL-MXC6K9T3→SHARED-OIL-MXC6K9T3:AUTO_SKU",
-          "A-RICE-MXC6K9T3→B-RICE-MXC6K9T3:AUTO_BARCODE",
-          "A-SOAP-MXC6K9T3→B-SOAP-B-MXC6K9T3:MANUAL_MAP",
-          "A-ONLY-SPICE-MXC6K9T3→A-ONLY-SPICE-MXC6K9T3:CREATED_FROM_IMPORT"
+          "SHARED-OIL-MXLHZ2FH→SHARED-OIL-MXLHZ2FH:AUTO_SKU",
+          "A-RICE-MXLHZ2FH→B-RICE-MXLHZ2FH:AUTO_BARCODE",
+          "A-SOAP-MXLHZ2FH→B-SOAP-B-MXLHZ2FH:MANUAL_MAP",
+          "A-ONLY-SPICE-MXLHZ2FH→A-ONLY-SPICE-MXLHZ2FH:CREATED_FROM_IMPORT"
         ]
       }
     },
@@ -415,7 +415,7 @@
               "observedQty": 4,
               "discrepancies": [],
               "dispatchedQty": 4,
-              "senderProductId": "74dfbe01-cfd6-4b17-88f0-60424e8ad09e"
+              "senderProductId": "d66c9df1-1961-41a5-bfcb-b2068c39a016"
             },
             {
               "lineNumber": 2,
@@ -429,7 +429,7 @@
                 }
               ],
               "dispatchedQty": 5,
-              "senderProductId": "50441c18-cd68-404e-a893-e9bb20d59bac"
+              "senderProductId": "900f70c8-f741-466b-9d79-f2fbbd127c17"
             },
             {
               "lineNumber": 3,
@@ -443,7 +443,7 @@
                 }
               ],
               "dispatchedQty": 3,
-              "senderProductId": "e815683f-412a-427f-824c-c613ab2b2d17"
+              "senderProductId": "58adf2ba-e80b-472c-af4b-4ce129d84ede"
             },
             {
               "lineNumber": 4,
@@ -451,10 +451,10 @@
               "observedQty": 2,
               "discrepancies": [],
               "dispatchedQty": 2,
-              "senderProductId": "77562770-d122-4cf9-a1c7-2225adb40b9e"
+              "senderProductId": "a5723aed-abfd-4699-a7e4-e1b87a25a2b2"
             }
           ],
-          "acknowledgedAt": "2026-12-06T18:34:07.988Z",
+          "acknowledgedAt": "2026-12-13T07:03:28.895Z",
           "receiverStatus": "RECEIVED_POSTED",
           "acceptedQtyTotal": 12,
           "discrepancyCount": 2,
@@ -485,11 +485,11 @@
       "detail": {
         "receiverBatches": [
           {
-            "batch_number": "LOT-R2-MXC6K9T3",
+            "batch_number": "LOT-R2-MXLHZ2FH",
             "remaining_quantity": "4.0000"
           },
           {
-            "batch_number": "LOT-R2-MXC6K9T3/XT-2026-00007",
+            "batch_number": "LOT-R2-MXLHZ2FH/XT-2026-00007",
             "remaining_quantity": "2.0000"
           }
         ],
@@ -509,14 +509,14 @@
         "holdReason": "Receiving rule: Business Rule Violation: BR-INV-011 - Expiry date is required for products that track expiry",
         "withoutExpiryRejected": true,
         "afterVerify": "RECEIVED_POSTED",
-        "receiverBatch": "RCV-T-MXC6K9T3"
+        "receiverBatch": "RCV-T-MXLHZ2FH"
       }
     },
     {
       "section": "J",
       "name": "create-product-unknown-sender-unit",
       "detail": {
-        "senderUnit": "try9T3",
+        "senderUnit": "try2FH",
         "refusedWithoutConfirm": true,
         "rolledBack": true,
         "createdBaseUnit": "EA",

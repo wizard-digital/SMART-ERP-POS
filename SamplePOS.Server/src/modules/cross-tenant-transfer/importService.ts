@@ -25,6 +25,7 @@ import {
   deriveImportStatus,
   isAutoResolvedMatch,
   matchImportLine,
+  normalizeSptxPackagePayload,
   planVerification,
   round6,
   summarizeImport,
@@ -135,8 +136,9 @@ async function matchLine(db: Db, senderTenantId: string, line: SptxManifest['lin
  * Full validation pipeline. Never throws for package problems — returns errors in the preview.
  * Throws only for infrastructure failures.
  */
-async function validatePackage(pool: Db, tenant: TenantIdentity, rawPackage: unknown): Promise<{ preview: ImportPreview; validated: ValidatedPackage | null }> {
+async function validatePackage(pool: Db, tenant: TenantIdentity, rawInput: unknown): Promise<{ preview: ImportPreview; validated: ValidatedPackage | null; normalizedPackage: unknown }> {
   const preview = emptyPreview();
+  const rawPackage = normalizeSptxPackagePayload(rawInput);
 
   const serialized = (() => {
     try {
@@ -147,11 +149,11 @@ async function validatePackage(pool: Db, tenant: TenantIdentity, rawPackage: unk
   })();
   if (!serialized) {
     preview.errors.push('Package is not valid JSON');
-    return { preview, validated: null };
+    return { preview, validated: null, normalizedPackage: rawPackage };
   }
   if (Buffer.byteLength(serialized, 'utf8') > SPTX_MAX_PACKAGE_BYTES) {
     preview.errors.push(`Package exceeds the ${Math.round(SPTX_MAX_PACKAGE_BYTES / 1024)} KB limit`);
-    return { preview, validated: null };
+    return { preview, validated: null, normalizedPackage: rawPackage };
   }
 
   const env = SptxPackageEnvelopeSchema.safeParse(rawPackage);
@@ -160,21 +162,21 @@ async function validatePackage(pool: Db, tenant: TenantIdentity, rawPackage: unk
     if (raw.format !== SPTX_FORMAT) preview.errors.push('Not a SPTX package (format marker missing)');
     else if (raw.version !== SPTX_PACKAGE_VERSION) preview.errors.push(`Unsupported package version ${String(raw.version)} (supported: ${SPTX_PACKAGE_VERSION})`);
     else preview.errors.push(`Package envelope is malformed: ${env.error.issues.slice(0, 5).map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`);
-    return { preview, validated: null };
+    return { preview, validated: null, normalizedPackage: rawPackage };
   }
   if (env.data.kind !== 'TRANSFER') {
-    preview.errors.push('Package is an acknowledgement, not a transfer. Use the sender workbench to import acknowledgements.');
-    return { preview, validated: null };
+    preview.errors.push('Package is an acknowledgement, not a transfer. Use Partner transfers → Import acknowledgement (-ack.sptx) on the sending business.');
+    return { preview, validated: null, normalizedPackage: rawPackage };
   }
   if (env.data.signature.algorithm !== SPTX_SIGNATURE_ALGORITHM || env.data.integrity.algorithm !== SPTX_HASH_ALGORITHM) {
     preview.errors.push('Unsupported signature or hash algorithm');
-    return { preview, validated: null };
+    return { preview, validated: null, normalizedPackage: rawPackage };
   }
 
   const manifestParsed = SptxManifestSchema.safeParse(env.data.manifest);
   if (!manifestParsed.success) {
     preview.errors.push(`Manifest is invalid: ${manifestParsed.error.issues.slice(0, 8).map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`);
-    return { preview, validated: null };
+    return { preview, validated: null, normalizedPackage: rawPackage };
   }
   const manifest = manifestParsed.data;
   preview.transferUuid = manifest.transferUuid;
@@ -265,7 +267,7 @@ async function validatePackage(pool: Db, tenant: TenantIdentity, rawPackage: unk
     partner && preview.signatureVerified && preview.destinationMatches && manifestHashMatches(manifest, env.data.integrity.manifestSha256)
       ? { manifest, partner, manifestSha256, packageSha256: sha256Hex(Buffer.from(serialized, 'utf8')), keyFingerprint }
       : null;
-  return { preview, validated };
+  return { preview, validated, normalizedPackage: rawPackage };
 }
 
 // ---------------------------------------------------------------------------
@@ -452,7 +454,7 @@ export const importService = {
    * the existing document; identical UUID with different content is rejected and audited.
    */
   async importPackage(pool: Pool, tenant: TenantIdentity, rawPackage: unknown, opts: { destinationStoreId?: string | null; fileName?: string | null }, actor: ImportActor): Promise<{ doc: ImportDocument; created: boolean }> {
-    const { preview, validated } = await validatePackage(pool, tenant, rawPackage);
+    const { preview, validated, normalizedPackage } = await validatePackage(pool, tenant, rawPackage);
 
     if (preview.alreadyImported) {
       const conflict = preview.errors.some((e) => e.includes('DIFFERENT content'));
@@ -509,7 +511,7 @@ export const importService = {
           senderName: manifest.sender.tenantName,
           dispatchNumber: manifest.dispatch.dispatchNumber,
           dispatchDate: manifest.dispatch.dispatchDate,
-          pkg: rawPackage,
+          pkg: normalizedPackage,
           packageSha256,
           manifestSha256,
           signatureKeyFingerprint: keyFingerprint,

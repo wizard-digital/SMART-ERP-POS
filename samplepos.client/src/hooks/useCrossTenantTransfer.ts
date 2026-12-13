@@ -17,6 +17,11 @@ import type {
   TradingPartner,
   VerifyLineInput,
 } from '@shared/cross-tenant-transfer/types';
+import {
+  acknowledgementPackagePreflightError,
+  assertSptxEnvelope,
+  normalizeSptxPackagePayload,
+} from '@shared/cross-tenant-transfer/packageNormalize';
 import { GOODS_RECEIPTS_KEYS } from './useGoodsReceipts';
 
 const BASE = '/partner-transfers';
@@ -75,7 +80,8 @@ function unwrap<T>(res: { data: ApiResponse<T> }): T {
 
 /** Trigger a browser download of a `.sptx` package (JSON text). */
 export function downloadSptx(pkg: SptxPackage, fileName: string): void {
-  const blob = new Blob([JSON.stringify(pkg, null, 2)], { type: 'application/json' });
+  const envelope = assertSptxEnvelope(pkg);
+  const blob = new Blob([JSON.stringify(envelope, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -91,10 +97,18 @@ export async function readSptxFile(file: File, maxBytes = 2 * 1024 * 1024): Prom
   if (file.size > maxBytes) throw new Error(`File exceeds the ${Math.round(maxBytes / 1024)} KB limit`);
   const text = await file.text();
   try {
-    return JSON.parse(text) as unknown;
+    return normalizeSptxPackagePayload(JSON.parse(text) as unknown);
   } catch {
     throw new Error('File is not a valid .sptx package (not JSON)');
   }
+}
+
+/** Client-side guard before posting an acknowledgement import. */
+export function assertAcknowledgementPackage(pkg: unknown): unknown {
+  const normalized = normalizeSptxPackagePayload(pkg);
+  const err = acknowledgementPackagePreflightError(normalized);
+  if (err) throw new Error(err);
+  return normalized;
 }
 
 // ----------------------------------------------------------------------------- identity, keys, policy
@@ -282,8 +296,9 @@ export function useExportPartnerDispatch() {
     mutationFn: async (id: string) => {
       const res = await api.get<SptxPackage>(`${BASE}/dispatches/${id}/export`);
       const fileName = (res.headers?.['x-sptx-filename'] as string | undefined) ?? `${id}.sptx`;
-      downloadSptx(res.data, fileName);
-      return { fileName, pkg: res.data };
+      const pkg = assertSptxEnvelope(res.data, 'TRANSFER') as SptxPackage;
+      downloadSptx(pkg, fileName);
+      return { fileName, pkg };
     },
     onSuccess: (_d, id) => invalidateDispatches(qc, id),
   });
@@ -292,7 +307,10 @@ export function useExportPartnerDispatch() {
 export function useImportAcknowledgement() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (pkg: unknown) => unwrap(await api.post<ApiResponse<DispatchDocument>>(`${BASE}/dispatches/acknowledgements/import`, { package: pkg })),
+    mutationFn: async (pkg: unknown) => {
+      const normalized = assertAcknowledgementPackage(pkg);
+      return unwrap(await api.post<ApiResponse<DispatchDocument>>(`${BASE}/dispatches/acknowledgements/import`, { package: normalized }));
+    },
     onSuccess: (doc) => invalidateDispatches(qc, doc.id),
   });
 }
@@ -414,7 +432,8 @@ export function useDownloadAcknowledgement() {
     mutationFn: async (importId: string) => {
       const res = await api.get<SptxPackage>(`${BASE}/imports/${importId}/acknowledgement`);
       const fileName = (res.headers?.['x-sptx-filename'] as string | undefined) ?? `${importId}-ack.sptx`;
-      downloadSptx(res.data, fileName);
+      const pkg = assertSptxEnvelope(res.data, 'ACKNOWLEDGEMENT') as SptxPackage;
+      downloadSptx(pkg, fileName);
       return { fileName };
     },
   });

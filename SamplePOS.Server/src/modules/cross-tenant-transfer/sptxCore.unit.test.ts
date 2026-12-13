@@ -5,6 +5,11 @@ import { beforeAll, describe, expect, it } from '@jest/globals';
 import { canonicalJsonStringify } from '../../../../shared/cross-tenant-transfer/canonicalJson.js';
 import { matchImportLine, planVerification, uomNamesCompatible, deriveImportStatus } from '../../../../shared/cross-tenant-transfer/rules.js';
 import { SptxManifestSchema, SptxPackageEnvelopeSchema } from '../../../../shared/cross-tenant-transfer/manifestSchema.js';
+import {
+  acknowledgementPackagePreflightError,
+  assertSptxEnvelope,
+  normalizeSptxPackagePayload,
+} from '../../../../shared/cross-tenant-transfer/packageNormalize.js';
 
 process.env.SPTX_KEY_ENCRYPTION_SECRET = 'unit-test-sptx-wrap-secret-0123456789abcdef';
 
@@ -90,6 +95,49 @@ describe('manifest schema', () => {
   it('envelope rejects unknown format/version', () => {
     expect(SptxPackageEnvelopeSchema.safeParse({ format: 'ZIP', version: 1, kind: 'TRANSFER', manifest: {}, integrity: { algorithm: 'SHA-256', manifestSha256: 'a'.repeat(64) }, signature: { algorithm: 'Ed25519', keyId: 'k', keyFingerprint: 'b'.repeat(64), keyVersion: 1, value: 'c'.repeat(88) } }).success).toBe(false);
     expect(SptxPackageEnvelopeSchema.safeParse({ format: 'SPTX', version: 1, kind: 'TRANSFER', manifest: {}, integrity: { algorithm: 'SHA-256', manifestSha256: 'a'.repeat(64) }, signature: { algorithm: 'Ed25519', keyId: 'k', keyFingerprint: 'b'.repeat(64), keyVersion: 1, value: 'c'.repeat(88) } }).success).toBe(true);
+  });
+});
+
+describe('acknowledgement package preflight', () => {
+  const envelope = {
+    format: 'SPTX' as const,
+    version: 1 as const,
+    kind: 'ACKNOWLEDGEMENT' as const,
+    manifest: {},
+    integrity: { algorithm: 'SHA-256' as const, manifestSha256: 'a'.repeat(64) },
+    signature: {
+      algorithm: 'Ed25519' as const,
+      keyId: 'k',
+      keyFingerprint: 'b'.repeat(64),
+      keyVersion: 1,
+      value: 'c'.repeat(88),
+    },
+  };
+
+  it('normalizes double-encoded JSON and { package } wrappers', () => {
+    expect(normalizeSptxPackagePayload(JSON.stringify(envelope))).toEqual(envelope);
+    expect(normalizeSptxPackagePayload({ package: envelope })).toEqual(envelope);
+    expect(normalizeSptxPackagePayload({ success: true, data: envelope })).toEqual(envelope);
+  });
+
+  it('accepts a valid acknowledgement envelope', () => {
+    expect(acknowledgementPackagePreflightError(envelope)).toBeNull();
+    expect(assertSptxEnvelope(envelope, 'ACKNOWLEDGEMENT').kind).toBe('ACKNOWLEDGEMENT');
+  });
+
+  it('rejects a transfer package with an actionable message', () => {
+    const msg = acknowledgementPackagePreflightError({ ...envelope, kind: 'TRANSFER' });
+    expect(msg).toMatch(/transfer package/i);
+    expect(msg).toMatch(/-ack\.sptx/i);
+  });
+
+  it('rejects identity-card shaped JSON as malformed', () => {
+    const msg = acknowledgementPackagePreflightError({
+      tenantId: '6f1c0e1e-2222-4a2b-8b3c-aaaaaaaaaaaa',
+      publicKey: 'x',
+      keyFingerprint: 'y',
+    });
+    expect(msg).toMatch(/malformed/i);
   });
 });
 

@@ -328,9 +328,12 @@ export default function PartnerDispatchPage() {
       primaryActions={
         canDispatch && mode.kind === 'list' ? (
           <div className="flex gap-2">
-            <label className="inline-flex cursor-pointer items-center rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-900 hover:bg-emerald-100">
+            <label
+              className="inline-flex cursor-pointer items-center rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-900 hover:bg-emerald-100"
+              title="Import the partner's *-ack.sptx file (not the transfer package you exported)"
+            >
               <input ref={ackRef} type="file" accept=".sptx,application/json" className="sr-only" onChange={(e) => void onAckFile(e.target.files?.[0])} data-testid="dispatch-ack-input" />
-              {importAck.isPending ? 'Importing…' : 'Import acknowledgement'}
+              {importAck.isPending ? 'Importing…' : 'Import acknowledgement (-ack.sptx)'}
             </label>
             <button type="button" onClick={() => setMode({ kind: 'new' })} className="rounded-lg bg-violet-600 px-4 py-2 text-sm font-semibold text-white hover:bg-violet-700" data-testid="dispatch-new">
               + New dispatch
