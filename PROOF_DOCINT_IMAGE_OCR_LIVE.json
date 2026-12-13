@@ -1,0 +1,61 @@
+{
+  "proofId": "PROOF_DOCINT_IMAGE_OCR_LIVE",
+  "generatedAt": "2026-12-13T21:43:04.875Z",
+  "elapsedMs": 2994,
+  "sourceImage": {
+    "path": "SamplePOS.Server/uploads/documents/2026/12/WhatsApp_Image_2026_12_13_at_9_12_35_PM_1797196828677_ff580c5e-7748-4858-9a59-a2320b53cafb.jpeg",
+    "bytes": 53778,
+    "sha256": "34f9f00405ef191895a1d2856179e5740178fcb0abd731e34b2a4beb857b307c",
+    "magicHex": "ffd8ff",
+    "detectedKind": "jpeg",
+    "detectedMime": "image/jpeg",
+    "jpegMagicOk": true
+  },
+  "ocr": {
+    "available": true,
+    "engineId": "local-ocr",
+    "sendsDataExternally": false,
+    "recognizeMs": 1347,
+    "textChars": 325,
+    "textPreview": "a - Aap yd\n«il Credit Note ol —_\nD 1-Ju spk dT -\nRE\n6/0780702082\nnd tnd Mol i\nEUDICC CREAM (Fusidic Acid, Betamethasone) 15am 210 6,000.00) TO !\n| Expiry: 1-Dec de pi\ni es 45,000.00 PA 45,000.00\nLevitiracetam 500MG 60S EA\n2000028 1 PA|42.00000|PA\nCT |\nExpiry. W-Nov28\n| | |\n| | |\n| |\ni\n[\nr\n| UGX 99,000.00\n- _ EXAOE\nUganda Si",
+    "meanConfidence": 44,
+    "warnings": [
+      "OCR engine: tesseract.js (image/jpeg)"
+    ],
+    "hasReadableText": true
+  },
+  "extraction": {
+    "providerId": "image-ocr",
+    "providerVersion": "1.1.0",
+    "extractMs": 1137,
+    "documentTypeHint": "SUPPLIER_CREDIT_NOTE",
+    "supplierName": null,
+    "externalDocumentNumber": null,
+    "documentDate": null,
+    "currency": "UGX",
+    "total": null,
+    "lineCount": 0,
+    "linesPreview": [],
+    "warnings": [
+      "OCR engine: tesseract.js (image/jpeg)"
+    ],
+    "rawTextPreviewChars": 325
+  },
+  "lifecycleGates": {
+    "canReprocessQueued": true,
+    "canTransitionQueuedToProcessing": true,
+    "queuedRetryAllowed": true,
+    "queuedCancelAllowed": true,
+    "queuedDraftPoAllowed": false
+  },
+  "acceptance": {
+    "jpegAcceptedBySignature": true,
+    "ocrEngineAvailable": true,
+    "ocrReturnedText": true,
+    "imageProviderUsed": true,
+    "queuedCanEnterProcessing": true,
+    "queuedCanRetry": true,
+    "noCloudOcr": true
+  },
+  "verdict": "PASS"
+}
