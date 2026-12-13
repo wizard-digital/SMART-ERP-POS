@@ -68,6 +68,8 @@ export interface CostPriceChangeAlert {
 export interface CreateGRResult {
   gr: GoodsReceipt;
   items: GoodsReceiptItem[];
+  /** True when an existing DRAFT GR for this PO was returned instead of inserting another. */
+  reusedExistingDraft?: boolean;
   manualPO?: {
     id: string;
     poNumber: string;
@@ -75,6 +77,15 @@ export interface CreateGRResult {
     status: string;
     totalAmount: number;
   };
+}
+
+function isPgUniqueViolation(err: unknown): boolean {
+  return Boolean(
+    err &&
+      typeof err === 'object' &&
+      'code' in err &&
+      (err as { code: unknown }).code === '23505',
+  );
 }
 
 export interface FinalizeGRResult {
@@ -261,6 +272,23 @@ export const goodsReceiptService = {
 
       if (purchaseOrderId) {
         await assertPOAllowsReceiving(client, purchaseOrderId);
+        // Serialize concurrent From-PO / DocInt / send-PO creates on the same order.
+        await client.query(`SELECT id FROM purchase_orders WHERE id = $1 FOR UPDATE`, [
+          purchaseOrderId,
+        ]);
+        const existingDraft = await goodsReceiptRepository.findDraftGRByPurchaseOrderId(
+          client,
+          purchaseOrderId,
+        );
+        if (existingDraft) {
+          await syncDraftGRLinesFromPO(client, existingDraft.id);
+          logger.info('Reused existing draft goods receipt — refused duplicate create', {
+            purchaseOrderId,
+            grId: existingDraft.id,
+            grNumber: existingDraft.grNumber,
+          });
+          return { grId: existingDraft.id, reusedExistingDraft: true as const };
+        }
       }
 
       // If supplierId provided without purchaseOrderId, create auto-generated manual PO
@@ -332,13 +360,33 @@ export const goodsReceiptService = {
       }
 
       // Create GR header (now with purchaseOrderId from manual PO if created)
-      const gr = await goodsReceiptRepository.createGR(client, {
-        purchaseOrderId: purchaseOrderId,
-        receiptDate: data.receiptDate,
-        notes: data.notes ?? null,
-        receivedBy: data.receivedBy,
-        source: data.supplierId && !data.purchaseOrderId ? 'MANUAL' : 'PURCHASE_ORDER',
-      });
+      let gr;
+      try {
+        gr = await goodsReceiptRepository.createGR(client, {
+          purchaseOrderId: purchaseOrderId,
+          receiptDate: data.receiptDate,
+          notes: data.notes ?? null,
+          receivedBy: data.receivedBy,
+          source: data.supplierId && !data.purchaseOrderId ? 'MANUAL' : 'PURCHASE_ORDER',
+        });
+      } catch (err) {
+        if (isPgUniqueViolation(err) && purchaseOrderId) {
+          const raced = await goodsReceiptRepository.findDraftGRByPurchaseOrderId(
+            client,
+            purchaseOrderId,
+          );
+          if (raced) {
+            await syncDraftGRLinesFromPO(client, raced.id);
+            logger.info('Reused draft GR after unique-index race', {
+              purchaseOrderId,
+              grId: raced.id,
+              grNumber: raced.grNumber,
+            });
+            return { grId: raced.id, reusedExistingDraft: true as const };
+          }
+        }
+        throw err;
+      }
 
       // Validate and insert items
       const itemsToInsert: CreateGRItemData[] = [];
@@ -484,6 +532,7 @@ export const goodsReceiptService = {
 
       return {
         grId: gr.id,
+        reusedExistingDraft: false as const,
         manualPOData: manualPO
           ? {
             id: manualPO.id,
@@ -503,6 +552,7 @@ export const goodsReceiptService = {
     return {
       gr: full.gr,
       items: full.items,
+      reusedExistingDraft: txResult.reusedExistingDraft === true,
       manualPO: txResult.manualPOData,
     };
   },

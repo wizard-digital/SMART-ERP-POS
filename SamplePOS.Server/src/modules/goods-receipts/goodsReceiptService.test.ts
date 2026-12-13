@@ -19,10 +19,12 @@ const mockGRRepo = {
     getGRItemWithParent: jest.fn<MockFn>(),
     finalizeGR: jest.fn<MockFn>(),
     cancelGR: jest.fn<MockFn>(),
+    findDraftGRByPurchaseOrderId: jest.fn<MockFn>().mockResolvedValue(null),
 };
 
 const mockCreateManualPO = jest.fn<MockFn>();
 const mockResolveCanonicalProductUom = jest.fn<MockFn>();
+const mockGetPOById = jest.fn<MockFn>();
 
 jest.unstable_mockModule('./goodsReceiptRepository.js', () => ({
     goodsReceiptRepository: mockGRRepo,
@@ -31,7 +33,7 @@ jest.unstable_mockModule('./goodsReceiptRepository.js', () => ({
 
 jest.unstable_mockModule('../purchase-orders/purchaseOrderRepository.js', () => ({
     purchaseOrderRepository: {
-        getPOById: jest.fn<MockFn>(),
+        getPOById: mockGetPOById,
         updatePOStatus: jest.fn<MockFn>(),
         createManualPO: mockCreateManualPO,
     },
@@ -350,6 +352,94 @@ describe('goodsReceiptService', () => {
             const result = await goodsReceiptService.listGRs(mockPool, 1, 20);
             expect(result.grs).toHaveLength(1);
             expect(result.total).toBe(1);
+        });
+    });
+
+    describe('createGR one DRAFT per PO', () => {
+        const poLinkedPayload = {
+            supplierId: 'sup-1',
+            purchaseOrderId: 'po-1',
+            receiptDate: '2026-12-13',
+            receivedBy: 'user-1',
+            notes: null,
+            items: [
+                {
+                    poItemId: 'poi-1',
+                    productId: 'prod-1',
+                    productName: 'Widget',
+                    orderedQuantity: 5,
+                    receivedQuantity: 0,
+                    unitCost: 10,
+                },
+            ],
+        };
+
+        function mockPendingPo() {
+            mockGetPOById.mockResolvedValue({
+                po: { id: 'po-1', status: 'PENDING', manualReceipt: false },
+                items: [
+                    {
+                        id: 'poi-1',
+                        productId: 'prod-1',
+                        productName: 'Widget',
+                        quantity: 5,
+                        unitCost: 10,
+                    },
+                ],
+            });
+        }
+
+        it('reuses an existing DRAFT GR instead of inserting another', async () => {
+            mockPendingPo();
+            mockGRRepo.findDraftGRByPurchaseOrderId.mockResolvedValue({
+                id: 'gr-existing',
+                grNumber: 'GR-2026-0023',
+                status: 'DRAFT',
+                purchaseOrderId: 'po-1',
+            });
+            mockGRRepo.getGRById.mockResolvedValue({
+                gr: {
+                    id: 'gr-existing',
+                    grNumber: 'GR-2026-0023',
+                    status: 'DRAFT',
+                    purchaseOrderId: 'po-1',
+                },
+                items: [{ id: 'gri-1', poItemId: 'poi-1', productId: 'prod-1' }],
+            });
+
+            const result = await goodsReceiptService.createGR(mockPool, poLinkedPayload);
+
+            expect(mockGRRepo.createGR).not.toHaveBeenCalled();
+            expect(result.reusedExistingDraft).toBe(true);
+            expect(result.gr.id).toBe('gr-existing');
+            expect(result.gr.grNumber).toBe('GR-2026-0023');
+        });
+
+        it('reuses the winner when insert races unique one-draft-per-PO', async () => {
+            mockPendingPo();
+            mockGRRepo.findDraftGRByPurchaseOrderId
+                .mockResolvedValueOnce(null)
+                .mockResolvedValue({
+                    id: 'gr-winner',
+                    grNumber: 'GR-2026-0024',
+                    status: 'DRAFT',
+                    purchaseOrderId: 'po-1',
+                });
+            mockGRRepo.createGR.mockRejectedValue({ code: '23505', message: 'duplicate key' });
+            mockGRRepo.getGRById.mockResolvedValue({
+                gr: {
+                    id: 'gr-winner',
+                    grNumber: 'GR-2026-0024',
+                    status: 'DRAFT',
+                    purchaseOrderId: 'po-1',
+                },
+                items: [{ id: 'gri-1', poItemId: 'poi-1', productId: 'prod-1' }],
+            });
+
+            const result = await goodsReceiptService.createGR(mockPool, poLinkedPayload);
+
+            expect(result.reusedExistingDraft).toBe(true);
+            expect(result.gr.id).toBe('gr-winner');
         });
     });
 });

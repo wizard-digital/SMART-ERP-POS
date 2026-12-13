@@ -636,13 +636,41 @@ export const purchaseOrderService = {
 
       const receiptDate = getBusinessDate();
 
-      const goodsReceipt = await goodsReceiptRepository.createGR(client, {
-        purchaseOrderId: id,
-        receiptDate,
-        notes: null,
-        receivedBy: userId,
-        source: 'PURCHASE_ORDER',
-      });
+      const isPgUniqueViolation = (err: unknown): boolean =>
+        Boolean(
+          err &&
+            typeof err === 'object' &&
+            'code' in err &&
+            (err as { code: unknown }).code === '23505',
+        );
+
+      let goodsReceipt;
+      try {
+        goodsReceipt = await goodsReceiptRepository.createGR(client, {
+          purchaseOrderId: id,
+          receiptDate,
+          notes: null,
+          receivedBy: userId,
+          source: 'PURCHASE_ORDER',
+        });
+      } catch (err) {
+        if (isPgUniqueViolation(err)) {
+          const raced = await goodsReceiptRepository.findDraftGRByPurchaseOrderId(client, id);
+          if (raced) {
+            await goodsReceiptService.syncDraftGRLinesFromPO(client, raced.id);
+            return {
+              po: { ...po, sent_date: new Date() },
+              goodsReceipt: {
+                id: raced.id,
+                receiptNumber: raced.grNumber,
+                status: 'DRAFT',
+                message: 'Existing goods receipt draft updated from purchase order lines.',
+              },
+            };
+          }
+        }
+        throw err;
+      }
 
       type POItemRow = PurchaseOrderItem & {
         product_id?: string;

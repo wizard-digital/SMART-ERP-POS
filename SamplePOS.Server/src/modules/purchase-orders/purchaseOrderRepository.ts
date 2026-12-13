@@ -757,6 +757,30 @@ export const purchaseOrderRepository = {
   },
 
   /**
+   * Find an open (non-cancelled) PO whose notes contain a unique fragment
+   * (Document Intelligence: `DocInt staging <documentId>`).
+   */
+  async findOpenPoByNoteContains(
+    pool: Pool | PoolClient,
+    supplierId: string,
+    noteFragment: string,
+  ): Promise<PurchaseOrder | null> {
+    const trimmed = noteFragment.trim();
+    if (!trimmed) return null;
+    const result = await pool.query(
+      `SELECT *
+         FROM purchase_orders
+        WHERE supplier_id = $1
+          AND notes ILIKE $2
+          AND status <> 'CANCELLED'
+        ORDER BY created_at DESC
+        LIMIT 1`,
+      [supplierId, `%${trimmed}%`],
+    );
+    return result.rows[0] ? mapPurchaseOrderRow(result.rows[0]) : null;
+  },
+
+  /**
    * Hard-delete a CANCELLED purchase order and all its items.
    * Only allowed when status = 'CANCELLED' and no goods receipts exist.
    */

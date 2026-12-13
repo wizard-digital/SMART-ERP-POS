@@ -4,6 +4,7 @@ import fs from 'fs/promises';
 import { v4 as uuidv4 } from 'uuid';
 import logger from '../../utils/logger.js';
 import { DocumentRepository, Document, DocumentCreateData } from './documentRepository.js';
+import { resolveSafeDocumentPath } from './pathSafety.js';
 
 export interface FileUploadResult {
   document: Document;
@@ -192,7 +193,13 @@ export class DocumentService {
       throw new Error('Document not found');
     }
 
-    const filePath = path.join(this.uploadDir, document.path);
+    let filePath: string;
+    try {
+      filePath = resolveSafeDocumentPath(this.uploadDir, document.path);
+    } catch (error) {
+      logger.error('Document path failed jail check', { documentId, path: document.path, error });
+      throw new Error('Document file path is invalid');
+    }
 
     try {
       await fs.access(filePath);
@@ -201,6 +208,22 @@ export class DocumentService {
       logger.error('Document file not found on disk', { documentId, filePath });
       throw new Error('Document file not found');
     }
+  }
+
+  /**
+   * Replace document metadata object (full replace of metadata column).
+   */
+  async updateDocumentMetadata(documentId: string, metadata: Record<string, unknown>): Promise<boolean> {
+    const document = await this.documentRepo.findById(documentId);
+    if (!document) {
+      throw new Error('Document not found');
+    }
+    return this.documentRepo.updateMetadata(documentId, metadata);
+  }
+
+  /** Expose upload root for callers that must enforce the same path jail. */
+  getUploadDir(): string {
+    return this.uploadDir;
   }
 
   /**

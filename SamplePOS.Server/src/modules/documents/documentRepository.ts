@@ -31,6 +31,19 @@ export interface DocumentCreateData {
   metadata?: Record<string, unknown>;
 }
 
+function parseJsonField<T>(value: unknown, fallback: T): T {
+  if (value == null) return fallback;
+  if (typeof value === 'object') return value as T;
+  if (typeof value === 'string') {
+    try {
+      return JSON.parse(value) as T;
+    } catch {
+      return fallback;
+    }
+  }
+  return fallback;
+}
+
 export class DocumentRepository {
   constructor(private pool: Pool) { }
 
@@ -67,8 +80,8 @@ export class DocumentRepository {
       ]);
 
       const document = result.rows[0];
-      document.tags = JSON.parse(document.tags || '[]');
-      document.metadata = JSON.parse(document.metadata || '{}');
+      document.tags = parseJsonField(document.tags, [] as string[]);
+      document.metadata = parseJsonField(document.metadata, {} as Record<string, unknown>);
 
       logger.info('Document created successfully', { documentId: document.id, filename: data.filename });
       return document;
@@ -99,8 +112,8 @@ export class DocumentRepository {
       }
 
       const document = result.rows[0];
-      document.tags = JSON.parse(document.tags || '[]');
-      document.metadata = JSON.parse(document.metadata || '{}');
+      document.tags = parseJsonField(document.tags, [] as string[]);
+      document.metadata = parseJsonField(document.metadata, {} as Record<string, unknown>);
 
       return document;
     } catch (error) {
@@ -128,8 +141,8 @@ export class DocumentRepository {
 
       return result.rows.map(doc => ({
         ...doc,
-        tags: JSON.parse(doc.tags || '[]'),
-        metadata: JSON.parse(doc.metadata || '{}'),
+        tags: parseJsonField(doc.tags, [] as string[]),
+        metadata: parseJsonField(doc.metadata, {} as Record<string, unknown>),
       }));
     } catch (error) {
       logger.error('Error finding documents by entity', { error, entityType, entityId });
@@ -152,6 +165,24 @@ export class DocumentRepository {
       return (result.rowCount ?? 0) > 0;
     } catch (error) {
       logger.error('Error updating document entity association', { error, id, entityType, entityId });
+      throw error;
+    }
+  }
+
+  /**
+   * Replace metadata JSON (merge is caller's responsibility).
+   */
+  async updateMetadata(id: string, metadata: Record<string, unknown>): Promise<boolean> {
+    const query = `
+      UPDATE documents
+      SET metadata = $1::jsonb, updated_at = NOW()
+      WHERE id = $2 AND is_active = true
+    `;
+    try {
+      const result = await this.pool.query(query, [JSON.stringify(metadata ?? {}), id]);
+      return (result.rowCount ?? 0) > 0;
+    } catch (error) {
+      logger.error('Error updating document metadata', { error, id });
       throw error;
     }
   }
@@ -268,8 +299,8 @@ export class DocumentRepository {
 
       const documents = dataResult.rows.map(doc => ({
         ...doc,
-        tags: JSON.parse(doc.tags || '[]'),
-        metadata: JSON.parse(doc.metadata || '{}'),
+        tags: parseJsonField(doc.tags, [] as string[]),
+        metadata: parseJsonField(doc.metadata, {} as Record<string, unknown>),
       }));
 
       return {
