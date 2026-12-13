@@ -155,13 +155,9 @@ fi
 echo ">>> Migrations complete"
 echo ""
 
-# Build app containers one at a time — parallel Vite+tsc OOMs the 2GB host.
-echo ">>> Building backend..."
-docker compose -f docker-compose.deploy.yml build backend
-echo ">>> Building frontend..."
-docker compose -f docker-compose.deploy.yml build frontend
-
 # Host .env is durable; container FS is ephemeral.
+# SPTX must exist BEFORE any `docker compose … build/up` — compose interpolates
+# SPTX_KEY_ENCRYPTION_SECRET from .env at parse time (fail-closed with :?).
 ENV_FILE="/opt/smarterp/.env"
 if [ ! -f "$ENV_FILE" ]; then
   echo ">>> FATAL: $ENV_FILE not found — cannot configure production secrets"
@@ -183,7 +179,6 @@ else
     echo ">>> FATAL: openssl rand -hex 32 failed"
     exit 1
   fi
-  # Replace empty/short line or append.
   if grep -qE '^SPTX_KEY_ENCRYPTION_SECRET=' "$ENV_FILE"; then
     tmp_env=$(mktemp)
     awk -v v="$SPTX_NEW" '
@@ -204,6 +199,12 @@ else
   chmod 600 "$ENV_FILE" 2>/dev/null || true
   echo ">>> SPTX_KEY_ENCRYPTION_SECRET written to host .env"
 fi
+
+# Build app containers one at a time — parallel Vite+tsc OOMs the 2GB host.
+echo ">>> Building backend..."
+docker compose -f docker-compose.deploy.yml build backend
+echo ">>> Building frontend..."
+docker compose -f docker-compose.deploy.yml build frontend
 
 # Web Push keys — production never auto-generates inside Node (rotating invalidates every phone).
 echo ">>> Ensuring VAPID keys persist in /opt/smarterp/.env..."
