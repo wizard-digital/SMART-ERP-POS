@@ -99,6 +99,7 @@ const InventoryReconciliationReportPage = lazyWithRetry(() => import('./pages/re
 const InventoryAnalyticsReportPage = lazyWithRetry(() => import('./pages/reports/inventory/InventoryAnalyticsReportPage'));
 const InventoryMarginsReportPage = lazyWithRetry(() => import('./pages/reports/inventory/InventoryMarginsReportPage'));
 const StoreIssueAuditReportPage = lazyWithRetry(() => import('./pages/reports/inventory/StoreIssueAuditReportPage'));
+const PartnerTransferMovementsReportPage = lazyWithRetry(() => import('./pages/reports/inventory/PartnerTransferMovementsReportPage'));
 const CategoryIntelligencePage = lazyWithRetry(() => import('./pages/reports/CategoryIntelligencePage'));
 const AdminDataManagementPage = lazyWithRetry(() => import('./pages/AdminDataManagementPage'));
 const InventoryCommandCenterPage = lazyWithRetry(() => import('./pages/inventory/InventoryCommandCenterPage'));
@@ -1556,6 +1557,16 @@ function App() {
                       <ProtectedRoute requiredPermissions={['reports.inventory_view', 'reports.read']} requiredFeature="reports">
                         <ReportFeatureGate path="/reports/inventory/store-issues">
                           <StoreIssueAuditReportPage />
+                        </ReportFeatureGate>
+                      </ProtectedRoute>
+                    }
+                  />
+                  <Route
+                    path="/reports/inventory/partner-transfers"
+                    element={
+                      <ProtectedRoute requiredPermissions={['reports.inventory_view', 'reports.read']} requiredFeature="reports">
+                        <ReportFeatureGate path="/reports/inventory/partner-transfers">
+                          <PartnerTransferMovementsReportPage />
                         </ReportFeatureGate>
                       </ProtectedRoute>
                     }

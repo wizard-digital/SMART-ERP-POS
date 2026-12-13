@@ -60,6 +60,15 @@ export const INVENTORY_LEDGER_REPORTS: InventoryReportLink[] = [
     badge: 'Control',
     storeIssueAccess: true,
   },
+  {
+    id: 'partner-transfers',
+    title: 'Partner Transfer Movements',
+    description:
+      'Stock that left via partner dispatch and arrived via partner import — by document, product, and cost.',
+    path: '/reports/inventory/partner-transfers',
+    icon: '🤝',
+    badge: 'Partners',
+  },
 ];
 
 /** Multistore warehouse network reporting */

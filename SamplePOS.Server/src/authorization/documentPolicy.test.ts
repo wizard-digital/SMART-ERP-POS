@@ -23,6 +23,15 @@ describe('documentPolicy', () => {
     );
   });
 
+  it('maps store transfer and partner dispatch PDFs to inventory transfer read', () => {
+    expect(permissionsForDocumentType('STORE_TRANSFER')).toEqual(
+      expect.arrayContaining(['inventory.read', 'inventory.transfer.dispatch']),
+    );
+    expect(permissionsForDocumentType('PARTNER_DISPATCH')).toEqual(
+      expect.arrayContaining(['inventory.read', 'inventory.transfer.dispatch']),
+    );
+  });
+
   it('maps document flow entities to module read permissions', () => {
     expect(permissionsForEntityFlow('PURCHASE_ORDER')).toContain('purchasing.read');
     expect(permissionsForEntityFlow('SALE')).toContain('sales.read');

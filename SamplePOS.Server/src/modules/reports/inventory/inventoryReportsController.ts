@@ -13,6 +13,10 @@ import { generateAnalytics } from './analyticsService.js';
 import { generateMargins } from './marginService.js';
 import { generateStoreIssueAudit } from './storeIssueAuditService.js';
 import {
+  generatePartnerTransferMovements,
+  partnerTransferDirectionLabel,
+} from './partnerTransferMovementsService.js';
+import {
   STORE_ISSUE_REVERSE_RATE_WATCH,
   formatQtyWithUom,
   storeIssueAuditMovementLabel,
@@ -335,6 +339,84 @@ export const inventoryReportsController = {
           amountFmt: formatCurrencyPDF(r.amount),
           postedByName: r.postedByName ?? '—',
           reversalReason: r.reversalReason ?? '—',
+        })),
+      );
+
+      gen.end();
+      return;
+    }
+
+    res.json({ success: true, data: report });
+  },
+
+  async getPartnerTransfers(req: Request, res: Response, pool: Pool) {
+    const report = await generatePartnerTransferMovements(pool, {
+      startDate: queryString(req, 'startDate'),
+      endDate: queryString(req, 'endDate'),
+      direction: queryString(req, 'direction'),
+      search: queryString(req, 'search'),
+    });
+
+    if (isPdf(req)) {
+      const company = await getCompanyName(pool);
+      const gen = new ReportPDFGenerator(company);
+      const doc = gen.getDocument();
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="partner-transfer-movements-${report.startDate}-${report.endDate}.pdf"`,
+      );
+      doc.pipe(res);
+
+      gen.addHeader({
+        companyName: company,
+        title: 'Partner Transfer Movements',
+        subtitle: `${report.startDate} to ${report.endDate}`,
+        generatedAt: now(),
+      });
+
+      gen.addSummaryCards([
+        {
+          label: 'Outbound',
+          value: formatCurrencyPDF(report.totals.outboundAmount),
+          color: PDFColors.primary,
+        },
+        {
+          label: 'Inbound',
+          value: formatCurrencyPDF(report.totals.inboundAmount),
+          color: PDFColors.info,
+        },
+        {
+          label: 'Net out',
+          value: formatCurrencyPDF(report.totals.netAmount),
+          color: PDFColors.success,
+        },
+        {
+          label: 'Lines',
+          value: String(report.totals.outboundLines + report.totals.inboundLines),
+          color: PDFColors.warning,
+        },
+      ]);
+
+      const columns: PDFTableColumn[] = [
+        { header: 'Date', key: 'postingDate', width: 0.1 },
+        { header: 'Document', key: 'documentNumber', width: 0.14 },
+        { header: 'Direction', key: 'directionLabel', width: 0.1 },
+        { header: 'Partner', key: 'partnerName', width: 0.14 },
+        { header: 'Product', key: 'productName', width: 0.18 },
+        { header: 'Qty', key: 'qtyFmt', width: 0.1, align: 'right' },
+        { header: 'Amount', key: 'amountFmt', width: 0.12, align: 'right' },
+        { header: 'Posted by', key: 'postedByName', width: 0.12 },
+      ];
+
+      gen.addTable(
+        columns,
+        report.rows.map((r) => ({
+          ...r,
+          directionLabel: partnerTransferDirectionLabel(r.direction),
+          qtyFmt: formatQtyWithUom(r.quantity, r.uomName),
+          amountFmt: formatCurrencyPDF(r.amount),
+          postedByName: r.postedByName ?? '—',
         })),
       );
 

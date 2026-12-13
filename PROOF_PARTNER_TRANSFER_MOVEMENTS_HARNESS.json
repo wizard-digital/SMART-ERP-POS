@@ -1,0 +1,45 @@
+{
+  "suite": "PARTNER_TRANSFER_MOVEMENTS_HARNESS",
+  "passed": true,
+  "evidence": [
+    {
+      "name": "DIRECTION_AND_TOTALS",
+      "ok": true,
+      "detail": {
+        "totals": {
+          "outboundAmount": 5000,
+          "inboundAmount": 2000,
+          "netAmount": 3000,
+          "outboundQty": 10,
+          "inboundQty": 4,
+          "outboundLines": 1,
+          "inboundLines": 1
+        }
+      }
+    },
+    {
+      "name": "GENERATE_MAPS_ROWS",
+      "ok": true,
+      "detail": {
+        "rowCount": 2,
+        "params": [
+          "2026-12-01",
+          "2026-12-31",
+          "ALL",
+          "Sugar"
+        ],
+        "usesAcceptedQty": true
+      }
+    },
+    {
+      "name": "DATE_SWAP_AND_ESCAPE",
+      "ok": true,
+      "detail": {
+        "startDate": "2026-12-01",
+        "endDate": "2026-12-31",
+        "searchParam": "a\\%\\_b"
+      }
+    }
+  ],
+  "generatedAt": "2026-12-13T09:42:24.440Z"
+}

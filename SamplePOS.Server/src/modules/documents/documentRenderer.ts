@@ -61,6 +61,11 @@ import {
     renderStoreTransferBody,
     toStoreTransferBodyData,
 } from './bodies/storeTransferBody.js';
+import {
+    renderPartnerDispatchBody,
+    toPartnerDispatchBodyData,
+} from './bodies/partnerDispatchBody.js';
+import { dispatchService } from '../cross-tenant-transfer/dispatchService.js';
 import { storeTransferService } from '../inventory/warehouse/storeTransferService.js';
 import { storeLocationRepository } from '../inventory/warehouse/storeLocationRepository.js';
 import {
@@ -138,6 +143,7 @@ export type DocumentType =
     | 'GOODS_RECEIPT'
     | 'STORE_ISSUE'
     | 'STORE_TRANSFER'
+    | 'PARTNER_DISPATCH'
     | 'DELIVERY_NOTE'
     | 'CREDIT_NOTE'
     | 'CUSTOMER_STATEMENT'
@@ -196,6 +202,8 @@ export async function render(
             return renderStoreIssue(pool, req, theme, output);
         case 'STORE_TRANSFER':
             return renderStoreTransfer(pool, req, theme, output);
+        case 'PARTNER_DISPATCH':
+            return renderPartnerDispatch(pool, req, theme, output);
         case 'DELIVERY_NOTE':
             return renderDeliveryNote(pool, req, theme, output);
         case 'CREDIT_NOTE':
@@ -782,6 +790,29 @@ async function renderStoreTransfer(
     finalizeDocument(ctx, meta);
     return {
         filename: `${doc.transferNumber || `st-${req.id}`}.pdf`,
+        contentType: 'application/pdf',
+    };
+}
+
+async function renderPartnerDispatch(
+    pool: Pool,
+    req: RenderRequest,
+    theme: DocumentTheme,
+    output: Writable,
+): Promise<RenderResult> {
+    const doc = await dispatchService.getById(pool, req.id);
+    const status = String(doc.status || 'DRAFT').toUpperCase();
+    const meta: DocumentMeta = {
+        title: 'PARTNER DISPATCH',
+        number: doc.dispatchNumber,
+        subtitle: `To ${doc.partnerName}`,
+        watermark: status === 'CANCELLED' ? 'CANCELLED' : status === 'DRAFT' ? 'DRAFT' : undefined,
+    };
+    const ctx = createDocument(meta, theme, output, { paperSize: req.paperSize ?? 'A4' });
+    renderPartnerDispatchBody(ctx, toPartnerDispatchBodyData(doc));
+    finalizeDocument(ctx, meta);
+    return {
+        filename: `${doc.dispatchNumber || `partner-dispatch-${req.id}`}.pdf`,
         contentType: 'application/pdf',
     };
 }

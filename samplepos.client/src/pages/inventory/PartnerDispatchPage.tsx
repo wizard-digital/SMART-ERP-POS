@@ -14,6 +14,7 @@ import { useCanAccess } from '../../authorization/useAuthorization';
 import { useMultistoreEnabled } from '../../hooks/useMultistore';
 import { useStoreLocations } from '../../hooks/useWarehouse';
 import { getErrorMessage } from '../../utils/api';
+import { downloadFile } from '../../utils/download';
 import {
   readSptxFile,
   useCancelPartnerDispatch,
@@ -27,7 +28,10 @@ import {
   useUpdatePartnerDispatch,
 } from '../../hooks/useCrossTenantTransfer';
 import type { CreateDispatchInput, DispatchDocument, DispatchStatus } from '@shared/cross-tenant-transfer/types';
-import { TRADING_PARTNERS_SETTINGS_ROUTE } from '@shared/cross-tenant-transfer/routes';
+import {
+  PARTNER_TRANSFER_MOVEMENTS_REPORT_ROUTE,
+  TRADING_PARTNERS_SETTINGS_ROUTE,
+} from '@shared/cross-tenant-transfer/routes';
 import { TRANSFER_PERMISSION_KEYS } from '@shared/types/transferWorkflow';
 
 const STATUS_TONE: Record<DispatchStatus, string> = {
@@ -252,6 +256,18 @@ function DispatchDetail({ id, onEdit, onClose }: { id: string; onEdit: (doc: Dis
               </button>
             </>
           )}
+          <button
+            type="button"
+            onClick={() => {
+              void downloadFile(`/documents/PARTNER_DISPATCH/${doc.id}`, `${doc.dispatchNumber}.pdf`).catch((err: Error) => {
+                toast.error(err.message || 'PDF export failed');
+              });
+            }}
+            className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-50"
+            data-testid="dispatch-pdf"
+          >
+            PDF item list
+          </button>
           {(doc.status === 'DISPATCH_AUTHORIZED' || doc.status === 'EXPORTED' || doc.status === 'ACKNOWLEDGED') && canDispatch && (
             <button type="button" onClick={() => void run(() => exportPkg.mutateAsync(doc.id), `${doc.dispatchNumber}.sptx downloaded`)} disabled={exportPkg.isPending} className="rounded-lg bg-violet-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-violet-700 disabled:opacity-50" data-testid="dispatch-export">
               {exportPkg.isPending ? 'Preparing…' : 'Export .sptx'}
@@ -326,18 +342,29 @@ export default function PartnerDispatchPage() {
       title="Partner transfers"
       description="Dispatch goods to another company running SMART-ERP-POS. Exports a digitally signed .sptx package the partner imports into their goods receipts."
       primaryActions={
-        canDispatch && mode.kind === 'list' ? (
-          <div className="flex gap-2">
-            <label
-              className="inline-flex cursor-pointer items-center rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-900 hover:bg-emerald-100"
-              title="Import the partner's *-ack.sptx file (not the transfer package you exported)"
+        mode.kind === 'list' ? (
+          <div className="flex flex-wrap gap-2">
+            <Link
+              to={PARTNER_TRANSFER_MOVEMENTS_REPORT_ROUTE}
+              className="inline-flex items-center rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50"
+              data-testid="dispatch-movements-report"
             >
-              <input ref={ackRef} type="file" accept=".sptx,application/json" className="sr-only" onChange={(e) => void onAckFile(e.target.files?.[0])} data-testid="dispatch-ack-input" />
-              {importAck.isPending ? 'Importing…' : 'Import acknowledgement (-ack.sptx)'}
-            </label>
-            <button type="button" onClick={() => setMode({ kind: 'new' })} className="rounded-lg bg-violet-600 px-4 py-2 text-sm font-semibold text-white hover:bg-violet-700" data-testid="dispatch-new">
-              + New dispatch
-            </button>
+              Movements report
+            </Link>
+            {canDispatch && (
+              <>
+                <label
+                  className="inline-flex cursor-pointer items-center rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-900 hover:bg-emerald-100"
+                  title="Import the partner's *-ack.sptx file (not the transfer package you exported)"
+                >
+                  <input ref={ackRef} type="file" accept=".sptx,application/json" className="sr-only" onChange={(e) => void onAckFile(e.target.files?.[0])} data-testid="dispatch-ack-input" />
+                  {importAck.isPending ? 'Importing…' : 'Import acknowledgement (-ack.sptx)'}
+                </label>
+                <button type="button" onClick={() => setMode({ kind: 'new' })} className="rounded-lg bg-violet-600 px-4 py-2 text-sm font-semibold text-white hover:bg-violet-700" data-testid="dispatch-new">
+                  + New dispatch
+                </button>
+              </>
+            )}
           </div>
         ) : undefined
       }

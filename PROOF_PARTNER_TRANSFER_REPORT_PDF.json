@@ -1,0 +1,37 @@
+{
+  "suite": "PARTNER_TRANSFER_REPORT_PDF",
+  "passed": true,
+  "gates": [
+    {
+      "id": "REPORT_SERVICE_UNION",
+      "ok": true,
+      "detail": "Service unions outbound dispatches and inbound posted imports (accepted qty)"
+    },
+    {
+      "id": "REPORT_ROUTE_CONTROLLER",
+      "ok": true,
+      "detail": "Reports route + PDF export wired like Store Issue Audit"
+    },
+    {
+      "id": "REPORT_PAGE_CATALOG_APP",
+      "ok": true,
+      "detail": "Report page, catalogs, and App route registered"
+    },
+    {
+      "id": "PDF_PIPELINE",
+      "ok": true,
+      "detail": "PARTNER_DISPATCH allowed, permitted, and rendered"
+    },
+    {
+      "id": "DISPATCH_PDF_BUTTON",
+      "ok": true,
+      "detail": "Detail PDF button + movements report link on PartnerDispatchPage"
+    },
+    {
+      "id": "BODY_MAPPER_ITEMS",
+      "ok": true,
+      "detail": "Body mapper produces dispatched item rows with lot/cost columns"
+    }
+  ],
+  "generatedAt": "2026-12-13T09:42:25.425Z"
+}

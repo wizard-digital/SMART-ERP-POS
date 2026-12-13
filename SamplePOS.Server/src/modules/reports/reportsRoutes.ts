@@ -87,6 +87,13 @@ export function createReportsRouter(pool: Pool) {
     requireReport('/reports/inventory/store-issues'),
     asyncHandler(async (req, res) => inventoryReportsController.getStoreIssues(req, res, p(req)))
   );
+  // Partner transfer movements = outbound dispatches + inbound posted receipts
+  router.get(
+    '/inventory/partner-transfers',
+    requirePermission('reports.read'),
+    requireReport('/reports/inventory/partner-transfers'),
+    asyncHandler(async (req, res) => inventoryReportsController.getPartnerTransfers(req, res, p(req)))
+  );
 
   router.get(
     '/inventory-adjustments',

@@ -484,6 +484,16 @@ export const PLAN_REPORT_CATALOG: readonly PlanReportDef[] = [
     defaultOnTiers: ['STARTER', 'PROFESSIONAL', 'ENTERPRISE'],
   },
   {
+    id: 'report.partner_transfers',
+    label: "Partner transfer movements",
+    description: "Outbound dispatches and inbound partner receipts",
+    path: '/reports/inventory/partner-transfers',
+    hubKey: null,
+    group: 'inventory',
+    requiresModule: 'reports',
+    defaultOnTiers: ['STARTER', 'PROFESSIONAL', 'ENTERPRISE'],
+  },
+  {
     id: 'report.store_network',
     label: "Store network",
     description: "Multistore stock and transfers",
