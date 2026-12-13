@@ -9,6 +9,8 @@ import {
   DOC_INTELLIGENCE_CLASSIFICATIONS,
   isDocIntReviewBlockingWarning,
   type DocIntelligenceClassification,
+  type DocIntelligenceProposedLot,
+  type DocIntelligenceState,
   type DocIntelligenceStatus,
 } from '@shared/domain/documentIntelligenceSsot';
 import {
@@ -466,7 +468,9 @@ export default function DocumentIntelligencePage() {
 
   const matching = selected?.state?.matching;
   const lineMatches = matching?.lines ?? [];
-  const workbench = selected?.state ? docIntelligenceWorkbench(selected.state) : null;
+  const workbench = selected?.state
+    ? docIntelligenceWorkbench(selected.state as DocIntelligenceState)
+    : null;
   const allow = (action: DocIntWorkbenchAction) => Boolean(workbench?.actions[action].allowed);
   const stepIdx = activeStep(selected?.state?.status);
   const showListPane = !mobileShowDetail;
@@ -1274,7 +1278,7 @@ export default function DocumentIntelligencePage() {
                           (l) => Number(l.sourceLineNumber) === line.sourceLineNumber,
                         );
                         const lineView = selected.state
-                          ? docIntLinePresentation(selected.state, line)
+                          ? docIntLinePresentation(selected.state as DocIntelligenceState, line)
                           : { productLocked: false, lotsLocked: false, statusLabel: line.status };
                         const uncertain = !lineView.productLocked && !line.localProductId && line.status !== 'SKIPPED';
                         return (
@@ -1332,19 +1336,7 @@ export default function DocumentIntelligencePage() {
                               }
                               locked={lineView.lotsLocked}
                               disabled={busyAction !== null || lineView.lotsLocked}
-                              lots={
-                                (ext?.proposedLots as Array<{
-                                  batchNumber?: string | null;
-                                  expiryDate?: string | null;
-                                  manufacturingDate?: string | null;
-                                  originalExpiryText?: string | null;
-                                  quantity?: number | null;
-                                  uom?: string | null;
-                                  reviewStatus?: string;
-                                  flags?: string[];
-                                  expiryPrecision?: string;
-                                }>) ?? []
-                              }
+                              lots={(ext?.proposedLots as ReviewLot[] | undefined) ?? []}
                               onSaveLots={(next) =>
                                 void runAction(`lots-${line.sourceLineNumber}`, async () => {
                                   const idx =
@@ -1642,7 +1634,11 @@ export default function DocumentIntelligencePage() {
       </AdaptivePage>
       {showAddSupplier ? (
         <QuickCreateSupplierModal
-          suggestedName={selected?.state?.extraction?.header?.supplierName ?? ''}
+          suggestedName={
+            typeof selected?.state?.extraction?.header?.supplierName === 'string'
+              ? selected.state.extraction.header.supplierName
+              : ''
+          }
           onClose={() => setShowAddSupplier(false)}
           onCreated={(s) => {
             setShowAddSupplier(false);
@@ -1692,19 +1688,7 @@ export default function DocumentIntelligencePage() {
   );
 }
 
-type ReviewLot = {
-  batchNumber?: string | null;
-  expiryDate?: string | null;
-  manufacturingDate?: string | null;
-  originalExpiryText?: string | null;
-  originalMfgText?: string | null;
-  quantity?: number | null;
-  uom?: string | null;
-  reviewStatus?: string;
-  flags?: string[];
-  expiryPrecision?: string;
-  sourcePage?: number | null;
-};
+type ReviewLot = Partial<DocIntelligenceProposedLot>;
 
 function LotReviewBlock({
   lots,
