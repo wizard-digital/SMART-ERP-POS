@@ -112,6 +112,7 @@ const SupplierReturnsPage = lazyWithRetry(() => import('./pages/inventory/Suppli
 const ReceivingWorkbench = lazyWithRetry(() => import('./pages/inventory/ReceivingWorkbench'));
 const InboundPartnerTransfersPage = lazyWithRetry(() => import('./pages/inventory/InboundPartnerTransfersPage'));
 const PartnerDispatchPage = lazyWithRetry(() => import('./pages/inventory/PartnerDispatchPage'));
+const DocumentIntelligencePage = lazyWithRetry(() => import('./pages/inventory/DocumentIntelligencePage'));
 const InternalSupplyWorkbench = lazyWithRetry(() => import('./pages/inventory/InternalSupplyWorkbench'));
 const InternalSupplyIssuePage = lazyWithRetry(() => import('./pages/inventory/InternalSupplyIssuePage'));
 const UomManagementPage = lazyWithRetry(() => import('./pages/inventory/UomManagementPage'));
@@ -1947,6 +1948,19 @@ function App() {
                       <ProtectedRoute requiredPermissions={['purchasing.read']} requiredFeature="purchase_orders">
                         <InventoryLayout>
                           <PurchaseOrdersPage />
+                        </InventoryLayout>
+                      </ProtectedRoute>
+                    }
+                  />
+                  <Route
+                    path="/inventory/document-intelligence"
+                    element={
+                      <ProtectedRoute
+                        requiredPermissions={['purchasing.read', 'accounting.read', 'inventory.read']}
+                        requiredFeature="purchase_orders"
+                      >
+                        <InventoryLayout>
+                          <DocumentIntelligencePage />
                         </InventoryLayout>
                       </ProtectedRoute>
                     }

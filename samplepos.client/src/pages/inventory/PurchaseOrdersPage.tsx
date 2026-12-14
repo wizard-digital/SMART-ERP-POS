@@ -1,5 +1,5 @@
 import { useState, useMemo, useRef, useCallback, useEffect } from 'react';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   usePurchaseOrders,
   useCreatePurchaseOrder,
@@ -1322,6 +1322,7 @@ function EditPOModal({ po, onClose, onSuccess }: EditPOModalProps) {
 
 export default function PurchaseOrdersPage() {
   const location = useLocation();
+  const navigate = useNavigate();
   const columnPrefs = useInventoryColumnPrefs('purchase-orders');
   const { show: showCol } = columnPrefs;
   // State
@@ -1834,6 +1835,14 @@ export default function PurchaseOrdersPage() {
                     onFieldChange={handleColumnSort}
                     onToggleOrder={() => setSortOrder((o) => (o === 'asc' ? 'desc' : 'asc'))}
                   />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => navigate('/inventory/document-intelligence')}
+                    data-po-doc-intelligence="true"
+                  >
+                    Import supplier documents
+                  </button>
                   <button
                     type="button"
                     role="menuitem"

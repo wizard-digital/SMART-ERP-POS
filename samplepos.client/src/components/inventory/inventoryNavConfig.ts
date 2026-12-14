@@ -88,6 +88,16 @@ export const INVENTORY_PRIMARY_NAV: InventoryNavItem[] = [
     icon: '📝',
     requiredPlanFeature: 'purchase_orders',
   },
+  {
+    id: 'document-intelligence',
+    label: 'Doc Intelligence',
+    path: '/inventory/document-intelligence',
+    icon: '📄',
+    description:
+      'Import supplier documents — review, correct, draft PO, then draft goods receipt',
+    requiredPlanFeature: 'purchase_orders',
+    requiredPermissions: ['purchasing.read', 'accounting.read', 'inventory.read'],
+  },
   { id: 'adjustments', label: 'Adjustments', path: '/inventory/adjustments', icon: '⚖️' },
   {
     id: 'store-network',

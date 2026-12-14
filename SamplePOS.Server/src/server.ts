@@ -49,6 +49,7 @@ import depositsRoutes from './modules/deposits/depositsRoutes.js';
 import { comprehensiveAccountingRoutes } from './modules/accounting/comprehensiveAccountingRoutes.js';
 import integrityRoutes from './modules/accounting/integrityRoutes.js';
 import documentRoutes from './modules/documents/documentController.js';
+import documentIntelligenceRoutes from './modules/document-intelligence/documentIntelligenceRoutes.js';
 import expenseRoutes from './routes/expenseRoutes.js';
 import erpAccountingRoutes from './routes/erpAccountingRoutes.js';
 import bankingRoutes from './routes/bankingRoutes.js';
@@ -404,6 +405,13 @@ app.use(
   documentRoutes,
 );
 
+// Document Intelligence (intake / extract / review) — distinct prefix from /api/documents
+app.use(
+  '/api/document-intelligence',
+  requireAnyFeature(['inventory', 'purchase_orders', 'suppliers', 'accounting']),
+  documentIntelligenceRoutes,
+);
+
 // ── Reports (plan: STARTER+ for general, PROFESSIONAL+ for financial) ──
 app.use('/api/reports', requireFeature('reports'), businessReportRoutes);
 
@@ -738,6 +746,29 @@ async function startServer() {
           });
       } catch (err) {
         logger.warn('CSV import worker not started (Redis may be offline)', {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+
+      // Document intelligence extraction worker (idempotent; safe retry)
+      try {
+        import('./modules/document-intelligence/documentIntelligenceWorker.js')
+          .then(({ processDocumentIntelligenceJob }) => {
+            jobQueue.processQueue('document_intelligence', async (job) => {
+              await processDocumentIntelligenceJob(
+                job.data.payload as Parameters<typeof processDocumentIntelligenceJob>[0],
+                pool,
+              );
+            });
+            logger.info('Document intelligence worker registered');
+          })
+          .catch((err) => {
+            logger.warn('Document intelligence worker not started', {
+              error: err instanceof Error ? err.message : String(err),
+            });
+          });
+      } catch (err) {
+        logger.warn('Document intelligence worker not started (Redis may be offline)', {
           error: err instanceof Error ? err.message : String(err),
         });
       }

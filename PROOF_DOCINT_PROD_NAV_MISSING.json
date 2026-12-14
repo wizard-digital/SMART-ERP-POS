@@ -1,0 +1,51 @@
+{
+  "proofId": "PROOF_DOCINT_PROD_NAV_MISSING",
+  "generatedAt": "2026-12-14T05:26:00.000Z",
+  "question": "Is Document Intelligence missing in production because deploy failed?",
+  "deploy": {
+    "runUrl": "https://github.com/wizard-digital/SMART-ERP-POS/actions/runs/49177362993",
+    "conclusion": "success",
+    "headSha": "1443501a5fb5d30e2e7d92573281ca94476c9f0b",
+    "completedAt": "2026-12-14T00:02:44Z"
+  },
+  "prodHealth": {
+    "host": "https://henber.wizarddigital-inv.com",
+    "status": 200,
+    "uptimeSecondsApprox": 19524,
+    "note": "Backend restarted near successful deploy window"
+  },
+  "spaFingerprint": {
+    "indexAsset": "/assets/index-CTa-M_hp.js",
+    "bytes": 1015808,
+    "counts": {
+      "document-intelligence": 0,
+      "DocumentIntelligence": 0,
+      "Doc Intelligence": 0,
+      "Import supplier documents": 0,
+      "partner-transfers": 6,
+      "Partner Transfers": 1,
+      "purchase-orders": 16
+    },
+    "documentIntelligencePageChunkPresent": false,
+    "partnerTransferChunksPresent": true
+  },
+  "gitRootCause": {
+    "moduleCommitted": true,
+    "pageCommitted": true,
+    "apiClientCommitted": true,
+    "uncommittedAtProbeTime": [
+      "samplepos.client/src/App.tsx (lazy route /inventory/document-intelligence)",
+      "samplepos.client/src/components/inventory/inventoryNavConfig.ts (Doc Intelligence tab)",
+      "samplepos.client/src/pages/inventory/PurchaseOrdersPage.tsx (Import supplier documents)",
+      "SamplePOS.Server/src/server.ts (/api/document-intelligence mount + worker)"
+    ],
+    "headContainsDocumentIntelligenceNavOrRoute": false
+  },
+  "tenantScreenshots": [
+    "Partner Transfers visible (Bina) — proves inventory overflow/nav works; DocInt absent",
+    "Henber inventory dashboard — no Doc Intelligence tab",
+    "Restaurant inventory dashboard — no Doc Intelligence tab"
+  ],
+  "verdict": "DEPLOY_SUCCEEDED_BUT_UI_API_WIRING_NEVER_COMMITTED",
+  "operatorImpact": "Tenants correctly do not see Document Intelligence; production SPA and API surface were never wired in the shipped commits."
+}
