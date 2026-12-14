@@ -9,6 +9,7 @@ const COLS = `
     p.barcode,
     p.name,
     COALESCE(p.is_active, TRUE) AS is_active,
+    COALESCE(p.track_expiry, FALSE) AS track_expiry,
     COALESCE(bu.symbol, bu.name) AS base_uom_name,
     COALESCE(pu.symbol, pu.name) AS purchase_uom_name
 `;
@@ -28,6 +29,7 @@ function mapRow(r: Record<string, unknown>): DocCatalogueCandidate {
     baseUomName: r.base_uom_name != null ? String(r.base_uom_name) : null,
     purchaseUomName: r.purchase_uom_name != null ? String(r.purchase_uom_name) : null,
     isActive: Boolean(r.is_active),
+    trackExpiry: Boolean(r.track_expiry),
   };
 }
 

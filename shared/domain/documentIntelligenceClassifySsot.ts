@@ -253,6 +253,17 @@ export function classifyDocument(input: ClassifySignals): ClassifyDocumentResult
     'body: generated invoice',
   );
   body('SUPPLIER_TAX_INVOICE', /\binvoice\s*(no|number|#)\b/, 3, 'body: invoice number label');
+  // Photographed invoices often OCR "INVOICE" + Batch/Expiry under goods without clean titles.
+  const batchLabelHits = (t.match(/\bbatch\s*[:.]/gi) || []).length;
+  const expiryLabelHits = (t.match(/\bexpir(?:y|ation)?\s*[:.]/gi) || []).length;
+  if (/\binvoice\b|\bnvoice\b/i.test(t) && batchLabelHits >= 1 && expiryLabelHits >= 1) {
+    add(bag, 'SUPPLIER_TAX_INVOICE', 7, 'body: invoice with batch/expiry table');
+  } else if (batchLabelHits >= 3 && expiryLabelHits >= 2 && /[\d,]+\.\d{2}/.test(t)) {
+    // Strong goods table with Batch/Expiry even when title OCR missed "INVOICE".
+    add(bag, 'SUPPLIER_TAX_INVOICE', 8, 'body: batch/expiry goods table');
+  } else if (/\binvoice\b|\bnvoice\b/i.test(t) && /[\d,]+\.\d{2}/.test(t) && /\b(?:total|amount|rate|qty|quantity)\b/i.test(t)) {
+    add(bag, 'SUPPLIER_TAX_INVOICE', 4, 'body: invoice with priced lines');
+  }
   body(
     'DELIVERY_NOTE',
     /\bdelivered\s+to\b|\bgoods\s+delivered\b|\breceived\s+in\s+good\b|\bdelivery\s+advice\b|\bdispatch\s+document\b|\bgoods\s+despatched\b/,

@@ -1,0 +1,164 @@
+{
+  "parsedLinesAroundSummary": [
+    "Total",
+    "Balance",
+    "#PRODUCT/SERVICEQTYUNIT COSTTOTAL",
+    "1Panadol Cold and Flue tabs48 EAUGX 625.00UGX 30,000.00",
+    "2KY Jelly 50g3 EAUGX 5,000.00UGX 15,000.00",
+    "3Epicephin 2g4 EAUGX 21,000.00UGX 84,000.00",
+    "SubtotalUGX 129,000.00",
+    "TotalUGX 129,000.00",
+    "Balance DueUGX 129,000.00"
+  ],
+  "salvageLinesAroundSummary": [
+    "Total",
+    "Balance",
+    "TOTAL",
+    "Panadol Cold and Flue tabs",
+    "KY Jelly 50g",
+    "Epicephin 2g",
+    "Subtotal",
+    "Total",
+    "Balance Due"
+  ],
+  "parsedExtract": [
+    {
+      "d": "Balance UGX",
+      "q": null,
+      "p": 129000,
+      "t": 129000
+    },
+    {
+      "d": "#PRODUCT/SERVICEQTYUNIT COSTTOTAL 1Panadol Cold and Flue tabs48 EAUGX",
+      "q": 48,
+      "p": 625,
+      "t": 30000
+    },
+    {
+      "d": "2KY Jelly 50g3 EAUGX",
+      "q": 3,
+      "p": 5000,
+      "t": 15000
+    },
+    {
+      "d": "3Epicephin 2g4 EAUGX",
+      "q": 4,
+      "p": 21000,
+      "t": 84000
+    },
+    {
+      "d": "SubtotalUGX",
+      "q": null,
+      "p": 129000,
+      "t": 129000
+    },
+    {
+      "d": "Balance DueUGX",
+      "q": null,
+      "p": 129000,
+      "t": 129000
+    }
+  ],
+  "salvageExtract": [
+    {
+      "d": "Panadol Cold and Flue tabs",
+      "q": 48,
+      "p": 625,
+      "t": 30000
+    },
+    {
+      "d": "KY Jelly 50g",
+      "q": 3,
+      "p": 5000,
+      "t": 15000
+    },
+    {
+      "d": "Epicephin 2g",
+      "q": 4,
+      "p": 21000,
+      "t": 84000
+    }
+  ],
+  "photoSalvage": [
+    {
+      "d": "Balance UGX",
+      "t": 129000
+    }
+  ],
+  "photoParsed": [
+    {
+      "d": "Balance UGX",
+      "t": 129000
+    },
+    {
+      "d": "#PRODUCT/SERVICEQTYUNIT COSTTOTAL 1Panadol Cold and Flue tabs48 EAUGX",
+      "t": 30000
+    },
+    {
+      "d": "2KY Jelly 50g3 EAUGX",
+      "t": 15000
+    },
+    {
+      "d": "3Epicephin 2g4 EAUGX",
+      "t": 84000
+    },
+    {
+      "d": "SubtotalUGX",
+      "t": 129000
+    },
+    {
+      "d": "Balance DueUGX",
+      "t": 129000
+    }
+  ],
+  "live": {
+    "lineCount": 6,
+    "lines": [
+      {
+        "d": "Balance UGX",
+        "q": null,
+        "p": 129000,
+        "t": 129000
+      },
+      {
+        "d": "#PRODUCT/SERVICEQTYUNIT COSTTOTAL 1Panadol Cold and Flue tabs48 EAUGX",
+        "q": 48,
+        "p": 625,
+        "t": 30000
+      },
+      {
+        "d": "2KY Jelly 50g3 EAUGX",
+        "q": 3,
+        "p": 5000,
+        "t": 15000
+      },
+      {
+        "d": "3Epicephin 2g4 EAUGX",
+        "q": 4,
+        "p": 21000,
+        "t": 84000
+      },
+      {
+        "d": "SubtotalUGX",
+        "q": null,
+        "p": 129000,
+        "t": 129000
+      },
+      {
+        "d": "Balance DueUGX",
+        "q": null,
+        "p": 129000,
+        "t": 129000
+      }
+    ],
+    "total": 129000,
+    "subtotal": 129000,
+    "balance": 129000,
+    "warnings": [
+      "Extraction summary: 1 page processed; 6 product lines extracted.",
+      "Line totals (516000) do not equal document total (129000) — flagged, not auto-corrected",
+      "Lot page OCR skipped (DOCINT_PAGE_OCR=0).",
+      "Identified as SUPPLIER_TAX_INVOICE (95%): title: supplier invoice; filename: invoice; body: tax invoice; body: SBILL number"
+    ]
+  }
+}

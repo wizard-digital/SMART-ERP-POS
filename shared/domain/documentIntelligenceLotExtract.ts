@@ -12,11 +12,11 @@ import {
 } from './documentIntelligenceLotSsot.js';
 
 const BATCH_LABEL =
-  /\b(?:batch(?:\s*(?:no\.?|number|#))?|lot(?:\s*(?:no\.?|number|code|#))?|b\/n|manufacturing\s*batch)\b/i;
+  /\b(?:batch(?:\s*(?:no\.?|number|#))?|bach|lot(?:\s*(?:no\.?|number|code|#))?|b\/n|manufacturing\s*batch)\b/i;
 const EXP_LABEL =
-  /\b(?:expiry(?:\s*date)?|expiration(?:\s*date)?|expires|use\s*by|best\s*before|valid\s*until|exp(?=\s*[:.]|\s+\d))/i;
+  /\b(?:expiry(?:\s*date)?|expiration(?:\s*date)?|expiy|expires|use\s*by|best\s*before|valid\s*until|exp(?=\s*[:.~]|\s+\d))/i;
 const MFG_LABEL =
-  /\b(?:manufactur(?:ed|ing)(?:\s*(?:on|date))?|production\s*date|date\s*of\s*manufacture|mfg(?=\s*[:.]|\s+\d))/i;
+  /\b(?:manufactur(?:ed|ing)(?:\s*(?:on|date))?|production\s*date|date\s*of\s*manufacture|mfg(?:\s*dt\.?)?)\b/i;
 
 const UNREADABLE_TOKEN = /^(?:\?+|#+|\*+|x{2,}|illegible|unreadable|blur(?:red)?)$/i;
 
@@ -36,12 +36,20 @@ function pageOfLineIndex(lines: string[], idx: number): number {
 function valueAfterLabel(line: string, label: RegExp): string | null {
   const m = line.match(label);
   if (!m || m.index == null) return null;
-  const after = line.slice(m.index + m[0].length).replace(/^[\s:.#-]+/, '');
+  // OCR noise often inserts ~~ or — between label and value (e.g. "Expiry ~~: 30-Sep-2028").
+  const after = line
+    .slice(m.index + m[0].length)
+    .replace(/^[\s:~.—\-#]+/, '')
+    .replace(/^[\s:~.—\-#]+/, '');
   if (!after) return null;
   const cut = after.split(
     /\s+(?=batch|lot\b|b\/n|exp(?:iry|iration)?|use\s+by|best\s+before|mfg|manufactur|qty|quantity)/i,
   )[0];
-  return cut.replace(/[,;]+$/, '').trim() || null;
+  return cut
+    .replace(/[,;]+$/, '')
+    .replace(/^[~.—\-\s]+/, '')
+    .replace(/[~.—\-\s]+$/, '')
+    .trim() || null;
 }
 
 function parseBatchToken(raw: string | null): { value: string | null; unreadable: boolean } {
@@ -82,25 +90,28 @@ function parseBatchDetailRow(line: string): Partial<DocIntelligenceProposedLot> 
   return lot;
 }
 
-function fillDates(
+export function materializeProposedLotDates(
   lot: DocIntelligenceProposedLot,
   preferDmy: boolean,
 ): DocIntelligenceProposedLot {
   const exp = interpretLotDate(lot.originalExpiryText, { preferDmy });
   const mfg = interpretLotDate(lot.originalMfgText, { preferDmy });
-  const flags = [...lot.flags];
-  if (exp?.ambiguous) flags.push('AMBIGUOUS_DATE');
-  if (exp?.invalid && lot.originalExpiryText) flags.push('INVALID_DATE');
-  if (mfg?.invalid && lot.originalMfgText) flags.push('INVALID_DATE');
+  // Idempotent flag set — re-materialize must not duplicate or invent flags.
+  const flags = new Set<DocIntelligenceProposedLot['flags'][number]>(lot.flags);
+  if (exp?.ambiguous) flags.add('AMBIGUOUS_DATE');
+  if (exp?.invalid && lot.originalExpiryText) flags.add('INVALID_DATE');
+  if (mfg?.invalid && lot.originalMfgText) flags.add('INVALID_DATE');
+  const flagList = [...flags];
   return {
     ...lot,
     expiryDate: exp?.ambiguous || exp?.precision === 'MONTH' ? null : exp?.iso ?? null,
     expiryPrecision: exp?.precision ?? 'UNKNOWN',
     manufacturingDate: mfg?.ambiguous || mfg?.precision === 'MONTH' ? null : mfg?.iso ?? null,
+    // Original document text is SSOT — never rewritten to ISO (no display drift).
     originalExpiryText: lot.originalExpiryText,
     originalMfgText: lot.originalMfgText,
-    flags,
-    reviewStatus: flags.includes('UNREADABLE')
+    flags: flagList,
+    reviewStatus: flagList.includes('UNREADABLE')
       ? 'UNREADABLE'
       : exp?.ambiguous || exp?.precision === 'MONTH'
         ? 'NEEDS_CONFIRMATION'
@@ -149,15 +160,14 @@ export function extractLabelBlocks(
       };
     }
     if (lowOcr) {
+      // Keep observed batch/expiry tokens; flag for confirmation — do not wipe partial success.
       lot = {
         ...lot,
-        reviewStatus: 'UNREADABLE',
-        flags: [...new Set([...lot.flags, 'UNREADABLE' as const])],
-        batchNumber: null,
-        expiryDate: null,
+        reviewStatus: 'NEEDS_CONFIRMATION',
+        fieldConfidence: Math.min(lot.fieldConfidence ?? 0.45, 0.4),
       };
     }
-    lot = annotateProposedLot(fillDates(lot, preferDmy), asOf);
+    lot = annotateProposedLot(materializeProposedLotDates(lot, preferDmy), asOf);
     if (blocks.length > 1) lot = { ...lot, labelAssociationNeedsConfirm: true, flags: [...lot.flags, 'ASSOCIATION_AMBIGUOUS'] };
     lines.push({
       sourceLineNumber: n,
@@ -272,7 +282,7 @@ export function applyProposedLotsToLines(
       if (!part) return;
       lots.push(
         annotateProposedLot(
-          fillDates(
+          materializeProposedLotDates(
             {
               ...emptyProposedLot(),
               ...part,
@@ -302,8 +312,14 @@ export function applyProposedLotsToLines(
 
     const unique = coalesceSparseLots(lots);
 
+    // Page-level OCR confidence must not wipe field-level successes.
+    // Keep readable batch/expiry text; flag for confirmation only.
     if (opts?.meanOcrConfidence != null && opts.meanOcrConfidence < 40) {
-      warnings.push('Photograph/OCR confidence is low — confirm batch and expiry; nothing was invented.');
+      if (!warnings.some((w) => /Photograph\/OCR confidence is low/i.test(w))) {
+        warnings.push(
+          'Photograph/OCR confidence is low — confirm batch and expiry; nothing was invented.',
+        );
+      }
       return {
         ...line,
         proposedLots: unique
@@ -311,10 +327,14 @@ export function applyProposedLotsToLines(
             annotateProposedLot(
               {
                 ...l,
-                reviewStatus: 'UNREADABLE',
-                flags: [...l.flags, 'UNREADABLE'],
+                reviewStatus: 'NEEDS_CONFIRMATION',
+                fieldConfidence: Math.min(l.fieldConfidence ?? 0.45, 0.4),
+                // Retain batch + expiry evidence — do not invent, do not discard.
                 batchNumber: l.batchNumber,
-                expiryDate: null,
+                expiryDate: l.expiryDate,
+                originalExpiryText: l.originalExpiryText,
+                originalMfgText: l.originalMfgText,
+                manufacturingDate: l.manufacturingDate,
               },
               asOf,
             ),

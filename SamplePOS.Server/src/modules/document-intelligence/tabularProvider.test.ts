@@ -26,4 +26,22 @@ describe('tabularProvider', () => {
       'EXTRACTED',
     );
   });
+
+  it('materializes CSV expiry column into DAY expiryDate so track-expiry products can auto-pick', async () => {
+    const csv = Buffer.from(
+      'Description,Qty,Batch,Expiry\nAmoxicillin 500mg,10,AMX-44,31/08/2027\n',
+      'utf8',
+    );
+    const result = await tabularProvider.extract({
+      buffer: csv,
+      detectedMimeType: 'text/csv',
+      originalFilename: 'lots.csv',
+      kind: 'csv',
+    });
+    const lot = result.lines[0]?.proposedLots?.[0];
+    expect(lot?.batchNumber).toBe('AMX-44');
+    expect(lot?.originalExpiryText).toBe('31/08/2027');
+    expect(lot?.expiryDate).toBe('2027-08-31');
+    expect(lot?.expiryPrecision).toBe('DAY');
+  });
 });

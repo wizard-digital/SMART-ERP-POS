@@ -198,14 +198,22 @@ export interface DocIntelligenceExtractedLine {
   /** Local catalogue SKU when the source column is explicitly SKU — never a supplier code. */
   sku?: string | null;
   supplierProductCode?: string | null;
+  /** Manufacturer / MPN when present on the document — independent of catalogue match. */
+  manufacturerCode?: string | null;
   barcode?: string | null;
   description?: string | null;
   brand?: string | null;
   packSize?: string | null;
   quantity?: number | null;
+  /** Original document UoM text — preserve exactly; resolve to ERP UoM separately. */
   uom?: string | null;
+  /**
+   * Document unit cost / unit price from the supplier document (purchase side).
+   * Never substitute ERP carrying cost or selling price during extraction/review.
+   */
   unitPrice?: number | null;
   discount?: number | null;
+  taxRate?: number | null;
   taxAmount?: number | null;
   lineTotal?: number | null;
   /**
@@ -248,6 +256,31 @@ export interface DocIntelligenceExtractedHeader {
   provenance?: DocIntelligenceProvenance[];
 }
 
+/**
+ * Durable hybrid lot-OCR pass marker. Bump DOCINT_LOT_ENRICHMENT_REVISION when the
+ * Batch/Mfg/Expiry heal algorithm changes so stale staging docs are rescanned once.
+ */
+export const DOCINT_LOT_ENRICHMENT_REVISION = 1;
+
+export type DocIntLotEnrichmentStatus =
+  | 'COMPLETE'
+  | 'UNAVAILABLE'
+  | 'SKIPPED_NOT_PDF'
+  | 'SKIPPED_COMPLETE';
+
+export interface DocIntLotEnrichmentMeta {
+  revision: number;
+  status: DocIntLotEnrichmentStatus;
+  at: string;
+  ocrPageCount?: number;
+}
+
+export interface DocIntProductRegionMeta {
+  revision: number;
+  at: string;
+  removedCount?: number;
+}
+
 export interface DocIntelligenceExtractionResult {
   providerId: string;
   providerVersion?: string;
@@ -256,6 +289,13 @@ export interface DocIntelligenceExtractionResult {
   header: DocIntelligenceExtractedHeader;
   lines: DocIntelligenceExtractedLine[];
   pageCount?: number;
+  /** Hybrid page-OCR lot heal status — prevents stale BR-INV-011 on old extracts. */
+  lotEnrichment?: DocIntLotEnrichmentMeta;
+  /**
+   * Product-vs-summary region sanitisation marker.
+   * Bump DOCINT_PRODUCT_REGION_REVISION when rules change so stale staging is healed once.
+   */
+  productRegion?: DocIntProductRegionMeta;
 }
 
 export interface DocIntelligenceDuplicateHint {
@@ -389,6 +429,7 @@ export function normalizeBusinessDocKey(parts: {
 export function isDocIntReviewBlockingWarning(warning: string): boolean {
   const w = warning.toLowerCase();
   if (w.startsWith('identified as ')) return false;
+  if (w.startsWith('extraction summary:')) return false;
   if (w.includes('inflated ') && w.includes('content stream')) return false;
   if (w.includes('recovered embedded text from pdf streams')) return false;
   if (w.includes('independent stream recovery')) return false;
@@ -396,9 +437,16 @@ export function isDocIntReviewBlockingWarning(warning: string): boolean {
   if (w.includes('all pages were read')) return false;
   if (w.includes('photograph treated as product')) return false;
   if (w.startsWith('ocr engine:')) return false;
+  if (w.startsWith('ocr preprocess:')) return false;
+  if (w.startsWith('ocr multi-psm')) return false;
   if (w.includes('used local ocr') || w.includes('used local tesseract')) return false;
   if (w.includes('detected image rotation')) return false;
   if (w.includes('scanned pdf ocr needs page images')) return false;
+  if (w.includes('photo/scan parse recovered')) return false;
+  if (w.includes('using layout ocr product table')) return false;
+  if (w.includes('no re-scan')) return false;
+  // Soft summary is informational; detailed field review happens per line.
+  if (w.startsWith('some fields need review') && w.includes('product line')) return false;
   return true;
 }
 

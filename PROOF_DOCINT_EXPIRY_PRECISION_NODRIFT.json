@@ -1,0 +1,36 @@
+{
+  "proofId": "DOCINT_EXPIRY_PRECISION_NODRIFT",
+  "generatedAt": "2026-12-14T11:33:49.5587275Z",
+  "verdict": "PASS",
+  "summary": "Expiry auto-pick proven for inconsistency gates, MONTH/AMBIGUOUS precision (no invented day), idempotent materialize (no flag/original drift), commercial snapshot unchanged, conflicting/multi-DAY refused.",
+  "gates": {
+    "noDrift": [
+      "materialize idempotent — no duplicate AMBIGUOUS_DATE",
+      "originalExpiryText never rewritten to ISO",
+      "commercial snapshot unchanged by pick",
+      "tabular extract rematerialize byte-equal lots"
+    ],
+    "inconsistency": [
+      "CONFLICTING lots → no auto-pick",
+      "multiple distinct DAY expiries → no first-wins",
+      "same DAY across split batches → single stable pick"
+    ],
+    "precision": [
+      "MONTH never invents calendar day",
+      "ambiguous DMY never auto-picked",
+      "usable draft-GR rejects MONTH and AMBIGUOUS even if ISO present",
+      "DAY formats converge to one ISO"
+    ]
+  },
+  "jest": {
+    "numFailedTests": 0,
+    "numTotalTests": 39,
+    "numPassedTests": 39,
+    "success": true
+  },
+  "artifact": "PROOF_GATES_ARTIFACTS/docint-expiry-precision-nodrift-jest.json",
+  "hardening": [
+    "pickDocumentExpiryWhenProductTracksExpiry refuses CONFLICTING / AMBIGUOUS / UNREADABLE / multi-distinct DAY",
+    "materializeProposedLotDates uses Set for flags (idempotent)"
+  ]
+}

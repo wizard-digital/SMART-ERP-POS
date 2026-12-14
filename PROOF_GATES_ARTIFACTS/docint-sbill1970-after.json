@@ -1,0 +1,35 @@
+{
+  "lineCount": 3,
+  "type": "SUPPLIER_TAX_INVOICE",
+  "docNo": "SBILL-2026-1970",
+  "supplier": "Aim Pharmaceuticals LTD",
+  "supplierRef": "INV-GR-2026-1987",
+  "total": 129000,
+  "subtotal": 129000,
+  "amountPaid": 0,
+  "balance": 129000,
+  "lineSum": 129000,
+  "lines": [
+    {
+      "d": "Panadol Cold and Flue tabs",
+      "q": 48,
+      "u": "EA",
+      "p": 625,
+      "t": 30000
+    },
+    {
+      "d": "KY Jelly 50g",
+      "q": 3,
+      "u": "EA",
+      "p": 5000,
+      "t": 15000
+    },
+    {
+      "d": "Epicephin 2g",
+      "q": 4,
+      "u": "EA",
+      "p": 21000,
+      "t": 84000
+    }
+  ]
+}

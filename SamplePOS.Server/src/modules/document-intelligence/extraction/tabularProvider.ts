@@ -5,6 +5,11 @@ import type {
   DocIntelligenceExtractedLine,
   DocIntelligenceExtractionResult,
 } from '../../../../../shared/domain/documentIntelligenceSsot.js';
+import { materializeProposedLotDates } from '../../../../../shared/domain/documentIntelligenceLotExtract.js';
+import {
+  buildProductRegionMeta,
+  filterProductLines,
+} from '../../../../../shared/domain/documentIntelligenceSummarySsot.js';
 import type { DocumentExtractionProvider, ExtractionInput } from './types.js';
 
 const MAX_ROWS = 5000;
@@ -123,20 +128,23 @@ function rowsToLines(
     }
     if (lotBits.batch || lotBits.exp || lotBits.mfg) {
       mapped.proposedLots = [
-        {
-          batchNumber: lotBits.batch ?? null,
-          manufacturingDate: null,
-          expiryDate: null,
-          expiryPrecision: 'UNKNOWN',
-          originalExpiryText: lotBits.exp ?? null,
-          originalMfgText: lotBits.mfg ?? null,
-          quantity: mapped.quantity ?? null,
-          uom: mapped.uom ?? null,
-          sourcePage: 1,
-          fieldConfidence: 0.7,
-          reviewStatus: 'EXTRACTED',
-          flags: [],
-        },
+        materializeProposedLotDates(
+          {
+            batchNumber: lotBits.batch ?? null,
+            manufacturingDate: null,
+            expiryDate: null,
+            expiryPrecision: 'UNKNOWN',
+            originalExpiryText: lotBits.exp ?? null,
+            originalMfgText: lotBits.mfg ?? null,
+            quantity: mapped.quantity ?? null,
+            uom: mapped.uom ?? null,
+            sourcePage: 1,
+            fieldConfidence: 0.7,
+            reviewStatus: 'EXTRACTED',
+            flags: [],
+          },
+          true,
+        ),
       ];
     }
     if (!mapped.provenance!.length) {
@@ -198,8 +206,13 @@ export const tabularProvider: DocumentExtractionProvider = {
       };
     }
 
-    const { lines, warnings: rowWarnings } = rowsToLines(rows, 'tabular-structured', extractedAt);
+    const { lines: rawLines, warnings: rowWarnings } = rowsToLines(
+      rows,
+      'tabular-structured',
+      extractedAt,
+    );
     warnings.push(...rowWarnings);
+    const lines = filterProductLines(rawLines);
 
     const headerKeys = rows[0] ? Object.keys(rows[0]).join(' ') : '';
     const classified = classifyDocument({
@@ -227,6 +240,7 @@ export const tabularProvider: DocumentExtractionProvider = {
           },
         ],
       },
+      productRegion: buildProductRegionMeta(rawLines.length - lines.length),
       lines,
     };
   },

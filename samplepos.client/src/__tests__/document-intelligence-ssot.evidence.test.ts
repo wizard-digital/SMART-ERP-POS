@@ -36,7 +36,7 @@ describe('Document Intelligence client SSOT evidence', () => {
 
   it('shared status/classification arrays are stable lengths', () => {
     expect(DOC_INTELLIGENCE_STATUSES).toHaveLength(9);
-    expect(DOC_INTELLIGENCE_CLASSIFICATIONS).toHaveLength(16);
+    expect(DOC_INTELLIGENCE_CLASSIFICATIONS).toHaveLength(17);
   });
 
   it('API client exposes Inc 1–4 adapter endpoints matching server routes', () => {
@@ -71,5 +71,14 @@ describe('Document Intelligence client SSOT evidence', () => {
     expect(page).toMatch(/QuickCreateSupplierModal/);
     expect(page).toMatch(/Product not found in your catalogue/);
     expect(page).toMatch(/Supplier not found in your supplier records/);
+  });
+
+  it('shows document commercial values independent of catalogue match', () => {
+    expect(page).toMatch(/documentIntelligenceCommercialSsot/);
+    expect(page).toMatch(/documentLineCommercialSnapshot/);
+    expect(page).toMatch(/data-docint-commercial-line/);
+    expect(page).toMatch(/Document values \(source document/);
+    expect(page).toMatch(/productCreatePrefillFromDocumentLine/);
+    expect(page).toMatch(/suggestedPurchaseUomSymbol/);
   });
 });

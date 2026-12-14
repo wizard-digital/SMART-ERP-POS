@@ -38,6 +38,19 @@ jest.unstable_mockModule('../../utils/dateRange.js', () => ({
   getBusinessMonth: () => 12,
   getBusinessDay: () => 13,
 }));
+jest.unstable_mockModule('./docIntCatalogueLookup.js', () => ({
+  docIntCatalogueLookup: {
+    byId: async () => ({
+      productId: 'prod-1',
+      sku: 'W-1',
+      barcode: null,
+      name: 'Widget',
+      baseUomName: 'EA',
+      isActive: true,
+      trackExpiry: true,
+    }),
+  },
+}));
 
 const { DocumentIntelligenceService } = await import('./documentIntelligenceService.js');
 const { createInitialDocIntelligenceState } = await import(
@@ -58,7 +71,29 @@ function makeDoc(overrides: Record<string, unknown> = {}) {
       extractedAt: new Date().toISOString(),
       warnings: [],
       header: { externalDocumentNumber: 'DN-1' },
-      lines: [{ sourceLineNumber: 1, quantity: 2, unitPrice: 10 }],
+      lines: [
+        {
+          sourceLineNumber: 1,
+          quantity: 2,
+          unitPrice: 19000,
+          proposedLots: [
+            {
+              batchNumber: 'AMX-44',
+              manufacturingDate: null,
+              expiryDate: '2027-08-31',
+              expiryPrecision: 'DAY',
+              originalExpiryText: '2027-08-31',
+              originalMfgText: null,
+              quantity: 2,
+              uom: 'EA',
+              sourcePage: 1,
+              fieldConfidence: 0.9,
+              reviewStatus: 'EXTRACTED',
+              flags: [],
+            },
+          ],
+        },
+      ],
     },
     matching: {
       matchedAt: new Date().toISOString(),
@@ -125,7 +160,7 @@ describe('DocInt draft GR adapter', () => {
             productId: 'prod-1',
             productName: 'Widget',
             quantity: 5,
-            unitCost: 10,
+            unitCost: 999999,
             uomId: null,
           },
         ],
@@ -138,7 +173,7 @@ describe('DocInt draft GR adapter', () => {
             productId: 'prod-1',
             productName: 'Widget',
             quantity: 5,
-            unitCost: 10,
+            unitCost: 999999,
             uomId: null,
           },
         ],
@@ -159,7 +194,16 @@ describe('DocInt draft GR adapter', () => {
     expect(createGR).toHaveBeenCalledTimes(1);
     expect(createGR.mock.calls[0]?.[1]).toMatchObject({
       purchaseOrderId: 'po-1',
-      items: [expect.objectContaining({ productId: 'prod-1', receivedQuantity: 2 })],
+      items: [
+        expect.objectContaining({
+          productId: 'prod-1',
+          receivedQuantity: 2,
+          // Document unit price — never PO/product catalogue cost
+          unitCost: 19000,
+          batchNumber: 'AMX-44',
+          expiryDate: '2027-08-31',
+        }),
+      ],
     });
     expect(result.alreadyPrepared).toBe(false);
     expect(result.poSubmitted).toBe(true);
@@ -198,6 +242,136 @@ describe('DocInt draft GR adapter', () => {
     (svc as unknown as { repo: { findById: typeof findById } }).repo = { findById };
     await expect(svc.prepareDraftGoodsReceipt('doc-1', actor as never)).rejects.toMatchObject({
       statusCode: 409,
+    });
+  });
+
+  it('supplier tax invoice seeds document qty+cost; does not invent expiry when document has none', async () => {
+    // Catalogue mock returns trackExpiry:true — BR-INV-011 blocks when document+OCR still have no expiry.
+    const doc = makeDoc({
+      classification: 'SUPPLIER_TAX_INVOICE',
+      extraction: {
+        providerId: 't',
+        extractedAt: new Date().toISOString(),
+        warnings: [],
+        header: { externalDocumentNumber: 'PP/SAL/014/26', total: 354000 },
+        lines: [
+          {
+            sourceLineNumber: 1,
+            description: 'Ruby Flow A3',
+            quantity: 2,
+            unitPrice: 35000,
+            lineTotal: 70000,
+            proposedLots: [
+              {
+                batchNumber: 'Rfa2459',
+                manufacturingDate: null,
+                expiryDate: null,
+                expiryPrecision: 'UNKNOWN',
+                originalExpiryText: null,
+                originalMfgText: null,
+                quantity: 2,
+                uom: 'Pc',
+                sourcePage: 1,
+                fieldConfidence: 0.55,
+                reviewStatus: 'EXTRACTED',
+                flags: [],
+              },
+            ],
+          },
+        ],
+      },
+    });
+    getPOById.mockResolvedValue({
+      po: { id: 'po-1', status: 'PENDING', poNumber: 'PO-1' },
+      items: [
+        {
+          id: 'poi-1',
+          productId: 'prod-1',
+          productName: 'Ruby Flow A3',
+          quantity: 2,
+          unitCost: 1,
+          uomId: null,
+        },
+      ],
+    } as never);
+    findById.mockResolvedValue(doc as never);
+
+    const svc = new DocumentIntelligenceService({} as never);
+    (svc as unknown as { repo: { findById: typeof findById } }).repo = { findById };
+    await expect(svc.prepareDraftGoodsReceipt('doc-1', actor as never)).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'BR-INV-011',
+    });
+    expect(createGR).not.toHaveBeenCalled();
+  });
+
+  it('supplier tax invoice with DAY expiry seeds qty+cost+expiry (BR-INV-011 satisfied)', async () => {
+    const doc = makeDoc({
+      classification: 'SUPPLIER_TAX_INVOICE',
+      extraction: {
+        providerId: 't',
+        extractedAt: new Date().toISOString(),
+        warnings: [],
+        header: { externalDocumentNumber: 'PP/SAL/014/26', total: 70000 },
+        lines: [
+          {
+            sourceLineNumber: 1,
+            description: 'Ruby Flow A3',
+            quantity: 2,
+            unitPrice: 35000,
+            lineTotal: 70000,
+            proposedLots: [
+              {
+                batchNumber: 'LOT-1',
+                manufacturingDate: null,
+                expiryDate: '2027-08-31',
+                expiryPrecision: 'DAY',
+                originalExpiryText: '2027-08-31',
+                originalMfgText: null,
+                quantity: 2,
+                uom: 'Pc',
+                sourcePage: 1,
+                fieldConfidence: 0.9,
+                reviewStatus: 'EXTRACTED',
+                flags: [],
+              },
+            ],
+          },
+        ],
+      },
+    });
+    getPOById.mockResolvedValue({
+      po: { id: 'po-1', status: 'PENDING', poNumber: 'PO-1' },
+      items: [
+        {
+          id: 'poi-1',
+          productId: 'prod-1',
+          productName: 'Ruby Flow A3',
+          quantity: 2,
+          unitCost: 1,
+          uomId: null,
+        },
+      ],
+    } as never);
+    findById.mockResolvedValueOnce(doc as never).mockImplementation(async () => {
+      const latestMeta = updateDocumentMetadata.mock.calls.at(-1)?.[1] as
+        | { docIntelligence?: unknown }
+        | undefined;
+      return { ...doc, metadata: latestMeta ?? doc.metadata } as never;
+    });
+
+    const svc = new DocumentIntelligenceService({} as never);
+    (svc as unknown as { repo: { findById: typeof findById } }).repo = { findById };
+    await svc.prepareDraftGoodsReceipt('doc-1', actor as never);
+    expect(createGR.mock.calls[0]?.[1]).toMatchObject({
+      items: [
+        expect.objectContaining({
+          receivedQuantity: 2,
+          unitCost: 35000,
+          batchNumber: 'LOT-1',
+          expiryDate: '2027-08-31',
+        }),
+      ],
     });
   });
 });

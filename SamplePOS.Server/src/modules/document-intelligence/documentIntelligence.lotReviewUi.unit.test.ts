@@ -3,7 +3,9 @@ import {
   detectedLotSignals,
   docIntLotReviewVisibility,
   emptyProposedLot,
+  pickDocumentExpiryWhenProductTracksExpiry,
 } from '../../../../shared/domain/documentIntelligenceLotSsot.js';
+import { productCreatePrefillFromDocumentLine } from '../../../../shared/domain/documentIntelligenceCommercialSsot.js';
 import { requiresExpiryOnReceipt } from '../../../../shared/inventory-lot/lotRules.js';
 
 describe('DocInt lot review visibility — document vs inventory', () => {
@@ -89,5 +91,51 @@ describe('DocInt lot review visibility — document vs inventory', () => {
     const shown = docIntLotReviewVisibility([], { userRequestedManualEntry: true });
     expect(shown.showManualEntry).toBe(true);
     expect(shown.showDetectedLots).toBe(false);
+  });
+
+  it('picks document DAY expiry when product trackExpiry is on (no user retype)', () => {
+    const line = {
+      sourceLineNumber: 1,
+      proposedLots: [
+        emptyProposedLot({
+          batchNumber: 'AMX-44',
+          expiryDate: '2027-08-31',
+          expiryPrecision: 'DAY',
+          originalExpiryText: '31/08/2027',
+        }),
+      ],
+    };
+    expect(pickDocumentExpiryWhenProductTracksExpiry(line, true)).toBe('2027-08-31');
+    expect(pickDocumentExpiryWhenProductTracksExpiry(line, false)).toBeNull();
+    expect(
+      pickDocumentExpiryWhenProductTracksExpiry(
+        {
+          sourceLineNumber: 1,
+          proposedLots: [
+            emptyProposedLot({
+              originalExpiryText: 'AUG 2027',
+              expiryDate: null,
+              expiryPrecision: 'MONTH',
+            }),
+          ],
+        },
+        true,
+      ),
+    ).toBeNull();
+  });
+
+  it('Add Product prefill ticks trackExpiry when document has expiry', () => {
+    const prefill = productCreatePrefillFromDocumentLine({
+      sourceLineNumber: 1,
+      description: 'Amoxicillin 500mg',
+      proposedLots: [
+        emptyProposedLot({
+          expiryDate: '2027-08-31',
+          expiryPrecision: 'DAY',
+          originalExpiryText: '31/08/2027',
+        }),
+      ],
+    });
+    expect(prefill.suggestedTrackExpiry).toBe(true);
   });
 });

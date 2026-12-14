@@ -1,0 +1,43 @@
+{
+  "proofId": "PROOF_DOCINT_COMMERCIAL_EXTRACT_FIRST",
+  "generatedAt": "2026-12-14T12:00:00.000Z",
+  "rule": "Extract first. Match second. Create only when necessary.",
+  "implementation": {
+    "ssot": "shared/domain/documentIntelligenceCommercialSsot.ts",
+    "extractedLineFields": [
+      "description",
+      "supplierProductCode",
+      "manufacturerCode",
+      "barcode",
+      "quantity",
+      "uom (document original)",
+      "unitPrice (document unit cost)",
+      "discount",
+      "taxRate",
+      "taxAmount",
+      "lineTotal",
+      "proposedLots",
+      "provenance"
+    ],
+    "ui": "DocumentIntelligencePage commercial panel (data-docint-commercial-line)",
+    "addProduct": "QuickCreateProductModal prefill via productCreatePrefillFromDocumentLine + suggestedPurchaseUomSymbol",
+    "draftPoUsesDocumentUnitCost": true,
+    "neverInventUomId": true,
+    "neverAssumePackConversion": true
+  },
+  "tests": {
+    "jest": {
+      "file": "SamplePOS.Server/src/modules/document-intelligence/documentIntelligence.commercial.unit.test.ts",
+      "passed": 5,
+      "scenarios": [
+        "MISSING match preserves qty/UoM/cost/total",
+        "arithmetic discrepancy flagged without overwrite",
+        "UoM resolve against ERP without inventing id",
+        "Add Product prefill from document",
+        "matched line keeps document unit cost"
+      ]
+    },
+    "vitestEvidence": "samplepos.client/src/__tests__/document-intelligence-ssot.evidence.test.ts (commercial panel + prefill wiring)"
+  },
+  "verdict": "PASS_LOCAL — commercial extraction SSOT + review UI + Add Product prefill; catalogue match no longer required to retain document cost/UoM"
+}

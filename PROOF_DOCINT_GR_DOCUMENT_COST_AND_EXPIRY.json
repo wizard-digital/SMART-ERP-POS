@@ -1,0 +1,67 @@
+{
+  "proofId": "DOCINT_GR_DOCUMENT_COST_AND_EXPIRY",
+  "generatedAt": "2026-12-14T11:55:07.2754399Z",
+  "verdict": "PASS",
+  "invoice": {
+    "total": 354000,
+    "note": "Pharmacure tax invoice has batch codes under : lines but no expiry dates — system must not invent expiry.",
+    "lines": [
+      {
+        "lineTotal": 57000,
+        "unitPrice": 19000,
+        "expiry": null,
+        "desc": "Gutta Percha 15-40",
+        "batch": "Pe2310m072",
+        "qty": 3
+      },
+      {
+        "lineTotal": 57000,
+        "unitPrice": 19000,
+        "expiry": null,
+        "desc": "Gutta Percha 45-80",
+        "batch": "Pe2310m072",
+        "qty": 3
+      },
+      {
+        "lineTotal": 100000,
+        "unitPrice": 20000,
+        "expiry": null,
+        "desc": "Separators",
+        "batch": "Nkoo98",
+        "qty": 5
+      },
+      {
+        "lineTotal": 70000,
+        "unitPrice": 35000,
+        "expiry": null,
+        "desc": "Ruby Flow A2",
+        "batch": "Rfa2459",
+        "qty": 2
+      },
+      {
+        "lineTotal": 70000,
+        "unitPrice": 35000,
+        "expiry": null,
+        "desc": "Ruby Flow A3",
+        "batch": "Rfa2459",
+        "qty": 2
+      }
+    ],
+    "expiryOnDocument": false,
+    "number": "PP/SAL/014/26",
+    "file": "dental_invoice_1.pdf"
+  },
+  "fixes": [
+    "Draft GR unitCost = document unitPrice (not PO/product cost)",
+    "SUPPLIER_TAX_INVOICE seeds received qty from document for invoice total match",
+    "Tally : CODE promoted to proposedLots.batchNumber",
+    "trackExpiry looked up from catalogue when candidates lack flag",
+    "Expiry auto-pick only when document has usable DAY expiry"
+  ],
+  "jest": {
+    "success": true,
+    "total": 11,
+    "passed": 11
+  },
+  "artifact": "PROOF_GATES_ARTIFACTS/docint-gr-document-cost-expiry-jest.json"
+}

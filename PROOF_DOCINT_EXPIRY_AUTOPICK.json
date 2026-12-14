@@ -1,0 +1,25 @@
+{
+  "proofId": "DOCINT_EXPIRY_AUTOPICK",
+  "generatedAt": "2026-12-14T11:26:21.8715887Z",
+  "verdict": "PASS",
+  "summary": "When product trackExpiry is on and document has a DAY expiry, system picks it (tabular materialize + pickDocumentExpiryWhenProductTracksExpiry + QuickCreate suggestedTrackExpiry). User does not retype.",
+  "assertions": [
+    "tabularProvider materializes CSV Expiry into expiryDate DAY ISO",
+    "pickDocumentExpiryWhenProductTracksExpiry returns ISO only when trackExpiry and DAY usable",
+    "productCreatePrefillFromDocumentLine sets suggestedTrackExpiry when document has expiry",
+    "catalogue lookup exposes trackExpiry for matched products",
+    "draft GR copies document expiry when product tracks expiry"
+  ],
+  "jest": {
+    "suites": [
+      "C:\\Users\\Chase\\source\\repos\\SamplePOS\\SamplePOS.Server\\src\\modules\\document-intelligence\\documentIntelligence.commercial.unit.test.ts",
+      "C:\\Users\\Chase\\source\\repos\\SamplePOS\\SamplePOS.Server\\src\\modules\\document-intelligence\\documentIntelligence.lotReviewUi.unit.test.ts",
+      "C:\\Users\\Chase\\source\\repos\\SamplePOS\\SamplePOS.Server\\src\\modules\\document-intelligence\\tabularProvider.test.ts"
+    ],
+    "numPassedTests": 17,
+    "success": true,
+    "numFailedTests": 0,
+    "numTotalTests": 17
+  },
+  "artifact": "PROOF_GATES_ARTIFACTS/docint-expiry-autopick-jest.json"
+}

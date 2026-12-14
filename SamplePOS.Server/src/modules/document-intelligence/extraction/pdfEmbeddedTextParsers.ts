@@ -7,12 +7,91 @@ import {
   isDocumentTitleLine,
   type ClassifyDocumentResult,
 } from '../../../../../shared/domain/documentIntelligenceClassifySsot.js';
-import { applyProposedLotsToLines } from '../../../../../shared/domain/documentIntelligenceLotExtract.js';
-import { interpretLotDate } from '../../../../../shared/domain/documentIntelligenceLotSsot.js';
+import {
+  applyProposedLotsToLines,
+  materializeProposedLotDates,
+} from '../../../../../shared/domain/documentIntelligenceLotExtract.js';
+import {
+  annotateProposedLot,
+  emptyProposedLot,
+  interpretLotDate,
+  tallyCodeLooksLikeExpiryDate,
+} from '../../../../../shared/domain/documentIntelligenceLotSsot.js';
 import type {
   DocIntelligenceClassification,
   DocIntelligenceExtractedLine,
 } from '../../../../../shared/domain/documentIntelligenceSsot.js';
+import { extractPhotoInvoiceLines } from './photoInvoiceParsers.js';
+import {
+  filterProductLines,
+  isFinancialSummaryLabel,
+  isTableColumnHeaderLabel,
+  scoreProductLineSet,
+} from '../../../../../shared/domain/documentIntelligenceSummarySsot.js';
+
+/**
+ * Tally compact ": CODE" under a product row:
+ * - When CODE is a calendar DDMMYYYY near the current year → proposed expiry (auto-fill).
+ * - Otherwise treat CODE as the document batch/lot (common on pharmacy Tally invoices).
+ * Does not invent dates. Keeps existing OCR/embedded proposedLots when already present.
+ */
+export function attachTallyCodeExpiryLots(
+  lines: DocIntelligenceExtractedLine[],
+  asOfDate = new Date().toISOString().slice(0, 10),
+): DocIntelligenceExtractedLine[] {
+  return lines.map((line) => {
+    const code = (line.supplierProductCode || '').trim();
+    let lots = [...(line.proposedLots ?? [])];
+
+    const asExp = tallyCodeLooksLikeExpiryDate(code, { preferDmy: true });
+    const alreadyHasDayExp = lots.some(
+      (p) => p.expiryPrecision === 'DAY' && p.expiryDate && !p.flags.includes('AMBIGUOUS_DATE'),
+    );
+    const alreadyHasBatch = lots.some((p) => Boolean((p.batchNumber || '').trim()));
+
+    if (asExp?.iso && !alreadyHasDayExp) {
+      lots = [
+        annotateProposedLot(
+          materializeProposedLotDates(
+            emptyProposedLot({
+              batchNumber: null,
+              originalExpiryText: code,
+              quantity: line.quantity ?? null,
+              uom: line.uom ?? null,
+              reviewStatus: 'EXTRACTED',
+              fieldConfidence: 0.7,
+            }),
+            true,
+          ),
+          asOfDate,
+        ),
+      ];
+    } else if (code && !asExp && !alreadyHasBatch) {
+      // Document batch from Tally ": CODE" — not a typed SKU echo when no other batch exists.
+      lots = [
+        annotateProposedLot(
+          materializeProposedLotDates(
+            emptyProposedLot({
+              batchNumber: code,
+              quantity: line.quantity ?? null,
+              uom: line.uom ?? null,
+              reviewStatus: 'EXTRACTED',
+              fieldConfidence: 0.65,
+            }),
+            true,
+          ),
+          asOfDate,
+        ),
+        ...lots,
+      ];
+    }
+
+    return {
+      ...line,
+      proposedLots: lots.length ? lots : undefined,
+    };
+  });
+}
 
 const MONTHS: Record<string, string> = {
   jan: '01',
@@ -150,6 +229,16 @@ function looksLikeRef(value: string): boolean {
   return /^[A-Z0-9][A-Z0-9./\-]{2,40}$/i.test(value.trim());
 }
 
+/** Invoice / quote numbers from OCR must include a digit — reject garbage like "raed". */
+function looksLikeDocumentNumber(value: string): boolean {
+  const v = value.trim();
+  if (!looksLikeRef(v)) return false;
+  if (!/\d/.test(v)) return false;
+  // Prefer short-ish document numbers; reject long OCR runs.
+  if (v.length > 24) return false;
+  return true;
+}
+
 export function guessClassificationFromText(
   text: string,
   filename?: string | null,
@@ -163,7 +252,7 @@ function firstLabeledRef(text: string, labels: string[]): string | null {
 }
 
 export function extractExternalNumber(text: string): string | null {
-  const stacked = firstLabeledRef(text, [
+  const stacked = labeledValue(text, [
     'invoice no',
     'invoice no.',
     'invoice number',
@@ -179,17 +268,18 @@ export function extractExternalNumber(text: string): string | null {
     'document no',
     'doc no',
   ]);
-  if (stacked) return stacked;
+  if (stacked && looksLikeDocumentNumber(stacked)) return stacked.trim();
   const patterns = [
     /\b(SBILL-\d{4}-\d+)\b/i,
-    /invoice\s*(?:no|number|#)\s*[:.]?\s*([A-Z0-9][A-Z0-9\-\/]+)/i,
-    /(?:quote|quotation)\s*(?:no|number|#)\s*[:.]?\s*([A-Z0-9][A-Z0-9\-\/]+)/i,
-    /(?:PO|P\.O\.)\s*(?:no|number|#)?\s*[:.]?\s*([A-Z0-9][A-Z0-9\-\/]+)/i,
-    /(?:doc(?:ument)?|ref(?:erence)?)\s*(?:no|number|#)\s*[:.]?\s*([A-Z0-9][A-Z0-9\-\/]+)/i,
+    /invoice\s*(?:no|number|#)\s*[:.]?\s*([A-Z0-9]*\d[A-Z0-9\-\/]*)/i,
+    /nvoice\s*(?:\(page[^)]*\))?\s*.{0,40}?\b(\d{3,6})\b/i, // OCR often drops leading "I"
+    /(?:quote|quotation)\s*(?:no|number|#)\s*[:.]?\s*([A-Z0-9]*\d[A-Z0-9\-\/]*)/i,
+    /(?:PO|P\.O\.)\s*(?:no|number|#)?\s*[:.]?\s*([A-Z0-9]*\d[A-Z0-9\-\/]*)/i,
+    /(?:doc(?:ument)?|ref(?:erence)?)\s*(?:no|number|#)\s*[:.]?\s*([A-Z0-9]*\d[A-Z0-9\-\/]*)/i,
   ];
   for (const p of patterns) {
     const m = text.match(p);
-    if (m?.[1] && looksLikeRef(m[1])) return m[1].trim();
+    if (m?.[1] && looksLikeDocumentNumber(m[1])) return m[1].trim();
   }
   return null;
 }
@@ -357,11 +447,25 @@ export function extractLabeledMoney(text: string, labels: string[]): number | nu
     }
     for (const label of want) {
       const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      // Spaced: "Subtotal UGX 129,000.00" or glued: "SubtotalUGX 129,000.00" / "SubtotalUGX129,000.00"
       const prefixed = lines[i].match(
-        new RegExp(`^${escaped}\\s*(?:[:.]\\s*)?(?:[A-Z]{3}\\s+)?([\\d,]+(?:\\.\\d{1,2})?)\\s*$`, 'i'),
+        new RegExp(
+          `^${escaped}\\s*(?:[:.]\\s*)?(?:[A-Z]{3}\\s*)?([\\d,]+(?:\\.\\d{1,2})?)\\s*$`,
+          'i',
+        ),
       );
       if (prefixed) {
         const n = parseMoney(prefixed[1]);
+        if (n != null) return n;
+      }
+      const glued = lines[i].match(
+        new RegExp(
+          `^${escaped}(?:UGX|USD|EUR|GBP|KES|TZS|RWF|ZAR|Shs)?\\s*([\\d,]+(?:\\.\\d{1,2})?)\\s*$`,
+          'i',
+        ),
+      );
+      if (glued) {
+        const n = parseMoney(glued[1]);
         if (n != null) return n;
       }
     }
@@ -376,6 +480,11 @@ export function extractGrandTotal(text: string): number | null {
       /^(?:grand\s+|invoice\s+)?total\s+(?:[A-Z]{3}\s+)?([\d,]+(?:\.\d{1,2})?)\s*$/i,
     );
     if (same) return parseMoney(same[1]);
+    // Glued pdf-parse: TotalUGX 129,000.00
+    const glued = lines[i].match(
+      /^(?:grand\s+|invoice\s+)?total(?:UGX|USD|EUR|GBP|KES|TZS|RWF|ZAR|Shs)?\s*([\d,]+(?:\.\d{1,2})?)\s*$/i,
+    );
+    if (glued) return parseMoney(glued[1]);
     if (/^(?:grand\s+|invoice\s+)?total$/i.test(lines[i])) {
       const n = parseMoney(lines[i + 1] || '');
       if (n != null) return n;
@@ -445,10 +554,50 @@ function peekCode(lines: string[], from: number): string | null {
   return null;
 }
 
+function tryPushFragmentedRow(
+  out: DocIntelligenceExtractedLine[],
+  lines: string[],
+  sl: number,
+  gluedDesc: string,
+  uomIdx: number,
+  layout: 'fragmented' | 'fragmented-continued',
+): number | null {
+  const uomRate = splitUomRate(lines[uomIdx] || '');
+  const qtyUom = splitQtyUom(lines[uomIdx + 1] || '');
+  if (!uomRate || !qtyUom) return null;
+  const expected = uomRate.rate * qtyUom.qty;
+  const split = pickDescAmount(gluedDesc, expected);
+  if (!split) return null;
+  // Reject header/noise / financial-summary "descriptions".
+  if (
+    split.desc.length < 3 ||
+    /^(?:sl|description|quantity|rate|amount)$/i.test(split.desc) ||
+    isFinancialSummaryLabel(split.desc)
+  ) {
+    return null;
+  }
+  const code = peekCode(lines, uomIdx + 2);
+  out.push({
+    sourceLineNumber: sl,
+    description: split.desc,
+    supplierProductCode: code,
+    quantity: qtyUom.qty,
+    uom: qtyUom.uom || uomRate.uom,
+    unitPrice: uomRate.rate,
+    lineTotal: split.amount,
+    raw: {
+      layout,
+      source: [String(sl), gluedDesc, lines[uomIdx], lines[uomIdx + 1]].filter(Boolean).join(' | '),
+    },
+  });
+  return uomIdx + 1;
+}
+
 function extractFragmentedTallyLines(text: string): DocIntelligenceExtractedLine[] {
   const lines = nonEmptyLines(text);
   const out: DocIntelligenceExtractedLine[] = [];
   let inTable = false;
+  let nextSyntheticSl = 1;
 
   for (let i = 0; i < lines.length; i++) {
     const row = lines[i];
@@ -456,41 +605,52 @@ function extractFragmentedTallyLines(text: string): DocIntelligenceExtractedLine
       inTable = true;
       continue;
     }
-    if (/^(?:grand\s+|invoice\s+)?total$/i.test(row) || /^(?:grand\s+|invoice\s+)?total\s+[\d,]/i.test(row)) {
-      break;
+    if (isFinancialSummaryLabel(row)) {
+      if (out.length > 0) break;
+      continue;
     }
-    if (!inTable) continue;
-    if (/^continued/i.test(row) || /^--\s*\d+\s+of\s+\d+/i.test(row)) continue;
-    if (isDocumentTitleLine(row)) {
+    if (/^(?:grand\s+|invoice\s+)?total$/i.test(row) || /^(?:grand\s+|invoice\s+)?total\s+[\d,]/i.test(row)) {
+      // Multi-page: stop this page table but keep scanning for later pages.
       inTable = false;
       continue;
     }
-    if (!/^\d{1,4}$/.test(row)) continue;
+    if (!inTable) continue;
+    if (/^continued/i.test(row) || /^--\s*\d+\s+of\s+\d+/i.test(row)) continue;
+    if (isDocumentTitleLine(row) || /^invoice\s*\(page/i.test(row)) {
+      inTable = false;
+      continue;
+    }
 
-    const sl = Number(row);
-    const gluedDesc = lines[i + 1] || '';
-    const uomRate = splitUomRate(lines[i + 2] || '');
-    const qtyUom = splitQtyUom(lines[i + 3] || '');
-    if (!uomRate || !qtyUom) continue;
+    // Numbered SL row: "1" / "22" then glued description.
+    if (/^\d{1,4}$/.test(row)) {
+      const sl = Number(row);
+      nextSyntheticSl = Math.max(nextSyntheticSl, sl + 1);
+      const advanced = tryPushFragmentedRow(out, lines, sl, lines[i + 1] || '', i + 2, 'fragmented');
+      if (advanced != null) {
+        i = advanced;
+      }
+      continue;
+    }
 
-    const expected = uomRate.rate * qtyUom.qty;
-    const split = pickDescAmount(gluedDesc, expected);
-    if (!split) continue;
-
-    const code = peekCode(lines, i + 4);
-    out.push({
-      sourceLineNumber: sl,
-      description: split.desc,
-      supplierProductCode: code,
-      quantity: qtyUom.qty,
-      uom: qtyUom.uom || uomRate.uom,
-      unitPrice: uomRate.rate,
-      lineTotal: split.amount,
-      raw: { layout: 'fragmented', source: [row, gluedDesc, lines[i + 2], lines[i + 3]].join(' | ') },
-    });
+    // Continued rows after page break often lose the SL number in embedded text.
+    // Pattern: DescriptionAmount / UomRate / Qty Uom / : / CODE
+    if (/[\d,]+\.\d{2}/.test(row) && /[A-Za-z]{3,}/.test(row) && !/^pkt[\d,]/i.test(row)) {
+      const advanced = tryPushFragmentedRow(
+        out,
+        lines,
+        nextSyntheticSl,
+        row,
+        i + 1,
+        'fragmented-continued',
+      );
+      if (advanced != null) {
+        nextSyntheticSl += 1;
+        i = advanced;
+      }
+    }
   }
 
-  return out;
+  return filterProductLines(out);
 }
 
 const NATIVE_ERP_LINE =
@@ -510,15 +670,19 @@ function extractNativeErpInvoiceLines(text: string): DocIntelligenceExtractedLin
       continue;
     }
     if (inTable && /^(qty|unit\s*cost|unit\s*price|#)$/i.test(row)) continue;
-    if (inTable && /^(subtotal|amount\s+in\s+words|payment\s+history|notes)\b/i.test(row)) break;
+    if (inTable && (isFinancialSummaryLabel(row) || /^(amount\s+in\s+words|payment\s+history|notes)\b/i.test(row))) {
+      break;
+    }
     if (inTable && compact.length > 0 && /^(?:grand\s+|invoice\s+)?total\b/i.test(row)) break;
     if (!inTable && !NATIVE_ERP_LINE.test(row)) continue;
     inTable = true;
     const m = row.match(NATIVE_ERP_LINE);
     if (!m) continue;
+    const description = m[2].replace(/\s+/g, ' ').trim();
+    if (isFinancialSummaryLabel(description)) continue;
     compact.push({
       sourceLineNumber: Number(m[1]),
-      description: m[2].replace(/\s+/g, ' ').trim(),
+      description,
       quantity: parseMoney(m[3]),
       uom: m[4],
       unitPrice: parseMoney(m[5]),
@@ -526,7 +690,7 @@ function extractNativeErpInvoiceLines(text: string): DocIntelligenceExtractedLin
       raw: { layout: 'native-erp', source: row },
     });
   }
-  if (compact.length > 0) return compact;
+  if (compact.length > 0) return filterProductLines(compact);
 
   const out: DocIntelligenceExtractedLine[] = [];
   let table = false;
@@ -537,15 +701,24 @@ function extractNativeErpInvoiceLines(text: string): DocIntelligenceExtractedLin
       continue;
     }
     if (!table) continue;
-    if (/^(qty|unit\s*cost|unit\s*price|#)$/i.test(row)) continue;
-    if (/^(subtotal|amount\s+in\s+words|payment\s+history|notes)\b/i.test(row)) break;
+    if (/^(qty|unit\s*cost|unit\s*price|#)$/i.test(row) || isTableColumnHeaderLabel(row)) continue;
+    if (isFinancialSummaryLabel(row) || /^(amount\s+in\s+words|payment\s+history|notes)\b/i.test(row)) break;
     if (out.length > 0 && /^(?:grand\s+|invoice\s+)?total\b/i.test(row)) break;
     if (!/^\d{1,4}$/.test(row)) continue;
     const sl = Number(row);
     let j = i + 1;
-    while (j < rows.length && /^(#|product\/service|qty|unit\s*cost|total)$/i.test(rows[j])) j += 1;
+    while (
+      j < rows.length &&
+      (/^(#|product\/service|qty|unit\s*cost|total)$/i.test(rows[j]) || isTableColumnHeaderLabel(rows[j]))
+    ) {
+      j += 1;
+    }
     const description = rows[j] || '';
     if (!description || /^\d{1,4}$/.test(description) || isMoneyLine(description)) continue;
+    if (isFinancialSummaryLabel(description)) {
+      // Summary section reached (e.g. SubtotalUGX) — stop product table.
+      break;
+    }
     j += 1;
     let qty: number | null = null;
     let uom: string | null = null;
@@ -572,17 +745,32 @@ function extractNativeErpInvoiceLines(text: string): DocIntelligenceExtractedLin
       raw: { layout: 'native-erp-fragmented', source: rows.slice(i, j).join(' | ') },
     });
   }
-  return out;
+  return filterProductLines(out);
+}
+
+function scoreExtractedLines(lines: DocIntelligenceExtractedLine[]): number {
+  return scoreProductLineSet(lines);
 }
 
 export function extractTallyStyleLines(text: string): DocIntelligenceExtractedLine[] {
-  const native = extractNativeErpInvoiceLines(text);
-  if (native.length > 0) return native;
-  const compact = extractCompactTallyLines(text);
-  if (compact.length > 0) return compact;
-  const fragmented = extractFragmentedTallyLines(text);
-  if (fragmented.length > 0) return fragmented;
-  return extractGenericGoodsLines(text);
+  const candidates = [
+    extractNativeErpInvoiceLines(text),
+    extractCompactTallyLines(text),
+    extractFragmentedTallyLines(text),
+    extractGenericGoodsLines(text),
+    extractPhotoInvoiceLines(text),
+  ];
+  let best: DocIntelligenceExtractedLine[] = [];
+  let bestScore = -1;
+  for (const c of candidates) {
+    const filtered = filterProductLines(c);
+    const s = scoreExtractedLines(filtered);
+    if (s > bestScore) {
+      best = filtered;
+      bestScore = s;
+    }
+  }
+  return best;
 }
 
 /** Numbered / spaced rows: 1  Description  qty  uom  rate  amount */
@@ -598,21 +786,23 @@ function extractGenericGoodsLines(text: string): DocIntelligenceExtractedLine[] 
       inTable = true;
       continue;
     }
-    if (inTable && /^(?:grand\s+|invoice\s+)?total\b/i.test(row)) break;
+    if (inTable && (isFinancialSummaryLabel(row) || /^(?:grand\s+|invoice\s+)?total\b/i.test(row))) break;
     if (!inTable && !/^\d{1,4}[\s.).-]/.test(row)) continue;
     inTable = true;
-    if (isDocumentTitleLine(row) || isFormLabel(row)) continue;
+    if (isDocumentTitleLine(row) || isFormLabel(row) || isFinancialSummaryLabel(row)) continue;
 
     const numbered = row.match(
       /^(\d{1,4})[.)]?\s+(.+?)\s+([\d,]+(?:\.\d+)?)\s+([A-Za-z]{1,12})?\s*([\d,]+(?:\.\d{2})?)?\s*([\d,]+(?:\.\d{2})?)?\s*$/,
     );
     if (numbered && numbered[2].length >= 3) {
+      const description = numbered[2].replace(/\s+/g, ' ').trim();
+      if (isFinancialSummaryLabel(description)) continue;
       const qty = parseMoney(numbered[3]);
       const maybeRate = numbered[5] ? parseMoney(numbered[5]) : null;
       const maybeAmt = numbered[6] ? parseMoney(numbered[6]) : null;
       out.push({
         sourceLineNumber: Number(numbered[1]),
-        description: numbered[2].replace(/\s+/g, ' ').trim(),
+        description,
         quantity: qty,
         uom: numbered[4] || null,
         unitPrice: maybeRate,
@@ -621,7 +811,7 @@ function extractGenericGoodsLines(text: string): DocIntelligenceExtractedLine[] 
       });
     }
   }
-  return out;
+  return filterProductLines(out);
 }
 
 function extractCompactTallyLines(text: string): DocIntelligenceExtractedLine[] {
@@ -636,7 +826,7 @@ function extractCompactTallyLines(text: string): DocIntelligenceExtractedLine[] 
       continue;
     }
     if (!inTable) continue;
-    if (/^(?:grand\s+|invoice\s+)?total\b/i.test(row)) break;
+    if (isFinancialSummaryLabel(row) || /^(?:grand\s+|invoice\s+)?total\b/i.test(row)) break;
     if (/^continued/i.test(row)) continue;
     if (/^--\s*\d+\s+of\s+\d+/i.test(row)) {
       inTable = false;
@@ -649,6 +839,8 @@ function extractCompactTallyLines(text: string): DocIntelligenceExtractedLine[] 
 
     const m = row.match(TALLY_LINE);
     if (!m) continue;
+    const description = m[2].replace(/\s+/g, ' ').trim();
+    if (isFinancialSummaryLabel(description)) continue;
 
     const qty = parseMoney(m[6]);
     const unitPrice = parseMoney(m[5]);
@@ -659,7 +851,7 @@ function extractCompactTallyLines(text: string): DocIntelligenceExtractedLine[] 
 
     out.push({
       sourceLineNumber: Number(m[1]),
-      description: m[2].replace(/\s+/g, ' ').trim(),
+      description,
       supplierProductCode: codeMatch?.[1] ?? null,
       quantity: qty,
       uom,
@@ -669,7 +861,7 @@ function extractCompactTallyLines(text: string): DocIntelligenceExtractedLine[] 
     });
   }
 
-  return out;
+  return filterProductLines(out);
 }
 
 export interface ParsedPdfFields {
@@ -703,7 +895,8 @@ export interface ParsedPdfFields {
 
 export function parseEmbeddedPdfFields(text: string, filename?: string | null): ParsedPdfFields {
   const supplierName = extractSupplierName(text);
-  let lines = extractTallyStyleLines(text);
+  // Financial summary / chrome never enter product matching.
+  let lines = filterProductLines(extractTallyStyleLines(text));
   const total = extractGrandTotal(text);
   const externalDocumentNumber = extractExternalNumber(text);
   const deliveryReference = extractDeliveryReference(text);
@@ -758,7 +951,10 @@ export function parseEmbeddedPdfFields(text: string, filename?: string | null): 
     asOfDate: new Date().toISOString().slice(0, 10),
     preferDmy: true,
   });
-  lines = loted.lines;
+  // Keep supplierProductCode for catalogue matching.
+  // If the Tally ": CODE" is an 8-digit calendar date (DDMMYYYY), treat it as document
+  // expiry so track-expiry products auto-fill — never as a typed batch/SKU echo.
+  lines = attachTallyCodeExpiryLots(loted.lines);
   parseWarnings.push(...loted.warnings);
   return {
     documentTypeHint: classificationMeta.classification,

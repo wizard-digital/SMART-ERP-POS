@@ -13,6 +13,7 @@ import {
   type DocIntelligenceState,
   type DocIntelligenceStatus,
 } from '@shared/domain/documentIntelligenceSsot';
+import { isFinancialSummaryProductCandidate } from '@shared/domain/documentIntelligenceSummarySsot';
 import {
   docIntLinePresentation,
   docIntelligenceWorkbench,
@@ -21,7 +22,12 @@ import {
 import {
   detectedLotSignals,
   docIntLotReviewVisibility,
+  pickDocumentExpiryWhenProductTracksExpiry,
 } from '@shared/domain/documentIntelligenceLotSsot';
+import {
+  documentLineCommercialSnapshot,
+  productCreatePrefillFromDocumentLine,
+} from '@shared/domain/documentIntelligenceCommercialSsot';
 import documentIntelligenceApi from '../../api/documentIntelligence';
 import { toastApiError } from '../../utils/errorHandler';
 import { useCanAccess } from '../../components/auth/ProtectedRoute';
@@ -68,6 +74,9 @@ type MatchCandidate = {
   barcode?: string | null;
   matchedOn?: string;
   score?: number;
+  baseUomName?: string | null;
+  purchaseUomName?: string | null;
+  trackExpiry?: boolean;
 };
 
 type LineMatch = {
@@ -467,7 +476,20 @@ export default function DocumentIntelligencePage() {
   };
 
   const matching = selected?.state?.matching;
-  const lineMatches = matching?.lines ?? [];
+  // Defence-in-depth: never show financial summary chrome as product-match rows (SSOT).
+  const lineMatches = (matching?.lines ?? []).filter((l) => {
+    const ext = selected?.state?.extraction?.lines?.find(
+      (e) => Number(e.sourceLineNumber) === l.sourceLineNumber,
+    );
+    const desc = String(ext?.description ?? (l as { description?: string }).description ?? '');
+    return !isFinancialSummaryProductCandidate({
+      description: desc,
+      quantity: ext?.quantity ?? null,
+      uom: ext?.uom ?? null,
+      unitPrice: ext?.unitPrice ?? null,
+      lineTotal: ext?.lineTotal ?? null,
+    });
+  });
   const workbench = selected?.state
     ? docIntelligenceWorkbench(selected.state as DocIntelligenceState)
     : null;
@@ -1082,13 +1104,24 @@ export default function DocumentIntelligencePage() {
 
                   <TabsContent value="data" className="mt-3 space-y-3">
                     {(() => {
-                      const blocking = (selected.state?.extraction?.warnings ?? []).filter(
-                        isDocIntReviewBlockingWarning,
+                      const all = selected.state?.extraction?.warnings ?? [];
+                      if (!all.length) return null;
+                      // Prefer one concise summary; expand details only when needed.
+                      const summary =
+                        all.find((w) =>
+                          /^(Some fields need review\.|Extraction summary:)/i.test(w),
+                        ) ?? null;
+                      const blocking = all.filter(isDocIntReviewBlockingWarning);
+                      const uniqueBlocking = [...new Set(blocking)].filter(
+                        (w) => w !== summary,
                       );
-                      if (!blocking.length) return null;
+                      const shown = summary
+                        ? [summary, ...uniqueBlocking.slice(0, 2)]
+                        : uniqueBlocking.slice(0, 3);
+                      if (!shown.length) return null;
                       return (
                         <Alert>
-                          <AlertDescription>{blocking.join(' · ')}</AlertDescription>
+                          <AlertDescription>{shown.join(' ')}</AlertDescription>
                         </Alert>
                       );
                     })()}
@@ -1318,16 +1351,113 @@ export default function DocumentIntelligencePage() {
                             {line.uomCompatible === false ? (
                               <p className="text-red-700">Unit of measure does not match — verify</p>
                             ) : null}
-                            {line.localProductId ? (
-                              <p className="text-stone-700">
-                                Product:{' '}
-                                {line.candidates.find((c) => c.productId === line.localProductId)?.name ||
-                                  'Matched'}
-                              </p>
-                            ) : null}
-                            <p className="text-stone-600">
-                              Qty {String(ext?.quantity ?? '—')} {String(ext?.uom ?? '')}
-                            </p>
+                            {(() => {
+                              const commercial = documentLineCommercialSnapshot(
+                                (ext ?? {}) as Parameters<typeof documentLineCommercialSnapshot>[0],
+                              );
+                              const matchedCand = line.localProductId
+                                ? line.candidates.find((c) => c.productId === line.localProductId)
+                                : null;
+                              const erpUom =
+                                matchedCand?.purchaseUomName ||
+                                matchedCand?.baseUomName ||
+                                null;
+                              const money = (n: number | null | undefined) =>
+                                n == null || Number.isNaN(Number(n))
+                                  ? '—'
+                                  : Number(n).toLocaleString(undefined, {
+                                      minimumFractionDigits: 0,
+                                      maximumFractionDigits: 6,
+                                    });
+                              return (
+                                <div
+                                  className="rounded border border-stone-100 bg-stone-50/80 p-2 space-y-1"
+                                  data-docint-commercial-line={String(line.sourceLineNumber)}
+                                >
+                                  <p className="text-[11px] font-semibold text-stone-800">
+                                    Document values (source document — independent of catalogue match)
+                                  </p>
+                                  <dl className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-[11px] text-stone-700">
+                                    <dt className="text-stone-500">Product</dt>
+                                    <dd>
+                                      {commercial.description || '—'}
+                                      {commercial.packSize ? ` · ${commercial.packSize}` : ''}
+                                    </dd>
+                                    <dt className="text-stone-500">Match</dt>
+                                    <dd>
+                                      {matchedCand?.name ||
+                                        (line.status === 'SKIPPED'
+                                          ? 'Skipped'
+                                          : line.status.startsWith('MATCHED')
+                                            ? 'Matched'
+                                            : 'Missing / needs match')}
+                                    </dd>
+                                    {commercial.supplierProductCode ? (
+                                      <>
+                                        <dt className="text-stone-500">Supplier code</dt>
+                                        <dd>{commercial.supplierProductCode}</dd>
+                                      </>
+                                    ) : null}
+                                    {commercial.barcode ? (
+                                      <>
+                                        <dt className="text-stone-500">Barcode</dt>
+                                        <dd>{commercial.barcode}</dd>
+                                      </>
+                                    ) : null}
+                                    <dt className="text-stone-500">Qty</dt>
+                                    <dd>{commercial.quantity ?? '—'}</dd>
+                                    <dt className="text-stone-500">Document UoM</dt>
+                                    <dd>{commercial.documentUom || '—'}</dd>
+                                    <dt className="text-stone-500">ERP UoM</dt>
+                                    <dd>
+                                      {erpUom ||
+                                        (commercial.documentUom
+                                          ? 'Unresolved until matched / Add Product'
+                                          : '—')}
+                                    </dd>
+                                    <dt className="text-stone-500">Unit cost</dt>
+                                    <dd>{money(commercial.unitCost)}</dd>
+                                    <dt className="text-stone-500">Line total</dt>
+                                    <dd>{money(commercial.lineTotal)}</dd>
+                                    {commercial.discount != null ? (
+                                      <>
+                                        <dt className="text-stone-500">Discount</dt>
+                                        <dd>{money(commercial.discount)}</dd>
+                                      </>
+                                    ) : null}
+                                    {commercial.taxAmount != null || commercial.taxRate != null ? (
+                                      <>
+                                        <dt className="text-stone-500">Tax</dt>
+                                        <dd>
+                                          {commercial.taxRate != null
+                                            ? `${commercial.taxRate}%`
+                                            : ''}
+                                          {commercial.taxAmount != null
+                                            ? `${commercial.taxRate != null ? ' · ' : ''}${money(commercial.taxAmount)}`
+                                            : ''}
+                                        </dd>
+                                      </>
+                                    ) : null}
+                                  </dl>
+                                  {commercial.amountDiscrepancy ? (
+                                    <p className="text-[11px] text-amber-900 font-medium">
+                                      Amount discrepancy: qty × unit cost
+                                      {commercial.discount ? ' − discount' : ''} ={' '}
+                                      {money(commercial.amountDiscrepancy.expectedLineTotal)} but
+                                      document line total is{' '}
+                                      {money(commercial.amountDiscrepancy.documentLineTotal)}.
+                                      Document totals are preserved for review.
+                                    </p>
+                                  ) : null}
+                                  {!line.localProductId && commercial.unitCost != null ? (
+                                    <p className="text-[11px] text-stone-600">
+                                      Supplier unit cost is kept even though the product is not in
+                                      your catalogue yet.
+                                    </p>
+                                  ) : null}
+                                </div>
+                              );
+                            })()}
                             <LotReviewBlock
                               extractionLineIndex={
                                 selected.state?.extraction?.lines?.findIndex(
@@ -1336,6 +1466,26 @@ export default function DocumentIntelligencePage() {
                               }
                               locked={lineView.lotsLocked}
                               disabled={busyAction !== null || lineView.lotsLocked}
+                              supplierProductCode={
+                                (ext?.supplierProductCode as string | null | undefined) ?? null
+                              }
+                              productTracksExpiry={Boolean(
+                                (line.localProductId
+                                  ? line.candidates.find((c) => c.productId === line.localProductId)
+                                  : null
+                                )?.trackExpiry,
+                              )}
+                              documentExpiryAuto={pickDocumentExpiryWhenProductTracksExpiry(
+                                (ext ?? {}) as Parameters<
+                                  typeof pickDocumentExpiryWhenProductTracksExpiry
+                                >[0],
+                                Boolean(
+                                  (line.localProductId
+                                    ? line.candidates.find((c) => c.productId === line.localProductId)
+                                    : null
+                                  )?.trackExpiry,
+                                ),
+                              )}
                               lots={(ext?.proposedLots as ReviewLot[] | undefined) ?? []}
                               onSaveLots={(next) =>
                                 void runAction(`lots-${line.sourceLineNumber}`, async () => {
@@ -1648,31 +1798,21 @@ export default function DocumentIntelligencePage() {
       ) : null}
       {addProductLine != null ? (
         <QuickCreateProductModal
-          suggestedName={
-            String(
-              selected?.state?.extraction?.lines?.find(
-                (l) => Number(l.sourceLineNumber) === addProductLine,
-              )?.description ?? '',
-            )
-          }
-          suggestedSupplierProductCode={
-            String(
-              selected?.state?.extraction?.lines?.find(
-                (l) => Number(l.sourceLineNumber) === addProductLine,
-              )?.supplierProductCode ?? '',
-            ) || undefined
-          }
-          suggestedCostPrice={
-            selected?.state?.extraction?.lines?.find(
+          {...(() => {
+            const line = selected?.state?.extraction?.lines?.find(
               (l) => Number(l.sourceLineNumber) === addProductLine,
-            )?.unitPrice != null
-              ? String(
-                  selected.state.extraction.lines.find(
-                    (l) => Number(l.sourceLineNumber) === addProductLine,
-                  )?.unitPrice,
-                )
-              : undefined
-          }
+            );
+            const prefill = productCreatePrefillFromDocumentLine(line);
+            return {
+              suggestedName: prefill.suggestedName,
+              suggestedDescription: prefill.suggestedDescription,
+              suggestedBarcode: prefill.suggestedBarcode,
+              suggestedSupplierProductCode: prefill.suggestedSupplierProductCode,
+              suggestedCostPrice: prefill.suggestedCostPrice,
+              suggestedPurchaseUomSymbol: prefill.suggestedPurchaseUomSymbol,
+              suggestedTrackExpiry: prefill.suggestedTrackExpiry,
+            };
+          })()}
           preferredSupplierId={
             isUuid(matching?.supplier?.supplierId) ? matching?.supplier?.supplierId ?? '' : ''
           }
@@ -1694,6 +1834,9 @@ function LotReviewBlock({
   lots,
   disabled,
   locked,
+  supplierProductCode,
+  productTracksExpiry,
+  documentExpiryAuto,
   onSaveLots,
   onAttachPhoto,
 }: {
@@ -1701,23 +1844,125 @@ function LotReviewBlock({
   lots: ReviewLot[];
   disabled: boolean;
   locked?: boolean;
+  supplierProductCode?: string | null;
+  /** Matched catalogue product has trackExpiry — system picks document expiry when usable. */
+  productTracksExpiry?: boolean;
+  documentExpiryAuto?: string | null;
   onSaveLots: (next: ReviewLot[]) => void;
   onAttachPhoto: (file: File) => void;
 }) {
   if (locked) return null;
   const [manualEntry, setManualEntry] = useState(false);
   const [draft, setDraft] = useState<ReviewLot[]>(lots);
+  const [autoSavedKey, setAutoSavedKey] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
+    const code = (supplierProductCode || '').trim();
     const vis0 = docIntLotReviewVisibility(lots);
-    setDraft(vis0.visibleLots.length ? (vis0.visibleLots as ReviewLot[]) : lots);
-    if (vis0.visibleLots.length) setManualEntry(false);
-  }, [lots]);
+    let nextLots = vis0.visibleLots.length ? (vis0.visibleLots as ReviewLot[]) : [...lots];
+    // Strip SKU-echo "batch" only when there is no document expiry/MFG evidence.
+    // Pharmacy Tally invoices often print the same token as Batch and as ": CODE" — keep it.
+    nextLots = nextLots.map((lot) => {
+      const batchIsCode = code && String(lot.batchNumber || '').trim() === code;
+      const hasLotEvidence = Boolean(
+        lot.expiryDate || lot.originalExpiryText || lot.manufacturingDate || lot.originalMfgText,
+      );
+      if (batchIsCode && !hasLotEvidence) {
+        return { ...lot, batchNumber: null };
+      }
+      return lot;
+    });
+    // Auto-fill expiry from document when product tracks expiry — not a user input.
+    // Never strip a document batch just because it matches supplierProductCode.
+    if (productTracksExpiry && documentExpiryAuto) {
+      if (!nextLots.length) {
+        nextLots = [
+          {
+            batchNumber: null,
+            expiryDate: documentExpiryAuto,
+            expiryPrecision: 'DAY',
+            originalExpiryText: documentExpiryAuto,
+            quantity: null,
+            reviewStatus: 'EXTRACTED',
+            flags: [],
+          },
+        ];
+      } else {
+        nextLots = nextLots.map((lot) => ({
+          ...lot,
+          expiryDate: lot.expiryDate || documentExpiryAuto,
+          expiryPrecision: 'DAY',
+          originalExpiryText: lot.originalExpiryText || documentExpiryAuto,
+        }));
+      }
+    } else if (productTracksExpiry && !nextLots.length) {
+      nextLots = [
+        {
+          batchNumber: null,
+          expiryDate: '',
+          expiryPrecision: 'UNKNOWN',
+          originalExpiryText: null,
+          quantity: null,
+          reviewStatus: 'MISSING',
+          flags: ['MISSING_EXPIRY'],
+        },
+      ];
+    }
+    setDraft(nextLots);
+    const hasDocExpiry = nextLots.some(
+      (l) =>
+        Boolean(documentExpiryAuto) ||
+        (Boolean(l.expiryDate) && l.expiryPrecision === 'DAY') ||
+        Boolean(l.originalExpiryText && l.expiryDate),
+    );
+    if (vis0.visibleLots.length || productTracksExpiry) {
+      // Manual entry only when the document truly has no usable expiry.
+      setManualEntry(Boolean(productTracksExpiry && !hasDocExpiry && !vis0.visibleLots.length));
+    }
+  }, [lots, productTracksExpiry, documentExpiryAuto, supplierProductCode]);
 
-  const vis = docIntLotReviewVisibility(draft, { userRequestedManualEntry: manualEntry });
-  const rows = vis.showManualEntry || vis.showDetectedLots ? draft : [];
+  // Persist document-sourced expiry once so draft GR receives it without a manual Save.
+  useEffect(() => {
+    if (!productTracksExpiry || disabled) return;
+    const fromDoc =
+      documentExpiryAuto ||
+      draft.find((l) => l.expiryDate && l.expiryPrecision === 'DAY')?.expiryDate ||
+      null;
+    if (!fromDoc) return;
+    const key = `${fromDoc}|${draft.map((l) => `${l.batchNumber || ''}:${l.expiryDate || ''}`).join(',')}`;
+    if (autoSavedKey === key) return;
+    const ready = draft.some((l) => String(l.expiryDate || '').slice(0, 10) === String(fromDoc).slice(0, 10));
+    if (!ready) return;
+    setAutoSavedKey(key);
+    onSaveLots(
+      draft.map((l) => ({
+        ...l,
+        expiryDate: l.expiryDate || fromDoc,
+        expiryPrecision: 'DAY' as const,
+      })),
+    );
+  }, [productTracksExpiry, documentExpiryAuto, draft, disabled, autoSavedKey, onSaveLots]);
 
-  if (!vis.showDetectedLots && !vis.showManualEntry) {
+  const draftHasDocumentExpiry = draft.some(
+    (l) =>
+      (Boolean(l.expiryDate) && l.expiryPrecision === 'DAY') ||
+      Boolean(l.originalExpiryText && l.expiryDate),
+  );
+  const expiryResolved = Boolean(documentExpiryAuto) || draftHasDocumentExpiry;
+  const vis = docIntLotReviewVisibility(draft, {
+    // Do not open empty manual fields when the document already supplied values.
+    userRequestedManualEntry: manualEntry || Boolean(productTracksExpiry && !expiryResolved),
+  });
+  const showAutoExpiry = Boolean(productTracksExpiry && expiryResolved);
+  const requireExpiryEntry = Boolean(productTracksExpiry && !expiryResolved);
+  const rows =
+    vis.showManualEntry || vis.showDetectedLots || showAutoExpiry || requireExpiryEntry
+      ? draft.length
+        ? draft
+        : [{ batchNumber: '', expiryDate: documentExpiryAuto || '', quantity: null }]
+      : [];
+
+  if (!vis.showDetectedLots && !vis.showManualEntry && !showAutoExpiry && !requireExpiryEntry) {
     return (
       <div className="flex flex-wrap gap-1.5">
         <Button
@@ -1757,57 +2002,129 @@ function LotReviewBlock({
   }
 
   return (
-    <div className="rounded border border-stone-100 bg-stone-50/80 p-2 space-y-1.5">
+    <div className="rounded border border-stone-100 bg-stone-50/80 p-2 space-y-1.5" data-docint-lot-review="1">
       <p className="text-[11px] font-semibold text-stone-800">
         Batch / expiry from document (proposed — not received)
       </p>
+      {productTracksExpiry && expiryResolved ? (
+        <p className="text-[11px] text-emerald-800" data-docint-expiry-auto="1">
+          Expiry read from the document
+          {documentExpiryAuto ? ` (${documentExpiryAuto})` : ''} — not typed by the user.
+        </p>
+      ) : null}
+      {productTracksExpiry && !expiryResolved ? (
+        <p className="text-[11px] text-amber-900" data-docint-expiry-required="1">
+          This product tracks expiry (BR-INV-011). No usable expiry was found on this document after
+          text and visual scan. Attach a clear label photo so the system can pick it — do not invent a
+          date.
+        </p>
+      ) : null}
       {vis.warning ? <p className="text-[11px] text-amber-800">{vis.warning}</p> : null}
       {rows.map((lot, i) => {
         const sig = detectedLotSignals(lot);
-        const showBatch = vis.showManualEntry || sig.hasBatch || sig.unreadable;
-        const showExpiry = vis.showManualEntry || sig.hasExpiry;
+        const code = (supplierProductCode || '').trim();
+        const batchValue = String(lot.batchNumber ?? '');
+        const showBatch = Boolean(batchValue) || vis.showManualEntry || sig.unreadable;
+        const showExpiry = true;
         const showMfg = vis.showManualEntry || sig.hasMfg;
-        const showQty = vis.showManualEntry || vis.showQtyPerBatch || lot.quantity != null;
+        const showQty = vis.showManualEntry || vis.showQtyPerBatch || lot.quantity != null || requireExpiryEntry;
+        const expiryFromDocument = Boolean(
+          (productTracksExpiry && documentExpiryAuto) ||
+            (lot.expiryDate && lot.expiryPrecision === 'DAY') ||
+            Boolean(lot.originalExpiryText && lot.expiryDate),
+        );
+        const expiryValue = String(
+          (productTracksExpiry && documentExpiryAuto) || expiryFromDocument
+            ? documentExpiryAuto || lot.expiryDate || lot.originalExpiryText || ''
+            : lot.expiryDate ?? lot.originalExpiryText ?? '',
+        );
+        const expiryMissing = requireExpiryEntry && !expiryFromDocument && !expiryValue.trim();
         return (
           <div key={i} className="grid grid-cols-2 gap-1.5">
             {showBatch ? (
               <Input
-                value={lot.batchNumber ?? ''}
-                disabled={disabled}
-                placeholder="Batch / lot"
+                value={batchValue}
+                disabled={disabled || Boolean(batchValue && !manualEntry)}
+                readOnly={Boolean(batchValue && !manualEntry)}
+                placeholder="Batch / lot from document"
                 aria-label={`Batch ${i + 1}`}
+                title={batchValue && !manualEntry ? 'From document' : undefined}
                 onChange={(e) => {
+                  if (batchValue && !manualEntry) return;
                   const next = [...rows];
                   next[i] = { ...next[i], batchNumber: e.target.value };
                   setDraft(next);
                 }}
               />
-            ) : null}
+            ) : (
+              <p className="text-[11px] text-stone-500 self-center">Batch: not on document</p>
+            )}
             {showExpiry ? (
-              <Input
-                value={lot.expiryDate ?? lot.originalExpiryText ?? ''}
-                disabled={disabled}
-                placeholder="Expiry"
-                aria-label={`Expiry ${i + 1}`}
-                onChange={(e) => {
-                  const next = [...rows];
-                  next[i] = { ...next[i], expiryDate: e.target.value, originalExpiryText: e.target.value };
-                  setDraft(next);
-                }}
-              />
+              <div className="space-y-0.5">
+                {expiryFromDocument ? (
+                  <p
+                    className="rounded border border-emerald-200 bg-emerald-50 px-2 py-1.5 text-sm text-emerald-900"
+                    data-docint-expiry-input={String(i)}
+                    aria-label={`Expiry ${i + 1}`}
+                  >
+                    Expiry: {expiryValue}
+                  </p>
+                ) : (
+                  <Input
+                    type={/^\d{4}-\d{2}-\d{2}$/.test(expiryValue) || !expiryValue ? 'date' : 'text'}
+                    value={expiryValue}
+                    disabled={disabled}
+                    placeholder="Expiry date YYYY-MM-DD"
+                    aria-label={`Expiry ${i + 1}`}
+                    aria-required={requireExpiryEntry || undefined}
+                    data-docint-expiry-input={String(i)}
+                    className={expiryMissing ? 'border-red-500' : undefined}
+                    title={
+                      requireExpiryEntry && expiryMissing
+                        ? 'Required — product tracks expiry (BR-INV-011). Use invoice values or optional label photo.'
+                        : undefined
+                    }
+                    onChange={(e) => {
+                      const next = [...rows];
+                      const v = e.target.value;
+                      next[i] = {
+                        ...next[i],
+                        expiryDate: v,
+                        originalExpiryText: v,
+                        expiryPrecision: /^\d{4}-\d{2}-\d{2}$/.test(v) ? 'DAY' : next[i].expiryPrecision,
+                      };
+                      setDraft(next);
+                    }}
+                  />
+                )}
+                {expiryMissing ? (
+                  <p className="text-[10px] text-red-700">
+                    Expiry not found on this document after scan — optional label photo (BR-INV-011)
+                  </p>
+                ) : null}
+              </div>
             ) : null}
             {showMfg ? (
-              <Input
-                value={lot.manufacturingDate ?? ''}
-                disabled={disabled}
-                placeholder="MFG date"
-                aria-label={`Manufacturing ${i + 1}`}
-                onChange={(e) => {
-                  const next = [...rows];
-                  next[i] = { ...next[i], manufacturingDate: e.target.value };
-                  setDraft(next);
-                }}
-              />
+              lot.manufacturingDate || lot.originalMfgText ? (
+                <p
+                  className="rounded border border-emerald-200 bg-emerald-50 px-2 py-1.5 text-sm text-emerald-900"
+                  aria-label={`Manufacturing ${i + 1}`}
+                >
+                  Mfg: {lot.manufacturingDate || lot.originalMfgText}
+                </p>
+              ) : (
+                <Input
+                  value={lot.manufacturingDate ?? ''}
+                  disabled={disabled}
+                  placeholder="MFG date"
+                  aria-label={`Manufacturing ${i + 1}`}
+                  onChange={(e) => {
+                    const next = [...rows];
+                    next[i] = { ...next[i], manufacturingDate: e.target.value };
+                    setDraft(next);
+                  }}
+                />
+              )
             ) : null}
             {showQty ? (
               <Input
@@ -1852,15 +2169,17 @@ function LotReviewBlock({
         <Button type="button" size="sm" disabled={disabled} onClick={() => onSaveLots(draft.length ? draft : rows)}>
           Save
         </Button>
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          disabled={disabled}
-          onClick={() => fileRef.current?.click()}
-        >
-          Attach label photo
-        </Button>
+        {!expiryResolved ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            disabled={disabled}
+            onClick={() => fileRef.current?.click()}
+          >
+            Attach label photo
+          </Button>
+        ) : null}
         <input
           ref={fileRef}
           type="file"

@@ -7,6 +7,16 @@ import type { DocumentExtractionProvider, ExtractionInput } from './types.js';
 import { parseEmbeddedPdfFields, type ParsedPdfFields } from './pdfEmbeddedTextParsers.js';
 import { localOcr } from './ocr/localOcr.js';
 import { salvagePdfText } from './salvagePdfText.js';
+import {
+  buildLotEnrichmentMeta,
+  enrichPdfLinesWithPageOcr,
+  ocrEntirePdfToText,
+} from './hybridPdfLotEnrichment.js';
+import {
+  aggregateDocIntWarnings,
+  salvageTextLooksUsable,
+} from './docIntWarningAggregate.js';
+import { sanitizeExtractionProductLines } from '../../../../../shared/domain/documentIntelligenceSummarySsot.js';
 
 const require = createRequire(import.meta.url);
 // Import lib entry to avoid pdf-parse debug side-effect when main is executed as script.
@@ -16,7 +26,7 @@ const pdfParse = require('pdf-parse/lib/pdf-parse.js') as (
 ) => Promise<{ text?: string; numpages?: number; info?: Record<string, unknown> }>;
 
 const PROVIDER_ID = 'pdf-embedded-text';
-const PROVIDER_VERSION = '1.4.0';
+const PROVIDER_VERSION = '1.6.0';
 
 /**
  * Split pdf-parse text by form-feed page breaks when present; otherwise one block.
@@ -45,8 +55,15 @@ export const pdfEmbeddedTextProvider: DocumentExtractionProvider = {
 
     const score = (src: string) => {
       const f = parseEmbeddedPdfFields(src, input.originalFilename);
+      // Prefer cleaner product tables — do not reward summary false-positives as extra lines.
+      const withQty = f.lines.filter((l) => l.quantity != null).length;
+      const withMoney = f.lines.filter(
+        (l) => (l.unitPrice != null && l.unitPrice > 0) || (l.lineTotal != null && l.lineTotal > 0),
+      ).length;
       return (
-        f.lines.length * 3 +
+        f.lines.length * 2 +
+        withQty * 3 +
+        withMoney * 3 +
         (f.externalDocumentNumber ? 2 : 0) +
         (f.total != null ? 2 : 0) +
         (f.supplierName ? 1 : 0) +
@@ -57,7 +74,8 @@ export const pdfEmbeddedTextProvider: DocumentExtractionProvider = {
 
     const salvaged = salvagePdfText(input.buffer);
     warnings.push(...salvaged.warnings);
-    if (salvaged.text) {
+    // Do not let binary/stream junk block page OCR for image-only PDFs.
+    if (salvaged.text && salvageTextLooksUsable(salvaged.text)) {
       text = salvaged.text;
     }
 
@@ -65,9 +83,10 @@ export const pdfEmbeddedTextProvider: DocumentExtractionProvider = {
       const parsed = await pdfParse(input.buffer);
       const parsedText = String(parsed.text || '').trim();
       pageCount = Number(parsed.numpages || 0);
-      if (parsedText && (!text || score(parsedText) >= score(text))) {
+      // Prefer salvage on ties — pdf-parse often glues SubtotalUGX / product columns.
+      if (parsedText && (!text || score(parsedText) > score(text))) {
         text = parsedText;
-      } else if (text && score(salvaged.text) > score(parsedText)) {
+      } else if (text && salvageTextLooksUsable(salvaged.text) && parsedText) {
         warnings.push(
           `Primary PDF parser (pdf-parse 1.1.1 / pdf.js) diagnostic: incomplete or weaker extract (${parsedText.length} chars, score ${score(parsedText)}). Independent stream recovery was used (${salvaged.text.length} chars); this is not treated as a corrupt file.`,
         );
@@ -79,22 +98,44 @@ export const pdfEmbeddedTextProvider: DocumentExtractionProvider = {
       );
     }
 
-    if (salvaged.text && parserError) {
+    if (salvaged.text && salvageTextLooksUsable(salvaged.text) && parserError) {
       warnings.push(
         'Recovered embedded text from PDF streams (broken xref / hex-encoded / non-standard PDF).',
       );
     }
 
+    let scannedLayoutLines: import('../../../../../shared/domain/documentIntelligenceSsot.js').DocIntelligenceExtractedLine[] | null =
+      null;
+    let pageOcrText: string | null = null;
+    let pageOcrMeanConf: number | null = null;
     if (!text) {
-      const ocr = await localOcr.recognize(input.buffer, input.detectedMimeType);
-      warnings.push(...ocr.warnings);
-      if (ocr.text) {
-        text = ocr.text;
-        warnings.push('Used local OCR (on-host; not a cloud provider).');
-      } else {
-        warnings.push(
-          `No embedded text on ${pageCount || 1} page(s). Upload a clear photo of each page, or enable local OCR. Pages were not discarded.`,
-        );
+      // Image-only / WhatsApp / scanned PDFs: tesseract.js cannot read raw PDF bytes.
+      // Rasterize pages → OCR PNGs (same engine as hybrid lot OCR).
+      const fullOcr = await ocrEntirePdfToText(input.buffer, {
+        maxPages: Math.min(pageCount || 40, 40) || 40,
+      });
+      warnings.push(...fullOcr.warnings);
+      if (fullOcr.pageCount > 0) pageCount = fullOcr.pageCount;
+      if (fullOcr.layoutLines?.length) {
+        scannedLayoutLines = fullOcr.layoutLines;
+      }
+      pageOcrMeanConf = fullOcr.meanConfidence;
+      if (fullOcr.text) {
+        text = fullOcr.text;
+        pageOcrText = fullOcr.text;
+      } else if (!scannedLayoutLines?.length) {
+        // Fallback: try localOcr on buffer (works for JPEG/PNG uploads mislabeled as pdf rarely).
+        const ocr = await localOcr.recognize(input.buffer, input.detectedMimeType);
+        warnings.push(...ocr.warnings);
+        if (ocr.text) {
+          text = ocr.text;
+          pageOcrText = ocr.text;
+          warnings.push('Used local OCR (on-host; not a cloud provider).');
+        } else {
+          warnings.push(
+            `No embedded text on ${pageCount || 1} page(s) and page OCR found nothing usable. Upload a clearer photo of each page. Pages were not discarded.`,
+          );
+        }
       }
     }
     if (pageCount > 1) {
@@ -104,7 +145,7 @@ export const pdfEmbeddedTextProvider: DocumentExtractionProvider = {
     }
 
     const pages = splitPages(text, pageCount);
-    const preview = text.slice(0, 4000);
+    let preview = text.slice(0, 4000);
     const emptyFields: ParsedPdfFields = {
       documentTypeHint: 'UNKNOWN',
       classificationMeta: {
@@ -140,6 +181,52 @@ export const pdfEmbeddedTextProvider: DocumentExtractionProvider = {
     };
     const fields = text ? parseEmbeddedPdfFields(text, input.originalFilename) : emptyFields;
     warnings.push(...(fields.parseWarnings ?? []));
+    // Prefer layout-OCR lines when they recover a fuller goods table than text-only parse.
+    if (scannedLayoutLines?.length) {
+      const textLineCount = fields.lines.length;
+      const layoutScore =
+        scannedLayoutLines.length * 2 +
+        scannedLayoutLines.filter((l) => l.unitPrice != null || l.lineTotal != null).length * 3 +
+        scannedLayoutLines.filter((l) =>
+          (l.proposedLots ?? []).some((p) => p.batchNumber || p.expiryDate || p.originalExpiryText),
+        ).length *
+          5;
+      const textScore =
+        textLineCount * 2 +
+        fields.lines.filter((l) => l.unitPrice != null || l.lineTotal != null).length * 3 +
+        fields.lines.filter((l) =>
+          (l.proposedLots ?? []).some((p) => p.batchNumber || p.expiryDate || p.originalExpiryText),
+        ).length *
+          5;
+      if (layoutScore >= textScore) {
+        fields.lines = scannedLayoutLines;
+        warnings.push(
+          `Using layout OCR product table (${scannedLayoutLines.length} lines) over text-only parse (${textLineCount} lines).`,
+        );
+      }
+    }
+
+    // Hybrid: selectable product rows + image-drawn Batch/Mfg/Expiry → page OCR for lots only.
+    // When full-page OCR already ran, reuse that text (no redundant re-scan).
+    let lotEnrichment = buildLotEnrichmentMeta('SKIPPED_COMPLETE', 0);
+    if (text && fields.lines.length > 0) {
+      const hybrid = await enrichPdfLinesWithPageOcr({
+        pdfBuffer: input.buffer,
+        embeddedText: text,
+        lines: fields.lines,
+        filename: input.originalFilename,
+        pageCount: pageCount || undefined,
+        reusePageOcrText: pageOcrText,
+        meanOcrConfidence: pageOcrMeanConf,
+      });
+      warnings.push(...hybrid.warnings);
+      fields.lines = hybrid.lines;
+      lotEnrichment = buildLotEnrichmentMeta(hybrid.status, hybrid.ocrPageCount);
+      if (hybrid.ocrTextPreview && hybrid.ocrTextPreview.length > preview.length && !pageOcrText) {
+        // Keep embedded preview for commercial identity; append OCR lot evidence tip.
+        preview = `${preview}\n\n--- visual lot OCR (truncated) ---\n${hybrid.ocrTextPreview.slice(0, 1500)}`;
+      }
+    }
 
     if (fields.documentTypeHint !== 'UNKNOWN') {
       warnings.push(
@@ -157,6 +244,29 @@ export const pdfEmbeddedTextProvider: DocumentExtractionProvider = {
         'No line items parsed. Tally-style, numbered goods tables, and qty/rate/amount rows are attempted; other layouts may need review.',
       );
     }
+
+    const lotsNeedingConfirm = fields.lines.reduce((n, l) => {
+      const lots = l.proposedLots ?? [];
+      return (
+        n +
+        lots.filter(
+          (p) =>
+            p.reviewStatus === 'NEEDS_CONFIRMATION' ||
+            p.flags.includes('AMBIGUOUS_DATE') ||
+            p.flags.includes('ASSOCIATION_AMBIGUOUS'),
+        ).length
+      );
+    }, 0);
+    const lotsWithBatchOrExpiry = fields.lines.filter((l) =>
+      (l.proposedLots ?? []).some((p) => p.batchNumber || p.expiryDate || p.originalExpiryText),
+    ).length;
+    const aggregatedWarnings = aggregateDocIntWarnings({
+      warnings,
+      pageCount: pageCount || 0,
+      lineCount: fields.lines.length,
+      lotsNeedingConfirm,
+      lotsWithBatchOrExpiry,
+    });
 
     const baseProv = (
       fieldPath: string,
@@ -232,12 +342,13 @@ export const pdfEmbeddedTextProvider: DocumentExtractionProvider = {
       ],
     }));
 
-    return {
+    const { extraction } = sanitizeExtractionProductLines({
       providerId: PROVIDER_ID,
       providerVersion: PROVIDER_VERSION,
       extractedAt,
-      warnings,
+      warnings: aggregatedWarnings,
       pageCount: pageCount || pages.length || 0,
+      lotEnrichment,
       header: {
         documentTypeHint: fields.documentTypeHint ?? 'UNKNOWN',
         externalDocumentNumber: fields.externalDocumentNumber,
@@ -266,6 +377,7 @@ export const pdfEmbeddedTextProvider: DocumentExtractionProvider = {
         provenance: headerProvenance,
       },
       lines: extractedLines,
-    };
+    });
+    return extraction;
   },
 };

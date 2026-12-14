@@ -80,7 +80,8 @@ export function interpretLotDate(
     }
   }
 
-  const monDayYear = original.match(/^(\d{1,2})[-/\s]([A-Za-z]{3,9})[-/\s](\d{2,4})$/);
+  // OCR variants: "25-Nov-2026", "25Nov-2026", "25:Nov-2026", "25 Nov 2026"
+  const monDayYear = original.match(/^(\d{1,2})[-/:\s]?([A-Za-z]{3,9})[-/:\s](\d{2,4})$/);
   if (monDayYear) {
     const dd = monDayYear[1].padStart(2, '0');
     const mm = MONTHS[monDayYear[2].slice(0, 3).toLowerCase()];
@@ -135,11 +136,71 @@ export function interpretLotDate(
     return { iso: null, precision: 'UNKNOWN', original, ambiguous: false, invalid: true };
   }
 
+  // Compact DDMMYYYY / MMDDYYYY (common on Tally / pharmacy invoices without separators).
+  const compact8 = original.match(/^(\d{2})(\d{2})(\d{4})$/);
+  if (compact8) {
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const a = Number(compact8[1]);
+    const b = Number(compact8[2]);
+    const yyyy = Number(compact8[3]);
+    const validY = yyyy >= 1990 && yyyy <= 2100;
+    const asIso = (dd: number, mm: number) => {
+      if (!validY || mm < 1 || mm > 12 || dd < 1 || dd > 31) return null;
+      const iso = `${yyyy}-${pad(mm)}-${pad(dd)}`;
+      const dt = new Date(`${iso}T00:00:00Z`);
+      if (Number.isNaN(dt.getTime())) return null;
+      if (dt.toISOString().slice(0, 10) !== iso) return null;
+      return iso;
+    };
+    if (preferDmy) {
+      const dmyIso = asIso(a, b);
+      if (dmyIso) {
+        return { iso: dmyIso, precision: 'DAY', original, ambiguous: false, invalid: false };
+      }
+      const mdyIso = asIso(b, a);
+      if (mdyIso) {
+        return { iso: mdyIso, precision: 'DAY', original, ambiguous: false, invalid: false };
+      }
+    } else {
+      const mdyIso = asIso(a, b);
+      if (mdyIso) {
+        return { iso: mdyIso, precision: 'DAY', original, ambiguous: false, invalid: false };
+      }
+      const dmyIso = asIso(b, a);
+      if (dmyIso) {
+        return { iso: dmyIso, precision: 'DAY', original, ambiguous: false, invalid: false };
+      }
+    }
+    return { iso: null, precision: 'UNKNOWN', original, ambiguous: false, invalid: true };
+  }
+
   if (/^[?\s#*_xX.\-]{2,}$/.test(original) || /unreadable|illegible|blur/i.test(original)) {
     return { iso: null, precision: 'UNKNOWN', original, ambiguous: false, invalid: true };
   }
 
   return { iso: null, precision: 'UNKNOWN', original, ambiguous: true, invalid: false };
+}
+
+/**
+ * True when a supplier/Tally ": CODE" is an 8-digit calendar date (expiry candidate),
+ * not a generic alphanumeric SKU/batch.
+ */
+export function tallyCodeLooksLikeExpiryDate(
+  code: string | null | undefined,
+  opts?: { preferDmy?: boolean; asOfYear?: number },
+): InterpretedLotDate | null {
+  const raw = String(code ?? '').trim();
+  if (!/^\d{8}$/.test(raw)) return null;
+  const parsed = interpretLotDate(raw, opts);
+  if (!parsed || parsed.ambiguous || parsed.invalid || !parsed.iso || parsed.precision !== 'DAY') {
+    return null;
+  }
+  // 8-digit historic codes (e.g. 04012019) are usually batch/SKU ids, not expiry.
+  // Only treat as document expiry when the year is near-current / future.
+  const year = Number(parsed.iso.slice(0, 4));
+  const asOfYear = opts?.asOfYear ?? new Date().getUTCFullYear();
+  if (year < asOfYear - 1 || year > asOfYear + 20) return null;
+  return parsed;
 }
 
 export function emptyProposedLot(
@@ -219,6 +280,39 @@ export function proposedLotUsableOnDraftGr(lot: DocIntelligenceProposedLot): {
   return { batchNumber: batch, expiryDate: expiry };
 }
 
+/**
+ * When the catalogue product tracks expiry, pick a usable DAY expiry from the document
+ * so the operator does not re-type it on review / draft GR.
+ *
+ * Integrity:
+ * - Off when trackExpiry is false
+ * - Never invents MONTH / ambiguous / unreadable dates
+ * - Never auto-picks when lots conflict or multiple distinct DAY expiries exist
+ * - Idempotent: same inputs → same single ISO or null
+ */
+export function pickDocumentExpiryWhenProductTracksExpiry(
+  line: Partial<DocIntelligenceExtractedLine> | null | undefined,
+  trackExpiry: boolean | null | undefined,
+): string | null {
+  if (!trackExpiry) return null;
+  const dates = new Set<string>();
+  for (const lot of line?.proposedLots ?? []) {
+    const flags = lot.flags ?? [];
+    if (
+      flags.includes('CONFLICTING') ||
+      flags.includes('AMBIGUOUS_DATE') ||
+      flags.includes('UNREADABLE') ||
+      lot.reviewStatus === 'UNREADABLE'
+    ) {
+      return null;
+    }
+    const usable = proposedLotUsableOnDraftGr(lot as DocIntelligenceProposedLot);
+    if (usable.expiryDate) dates.add(usable.expiryDate);
+  }
+  if (dates.size !== 1) return null;
+  return [...dates][0] ?? null;
+}
+
 /** Detection only — never inventory policy. Empty review lots are not shown. */
 export function detectedLotSignals(lot: Partial<DocIntelligenceProposedLot> | null | undefined): {
   hasBatch: boolean;
@@ -250,6 +344,13 @@ export function detectedLotSignals(lot: Partial<DocIntelligenceProposedLot> | nu
     uncertain,
     detected: hasBatch || hasExpiry || hasMfg || unreadable,
   };
+}
+
+/** True when extraction already carries an expiry signal (ISO or original text). */
+export function documentLineHasExpirySignal(
+  line: Partial<DocIntelligenceExtractedLine> | null | undefined,
+): boolean {
+  return (line?.proposedLots ?? []).some((lot) => detectedLotSignals(lot).hasExpiry);
 }
 
 export function docIntLotReviewVisibility(

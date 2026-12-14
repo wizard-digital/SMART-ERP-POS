@@ -16,7 +16,14 @@ import {
   type DocIntelligenceStatus,
 } from '../../../../shared/domain/documentIntelligenceSsot.js';
 import { businessDuplicateNote } from '../../../../shared/domain/documentIntelligenceBusinessDuplicate.js';
-import { proposedLotUsableOnDraftGr } from '../../../../shared/domain/documentIntelligenceLotSsot.js';
+import {
+  pickDocumentExpiryWhenProductTracksExpiry,
+  proposedLotUsableOnDraftGr,
+} from '../../../../shared/domain/documentIntelligenceLotSsot.js';
+import {
+  resolveDocumentUnitCostForDraftGr,
+  shouldSeedReceivedQuantityFromDocument,
+} from '../../../../shared/domain/documentIntelligenceCommercialSsot.js';
 import { assertDocIntelligenceAction } from '../../../../shared/domain/documentIntelligenceWorkflowSsot.js';
 import { extractLabelBlocks } from '../../../../shared/domain/documentIntelligenceLotExtract.js';
 import { localOcr } from './extraction/ocr/localOcr.js';
@@ -39,6 +46,12 @@ import {
 } from './fileSignature.js';
 import { DocumentIntelligenceRepository } from './documentIntelligenceRepository.js';
 import { runExtraction } from './extraction/providerRegistry.js';
+import { attachTallyCodeExpiryLots } from './extraction/pdfEmbeddedTextParsers.js';
+import {
+  buildLotEnrichmentMeta,
+  enrichPdfLinesWithPageOcr,
+  extractionNeedsLotHeal,
+} from './extraction/hybridPdfLotEnrichment.js';
 import { resolveSafeDocumentPath } from '../documents/pathSafety.js';
 import {
   applyMatchingToState,
@@ -47,6 +60,11 @@ import {
 import { docIntCatalogueLookup } from './docIntCatalogueLookup.js';
 import { supplierProductMappingRepository } from './supplierProductMappingRepository.js';
 import { isAutoResolvedLineMatch } from '../../../../shared/domain/documentIntelligenceMatchingSsot.js';
+import {
+  isFinancialSummaryProductCandidate,
+  sanitizeDocIntelligenceProductRegion,
+  sanitizeExtractionProductLines,
+} from '../../../../shared/domain/documentIntelligenceSummarySsot.js';
 import { withDocumentLock } from './documentIntelligenceLocks.js';
 
 function asObject(value: unknown): Record<string, unknown> {
@@ -318,12 +336,14 @@ export class DocumentIntelligenceService {
       const buffer = await fs.readFile(filePath);
       const detected = detectFileSignature(buffer, doc.originalName);
 
-      const extraction = await runExtraction({
+      const rawExtraction = await runExtraction({
         buffer,
         detectedMimeType: detected.mimeType,
         originalFilename: doc.originalName,
         kind: detected.kind,
       });
+      // SSOT: financial summary / chrome never enter matching or inventory adapters.
+      const { extraction } = sanitizeExtractionProductLines(rawExtraction);
 
       const autoClass =
         extraction.header.documentTypeHint && extraction.header.documentTypeHint !== 'UNKNOWN'
@@ -471,7 +491,146 @@ export class DocumentIntelligenceService {
     if (!document) {
       throw Object.assign(new Error('Document not found'), { statusCode: 404 });
     }
-    return { document, state: readDocIntelligenceState(document) };
+    let state = readDocIntelligenceState(document);
+    if (state?.extraction?.lines?.length) {
+      // Product-region SSOT first — drop stale Subtotal/Balance Due false products.
+      state = await this.ensureProductRegionCurrent(document, state);
+      state = await this.ensureLotFieldsCurrent(document, state);
+    }
+    if (state?.matching?.lines?.length) {
+      state = await this.enrichMatchingTrackExpiry(state);
+    }
+    return { document, state };
+  }
+
+  /**
+   * Durable heal: strip financial-summary / chrome rows from staged extraction + matching.
+   * Uses DOCINT_PRODUCT_REGION_REVISION so rule changes re-sanitise once; no inventing.
+   */
+  private async ensureProductRegionCurrent(
+    document: Document,
+    state: DocIntelligenceState,
+  ): Promise<DocIntelligenceState> {
+    const { state: next, changed } = sanitizeDocIntelligenceProductRegion(state);
+    if (changed) {
+      await this.persistState(document, next);
+    }
+    return next;
+  }
+
+  /**
+   * Repair in-memory extraction: Tally 8-digit codes → expiry; drop supplier-code-as-batch echoes.
+   * Does not invent expiry when the code is not a calendar date.
+   */
+  private enrichExtractionExpiryFromTallyCodes(state: DocIntelligenceState): DocIntelligenceState {
+    if (!state.extraction?.lines?.length) return state;
+    const lines = attachTallyCodeExpiryLots(state.extraction.lines);
+    return {
+      ...state,
+      extraction: { ...state.extraction, lines },
+    };
+  }
+
+  /**
+   * Durable heal for staging PDFs: always bring Batch/Mfg/Expiry current before review or draft GR.
+   * Uses lotEnrichment revision/status so stale pre-hybrid extracts are rescanned once and persisted.
+   * Does not invent dates or post stock.
+   */
+  private async enrichExtractionLotsFromStoredPdf(
+    document: Document,
+    state: DocIntelligenceState,
+  ): Promise<{ state: DocIntelligenceState; enriched: boolean }> {
+    if (!state.extraction?.lines?.length) return { state, enriched: false };
+    if (!extractionNeedsLotHeal(state.extraction)) return { state, enriched: false };
+    try {
+      const { filePath } = await this.docs.getDocumentFile(document.id);
+      const buffer = await fs.readFile(filePath);
+      const detected = detectFileSignature(buffer, document.originalName);
+      if (detected.kind !== 'pdf' && detected.mimeType !== 'application/pdf') {
+        const next: DocIntelligenceState = {
+          ...state,
+          extraction: {
+            ...state.extraction,
+            lotEnrichment: buildLotEnrichmentMeta('SKIPPED_NOT_PDF', 0),
+          },
+          updatedAt: new Date().toISOString(),
+        };
+        return { state: next, enriched: true };
+      }
+      const hybrid = await enrichPdfLinesWithPageOcr({
+        pdfBuffer: buffer,
+        embeddedText: state.extraction.header?.rawTextPreview || '',
+        lines: state.extraction.lines,
+        filename: document.originalName,
+        pageCount: state.extraction.pageCount ?? undefined,
+      });
+      const next: DocIntelligenceState = {
+        ...state,
+        extraction: {
+          ...state.extraction,
+          lines: hybrid.lines,
+          warnings: [...(state.extraction.warnings ?? []), ...hybrid.warnings],
+          lotEnrichment: buildLotEnrichmentMeta(hybrid.status, hybrid.ocrPageCount),
+        },
+        updatedAt: new Date().toISOString(),
+      };
+      return { state: next, enriched: true };
+    } catch (err) {
+      logger.warn('DocInt hybrid lot re-enrichment failed — will retry on next get/draft GR', {
+        documentId: document.id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      // Do not mark UNAVAILABLE on thrown errors — leave unmarked so the next call retries.
+      return { state, enriched: false };
+    }
+  }
+
+  /** Single entry: tally codes + hybrid PDF heal, persist when healed. */
+  private async ensureLotFieldsCurrent(
+    document: Document,
+    state: DocIntelligenceState,
+  ): Promise<DocIntelligenceState> {
+    let next = this.enrichExtractionExpiryFromTallyCodes(state);
+    const lotFix = await this.enrichExtractionLotsFromStoredPdf(document, next);
+    next = lotFix.state;
+    if (lotFix.enriched) {
+      await this.persistState(document, next);
+    }
+    return next;
+  }
+
+  /** Ensure matched candidates expose catalogue trackExpiry for DocInt lot UI (BR-INV-011). */
+  private async enrichMatchingTrackExpiry(state: DocIntelligenceState): Promise<DocIntelligenceState> {
+    const lines = [];
+    for (const ml of state.matching?.lines ?? []) {
+      if (!ml.localProductId) {
+        lines.push(ml);
+        continue;
+      }
+      const known = (ml.candidates ?? []).find((c) => c.productId === ml.localProductId);
+      if (known && typeof known.trackExpiry === 'boolean') {
+        lines.push(ml);
+        continue;
+      }
+      const cat = await docIntCatalogueLookup.byId(this.pool, ml.localProductId);
+      if (!cat) {
+        lines.push(ml);
+        continue;
+      }
+      const candidates = (ml.candidates?.length
+        ? ml.candidates
+        : [{ ...cat, matchedOn: (ml.matchedOn ?? 'MANUAL') as never }]
+      ).map((c) =>
+        c.productId === cat.productId ? { ...c, trackExpiry: Boolean(cat.trackExpiry) } : c,
+      );
+      lines.push({ ...ml, candidates });
+    }
+    return {
+      ...state,
+      matching: state.matching
+        ? { ...state.matching, lines }
+        : state.matching,
+    };
   }
 
   async getFile(id: string, actor: DocIntelligenceActor) {
@@ -686,11 +845,13 @@ export class DocumentIntelligenceService {
       throw Object.assign(new Error('No extraction available to match'), { statusCode: 409 });
     }
     assertDocIntelligenceAction(state, 'rematch');
+    // Product-region SSOT before rematch — never re-match summary chrome as products.
+    state = await this.ensureProductRegionCurrent(document, state);
 
     const matching = await runDocumentMatching(
       this.pool,
-      state.extraction.header,
-      state.extraction.lines,
+      state.extraction!.header,
+      state.extraction!.lines,
       state.matching?.supplier?.supplierId ?? null,
     );
     state = applyMatchingToState(state, matching, actor.userId);
@@ -734,6 +895,7 @@ export class DocumentIntelligenceService {
       throw Object.assign(new Error('No extraction available'), { statusCode: 409 });
     }
     assertDocIntelligenceAction(state, 'editSupplier');
+    state = await this.ensureProductRegionCurrent(document, state);
 
     const supplier = await this.pool.query(
       `SELECT "Id" as id, "CompanyName" as name, "SupplierCode" as supplier_number,
@@ -748,8 +910,8 @@ export class DocumentIntelligenceService {
     // Re-run line matching under chosen supplier context (mapping lookup).
     const matching = await runDocumentMatching(
       this.pool,
-      state.extraction.header,
-      state.extraction.lines,
+      state.extraction!.header,
+      state.extraction!.lines,
       supplierId,
     );
     matching.supplier = {
@@ -1050,6 +1212,8 @@ export class DocumentIntelligenceService {
         alreadyPrepared: true as const,
       };
     }
+    // Product-region SSOT before adapter — never seed PO from summary-as-product rows.
+    state = await this.ensureProductRegionCurrent(document, state);
     assertDocIntelligenceAction(state, 'draftPo');
 
     if (state.status !== 'READY_FOR_ADAPTER') {
@@ -1072,14 +1236,29 @@ export class DocumentIntelligenceService {
       throw Object.assign(new Error('Matched supplier required'), { statusCode: 409 });
     }
 
-    const matchedLines = (state.matching?.lines ?? []).filter(
-      (l) => l.status !== 'SKIPPED' && l.localProductId,
-    );
+    const extractionLines = state.extraction?.lines ?? [];
+    const matchedLines = (state.matching?.lines ?? []).filter((l) => {
+      if (l.status === 'SKIPPED' || !l.localProductId) return false;
+      const ext = extractionLines.find((e) => e.sourceLineNumber === l.sourceLineNumber);
+      // Defence-in-depth: never create PO items from financial-summary chrome.
+      if (
+        ext &&
+        isFinancialSummaryProductCandidate({
+          description: ext.description,
+          quantity: ext.quantity,
+          uom: ext.uom,
+          unitPrice: ext.unitPrice,
+          lineTotal: ext.lineTotal,
+        })
+      ) {
+        return false;
+      }
+      return true;
+    });
     if (!matchedLines.length) {
       throw Object.assign(new Error('No matched product lines to create PO items'), { statusCode: 409 });
     }
 
-    const extractionLines = state.extraction?.lines ?? [];
     const items = [];
     for (const ml of matchedLines) {
       const ext = extractionLines.find((l) => l.sourceLineNumber === ml.sourceLineNumber);
@@ -1226,6 +1405,9 @@ export class DocumentIntelligenceService {
     if (!document) throw Object.assign(new Error('Document not found'), { statusCode: 404 });
     let state = readDocIntelligenceState(document);
     if (!state) throw Object.assign(new Error('Invalid staging document'), { statusCode: 400 });
+    // Product-region SSOT then lot heal — never leave stale summary-as-product or BR-INV-011 gaps.
+    state = await this.ensureProductRegionCurrent(document, state);
+    state = await this.ensureLotFieldsCurrent(document, state);
 
     if (state.linkedBusiness?.goodsReceiptId) {
       return {
@@ -1322,22 +1504,25 @@ export class DocumentIntelligenceService {
       };
     }
 
-    const seedReceived =
-      state.classification === 'GOODS_RECEIPT_DOCUMENT' ||
-      state.classification === 'DELIVERY_NOTE' ||
-      state.classification === 'PACKING_LIST';
+    const seedReceived = shouldSeedReceivedQuantityFromDocument(state.classification);
 
     const qtyByProduct = new Map<string, number>();
-    if (seedReceived) {
-      for (const ml of state.matching?.lines ?? []) {
-        if (!ml.localProductId || ml.status === 'SKIPPED') continue;
-        const ext = state.extraction?.lines?.find(
-          (l) => l.sourceLineNumber === ml.sourceLineNumber,
-        );
-        const q = Number(ext?.quantity);
-        if (q > 0) {
-          qtyByProduct.set(ml.localProductId, (qtyByProduct.get(ml.localProductId) ?? 0) + q);
-        }
+    const docUnitByProduct = new Map<string, number>();
+    for (const ml of state.matching?.lines ?? []) {
+      if (!ml.localProductId || ml.status === 'SKIPPED') continue;
+      const ext = state.extraction?.lines?.find(
+        (l) => l.sourceLineNumber === ml.sourceLineNumber,
+      );
+      const q = Number(ext?.quantity);
+      if (seedReceived && q > 0) {
+        qtyByProduct.set(ml.localProductId, (qtyByProduct.get(ml.localProductId) ?? 0) + q);
+      }
+      const priced = resolveDocumentUnitCostForDraftGr({
+        documentUnitPrice: ext?.unitPrice,
+        poUnitCost: null,
+      });
+      if (priced.source === 'DOCUMENT') {
+        docUnitByProduct.set(ml.localProductId, priced.unitCost);
       }
     }
 
@@ -1354,6 +1539,7 @@ export class DocumentIntelligenceService {
     }> = [];
 
     const usedExtracted = new Set<number>();
+    const trackExpiryCache = new Map<string, boolean>();
     for (const poi of poBundle.items) {
       const ordered = Number(poi.quantity);
       const matched = (state.matching?.lines ?? []).filter(
@@ -1365,15 +1551,34 @@ export class DocumentIntelligenceService {
         )
         .filter((l): l is NonNullable<typeof l> => !!l && !usedExtracted.has(l.sourceLineNumber));
 
+      let trackExpiry = matched.some((ml) =>
+        (ml.candidates ?? []).some(
+          (c) => c.productId === poi.productId && Boolean(c.trackExpiry),
+        ),
+      );
+      if (!trackExpiry && poi.productId) {
+        if (!trackExpiryCache.has(poi.productId)) {
+          const cat = await docIntCatalogueLookup.byId(this.pool, poi.productId);
+          trackExpiryCache.set(poi.productId, Boolean(cat?.trackExpiry));
+        }
+        trackExpiry = trackExpiryCache.get(poi.productId) === true;
+      }
+
       const lots = extractLines.flatMap((l) => {
         usedExtracted.add(l.sourceLineNumber);
         const proposed = l.proposedLots ?? [];
+        const autoExpiry = pickDocumentExpiryWhenProductTracksExpiry(l, trackExpiry);
+        const lineCost = resolveDocumentUnitCostForDraftGr({
+          documentUnitPrice: l.unitPrice,
+          poUnitCost: poi.unitCost,
+        }).unitCost;
         if (proposed.length === 0) {
           return [
             {
               quantity: Number(l.quantity) || 0,
               batchNumber: null as string | null,
-              expiryDate: null as string | null,
+              expiryDate: autoExpiry,
+              unitCost: lineCost,
             },
           ];
         }
@@ -1382,10 +1587,17 @@ export class DocumentIntelligenceService {
           return {
             quantity: Number(lot.quantity ?? l.quantity) || 0,
             batchNumber: usable.batchNumber,
-            expiryDate: usable.expiryDate,
+            // When product tracks expiry, prefer document DAY expiry so GR does not ask the user again.
+            expiryDate: usable.expiryDate ?? (trackExpiry ? autoExpiry : null),
+            unitCost: lineCost,
           };
         });
       });
+
+      const fallbackDocCost = resolveDocumentUnitCostForDraftGr({
+        documentUnitPrice: docUnitByProduct.get(poi.productId),
+        poUnitCost: poi.unitCost,
+      }).unitCost;
 
       if (lots.length <= 1) {
         const extracted = qtyByProduct.get(poi.productId) ?? lots[0]?.quantity ?? 0;
@@ -1398,7 +1610,7 @@ export class DocumentIntelligenceService {
           productName: poi.productName,
           orderedQuantity: ordered,
           receivedQuantity,
-          unitCost: Number(poi.unitCost),
+          unitCost: lots[0]?.unitCost ?? fallbackDocCost,
           uomId: poi.uomId ?? null,
           batchNumber: lots[0]?.batchNumber ?? null,
           expiryDate: lots[0]?.expiryDate ?? null,
@@ -1414,7 +1626,7 @@ export class DocumentIntelligenceService {
           productName: poi.productName,
           orderedQuantity: ordered,
           receivedQuantity,
-          unitCost: Number(poi.unitCost),
+          unitCost: lot.unitCost,
           uomId: poi.uomId ?? null,
           batchNumber: lot.batchNumber,
           expiryDate: lot.expiryDate,
@@ -1426,6 +1638,33 @@ export class DocumentIntelligenceService {
       throw Object.assign(new Error('Linked purchase order has no lines for goods receipt'), {
         statusCode: 409,
       });
+    }
+
+    const missingExpiry = items.filter(
+      (it) =>
+        it.receivedQuantity > 0 &&
+        !String(it.expiryDate ?? '').trim() &&
+        // Re-resolve trackExpiry for each product (items may split across lots).
+        true,
+    );
+    // Only fail BR-INV-011 for products that actually track expiry.
+    const expiryBlockers: string[] = [];
+    for (const it of missingExpiry) {
+      let tracks = trackExpiryCache.get(it.productId);
+      if (tracks == null) {
+        const cat = await docIntCatalogueLookup.byId(this.pool, it.productId);
+        tracks = Boolean(cat?.trackExpiry);
+        trackExpiryCache.set(it.productId, tracks);
+      }
+      if (tracks) expiryBlockers.push(it.productName || it.productId);
+    }
+    if (expiryBlockers.length) {
+      throw Object.assign(
+        new Error(
+          `BR-INV-011: Expiry date is required for products that track expiry (${[...new Set(expiryBlockers)].join(', ')}). No usable expiry was found on the document after text and visual scan. Attach a clear label photo so the system can pick it (do not invent a date), then prepare draft GR again.`,
+        ),
+        { statusCode: 409, code: 'BR-INV-011' },
+      );
     }
 
     const notes = [

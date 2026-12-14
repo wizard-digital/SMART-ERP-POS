@@ -4151,7 +4151,13 @@ function GRItemRow({
             <div className="text-sm font-medium text-gray-900">
               {formatCurrency(displayedUnitCost)}
             </div>
-            <div className="text-xs text-blue-600 mt-0.5">PO Agreed</div>
+            <div className="text-xs text-blue-600 mt-0.5">
+              {poUnitPrice > 0 &&
+              Number.isFinite(displayedUnitCost) &&
+              Math.abs(displayedUnitCost - poUnitPrice) > 0.0001
+                ? 'Document cost'
+                : 'PO Agreed'}
+            </div>
           </div>
         ) : (
           <>

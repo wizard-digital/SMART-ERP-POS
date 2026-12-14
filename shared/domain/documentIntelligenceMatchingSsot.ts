@@ -3,6 +3,10 @@
  *
  * Pure rules — no I/O. Never silently selects ambiguous products.
  * Reuses identifier/UoM helpers from cross-tenant-transfer without using SPTX mappings.
+ *
+ * Matching is second: commercial extraction (qty, document UoM, unit cost, line total)
+ * lives on extraction lines and must never be discarded or zeroed when match is MISSING.
+ * See documentIntelligenceCommercialSsot.ts.
  */
 import { normalizeIdentifier, uomNamesCompatible } from '../cross-tenant-transfer/rules.js';
 
@@ -52,6 +56,8 @@ export interface DocCatalogueCandidate {
   baseUomName: string | null;
   isActive: boolean;
   purchaseUomName?: string | null;
+  /** Catalogue track-expiry flag — used to auto-apply document expiry on draft GR / review. */
+  trackExpiry?: boolean;
   score?: number;
 }
 

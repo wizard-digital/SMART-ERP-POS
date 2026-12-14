@@ -24,4 +24,9 @@ describe('grExpiryGate — product-driven expiry (Rule 1)', () => {
     expect(grLineExpirySatisfied(true, 1, null)).toBe(false);
     expect(grLineExpirySatisfied(true, 1, '2030-06-01')).toBe(true);
   });
+
+  it('Goods Receipt expiry policy is unchanged (not applied during DocInt review)', () => {
+    expect(grLineExpiryRequired(true, 4)).toBe(true);
+    expect(grLineExpiryRequired(false, 4)).toBe(false);
+  });
 });

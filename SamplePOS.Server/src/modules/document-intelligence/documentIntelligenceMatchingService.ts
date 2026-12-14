@@ -16,6 +16,7 @@ import type {
   DocIntelligenceState,
 } from '../../../../shared/domain/documentIntelligenceSsot.js';
 import { applyDocIntelligenceStatus } from '../../../../shared/domain/documentIntelligenceSsot.js';
+import { filterProductLines } from '../../../../shared/domain/documentIntelligenceSummarySsot.js';
 import { docIntCatalogueLookup } from './docIntCatalogueLookup.js';
 import { supplierProductMappingRepository } from './supplierProductMappingRepository.js';
 
@@ -206,7 +207,8 @@ export async function runDocumentMatching(
 
   const supplierId = supplier.supplierId;
   const lineResults: DocLineMatchResult[] = [];
-  for (const line of lines) {
+  // Defence-in-depth: never match financial-summary chrome as catalogue products.
+  for (const line of filterProductLines(lines)) {
     lineResults.push(await matchOneLine(pool, line, supplierId));
   }
 

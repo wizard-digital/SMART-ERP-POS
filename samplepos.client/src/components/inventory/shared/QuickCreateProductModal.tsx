@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
 import ProductForm, { type ProductFormValues, type ProductFormField } from '@/components/products/ProductForm';
@@ -12,6 +12,7 @@ import { useCreateProduct } from '@/hooks/useProducts';
 import { useSuppliers } from '@/hooks/useSuppliers';
 import { api, getErrorMessage } from '@/utils/api';
 import { ZINDEX } from '@/hooks/useTransactionGuard';
+import { resolveDocumentUomAgainstErp } from '@shared/domain/documentIntelligenceCommercialSsot';
 
 export type QuickCreatedProduct = {
     id: string;
@@ -61,6 +62,10 @@ interface QuickCreateProductModalProps {
     suggestedSupplierProductCode?: string;
     suggestedCostPrice?: string;
     suggestedDescription?: string;
+    /** Document UoM text — resolved against existing master UoMs only (never invents an id). */
+    suggestedPurchaseUomSymbol?: string;
+    /** When document line has expiry, pre-tick track expiry so GR can use document date. */
+    suggestedTrackExpiry?: boolean;
 }
 
 export function QuickCreateProductModal({
@@ -72,6 +77,8 @@ export function QuickCreateProductModal({
     suggestedSupplierProductCode,
     suggestedCostPrice,
     suggestedDescription,
+    suggestedPurchaseUomSymbol,
+    suggestedTrackExpiry,
 }: QuickCreateProductModalProps) {
     const [values, setValues] = useState<ProductFormValues>(() => ({
         ...initialValues,
@@ -82,11 +89,13 @@ export function QuickCreateProductModal({
         supplierProductCode: suggestedSupplierProductCode || '',
         costPrice: suggestedCostPrice || '',
         description: suggestedDescription || suggestedName || '',
+        trackExpiry: suggestedTrackExpiry === true,
     }));
     const [stockUomId, setStockUomId] = useState('');
     const [purchaseConversionFactor, setPurchaseConversionFactor] = useState('1');
     const [validationErrors, setValidationErrors] = useState<Partial<Record<ProductFormField, string>>>({});
     const [error, setError] = useState('');
+    const [documentUomHint, setDocumentUomHint] = useState<string | null>(null);
 
     const createMutation = useCreateProduct();
     const { data: suppliersData } = useSuppliers();
@@ -114,6 +123,27 @@ export function QuickCreateProductModal({
         },
     });
     const masterUoms = masterUomsResponse ?? [];
+
+    useEffect(() => {
+        if (!suggestedPurchaseUomSymbol || !masterUoms.length) return;
+        const resolved = resolveDocumentUomAgainstErp(suggestedPurchaseUomSymbol, masterUoms);
+        if (resolved.resolvedId) {
+            setValues((prev) =>
+                prev.purchaseUomId
+                    ? prev
+                    : {
+                          ...prev,
+                          purchaseUomId: resolved.resolvedId!,
+                      },
+            );
+            setStockUomId((prev) => prev || resolved.resolvedId!);
+            setDocumentUomHint(null);
+        } else if (resolved.original) {
+            setDocumentUomHint(
+                `Document UoM "${resolved.original}" is not in your UoM master — pick an existing unit (or configure one in Units of Measure). Pack conversions are never assumed.`,
+            );
+        }
+    }, [suggestedPurchaseUomSymbol, masterUoms]);
 
     const resolvedStockUomId = resolveDefaultStockUomId(stockUomId, masterUoms);
 
@@ -227,6 +257,11 @@ export function QuickCreateProductModal({
                                 {error}
                             </div>
                         )}
+                        {documentUomHint ? (
+                            <div className="mb-3 p-2 bg-amber-50 border border-amber-200 rounded text-sm text-amber-900">
+                                {documentUomHint}
+                            </div>
+                        ) : null}
 
                         <ProductForm
                             values={values}

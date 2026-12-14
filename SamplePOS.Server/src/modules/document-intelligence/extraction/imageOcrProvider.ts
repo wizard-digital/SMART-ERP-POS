@@ -2,20 +2,22 @@ import type { DocIntelligenceExtractionResult } from '../../../../../shared/doma
 import type { DocumentExtractionProvider, ExtractionInput } from './types.js';
 import { parseEmbeddedPdfFields } from './pdfEmbeddedTextParsers.js';
 import { localOcr } from './ocr/localOcr.js';
+import { recognizeImageBestEffort } from './ocr/recognizeImageBest.js';
 import {
   extractLabelBlocks,
   looksLikeProductLabelDocument,
 } from '../../../../../shared/domain/documentIntelligenceLotExtract.js';
+import { sanitizeExtractionProductLines } from '../../../../../shared/domain/documentIntelligenceSummarySsot.js';
 
 export const imageOcrProvider: DocumentExtractionProvider = {
   id: 'image-ocr',
-  version: '1.1.0',
+  version: '1.2.0',
   supports(input: ExtractionInput): boolean {
     return input.kind === 'jpeg' || input.kind === 'png' || input.kind === 'tiff';
   },
   async extract(input: ExtractionInput): Promise<DocIntelligenceExtractionResult> {
     const extractedAt = new Date().toISOString();
-    const ocr = await localOcr.recognize(input.buffer, input.detectedMimeType);
+    const ocr = await recognizeImageBestEffort(input.buffer, input.detectedMimeType);
     const warnings = [...ocr.warnings];
     if (localOcr.sendsDataExternally) {
       warnings.push('Refusing external OCR — tenant documents stay on-host');
@@ -42,7 +44,7 @@ export const imageOcrProvider: DocumentExtractionProvider = {
 
     const lines = labelLines.length > 0 ? labelLines : fields?.lines ?? [];
 
-    return {
+    const { extraction } = sanitizeExtractionProductLines({
       providerId: 'image-ocr',
       providerVersion: '1.1.0',
       extractedAt,
@@ -79,6 +81,7 @@ export const imageOcrProvider: DocumentExtractionProvider = {
         ],
       },
       lines,
-    };
+    });
+    return extraction;
   },
 };
