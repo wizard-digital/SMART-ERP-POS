@@ -1,0 +1,66 @@
+{
+  "proofId": "PROOF_UNCOMMITTED_INVENTORY",
+  "generatedAt": "2026-12-14T06:56:00.000Z",
+  "prodTip": "f0b3aa75",
+  "workingTree": {
+    "modifiedApprox": 402,
+    "untrackedApprox": 290,
+    "totalStatusLinesApprox": 692
+  },
+  "shipRequiredDocumentSsot": {
+    "priority": "P0",
+    "why": "GRN/PDF SSOT fixed locally; production still on HEAD document bodies",
+    "files": [
+      "SamplePOS.Server/src/modules/documents/baseDocumentLayout.ts",
+      "SamplePOS.Server/src/modules/documents/bodies/*.ts (14 bodies)",
+      "SamplePOS.Server/src/modules/documents/documentRenderer.ts",
+      "SamplePOS.Server/src/modules/documents/pdfGenerator.ts",
+      "SamplePOS.Server/src/modules/documents/documentPublicText.ts (untracked)",
+      "SamplePOS.Server/src/modules/documents/documentPublicText.test.ts (untracked)",
+      "SamplePOS.Server/src/modules/documents/goodsReceiptPdf.integration.test.ts (untracked)",
+      "SamplePOS.Server/src/utils/amountToWords.ts",
+      "SamplePOS.Server/src/utils/amountToWords.test.ts"
+    ]
+  },
+  "shipRequiredDocIntCompleteness": {
+    "priority": "P0",
+    "why": "Route/nav/API mount shipped; queue + schema bump + GR reuse UX still local",
+    "files": [
+      "SamplePOS.Server/src/services/jobQueue.ts (document_intelligence queue)",
+      "SamplePOS.Server/src/constants/schemaVersion.ts (661 → 664; SQL 662-664 already on HEAD)",
+      "SamplePOS.Server/src/modules/goods-receipts/goodsReceiptRoutes.ts (reusedExistingDraft response)",
+      "samplepos.client/src/pages/inventory/GoodsReceiptsPage.tsx (reuse draft UX)",
+      "samplepos.client/package.json (proof:document-intelligence-ssot script)"
+    ]
+  },
+  "shipSeparateOtherProduct": {
+    "priority": "P1_review_before_commit",
+    "note": "Real product diffs, not the GRN/DocInt pack — do not silently mix without review",
+    "files": [
+      "SamplePOS.Server/src/services/businessReportService.ts",
+      "SamplePOS.Server/src/repositories/businessReportRepository.ts",
+      "SamplePOS.Server/src/modules/reports/liquidityMovementsReportService.ts",
+      "samplepos.client/src/pages/reports/BusinessPerformancePage.tsx (liquidity bridge UI)",
+      "samplepos.client/src/components/AccountingLayout.tsx (plan feature gating)",
+      "samplepos.client/src/utils/cashierLockdown.ts",
+      "samplepos.client/src/utils/errorHandler.ts",
+      "samplepos.client/src/components/inventory/UomSelector.tsx",
+      "samplepos.client/src/components/inventory/shared/QuickCreate*.tsx / product search",
+      "shared/types/tenant.ts",
+      "shared/authorization/legacyRoleFallback.ts",
+      "shared/bad-debt/badDebtTypes.ts",
+      "SamplePOS.Server/src/modules/stock-movements/types.ts",
+      "SamplePOS.Server/src/modules/credit-debit-notes/creditDebitNoteController.ts"
+    ]
+  },
+  "noiseDoNotShipAsFeature": {
+    "priority": "exclude_unless_asked",
+    "approx": {
+      "PROOF_rootAndArtifacts": 308,
+      "ops_security_diag": 89,
+      "scripts_diag_probe": 44,
+      "android_build_uploads": "other"
+    }
+  },
+  "verdict": "Largest production gap still open is DOCUMENT PDF SSOT + DocInt jobQueue/schema/GR reuse. Hundreds of other dirty files are proofs/ops/noise or unrelated product diffs."
+}

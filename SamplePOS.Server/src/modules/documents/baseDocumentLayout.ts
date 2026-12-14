@@ -14,8 +14,11 @@
 
 import PDFDocument from 'pdfkit';
 import type { Writable } from 'stream';
+import type Decimal from 'decimal.js';
 import type { DocumentTheme, PaperSize, PaperDefinition } from './documentTheme.js';
 import { PAPER_DEFINITIONS } from './documentTheme.js';
+import { amountToWords } from '../../utils/amountToWords.js';
+import { Money } from '../../utils/money.js';
 
 // =============================================================================
 // PUBLIC TYPES
@@ -111,7 +114,7 @@ export const Layout = {
         ctx.doc.moveDown(0.3);
     },
 
-    /** Label/value pair grid (2 cols by default) */
+    /** Label/value pair grid (2 cols by default). Row height follows wrapped values — never overlap. */
     kvGrid(
         ctx: LayoutContext,
         pairs: Array<{ label: string; value: string }>,
@@ -119,27 +122,43 @@ export const Layout = {
     ): void {
         const { doc, theme, contentLeft, contentWidth } = ctx;
         const cols = opts.columns ?? 2;
-        const rowH = opts.rowHeight ?? 14;
+        const minRowH = opts.rowHeight ?? 28;
         const colW = contentWidth / cols;
-        const y = opts.startY ?? doc.y;
+        const y0 = opts.startY ?? doc.y;
+        const cellW = colW - 8;
+        const rowCount = Math.ceil(pairs.length / cols);
+        const rowHeights: number[] = Array(rowCount).fill(minRowH);
         pairs.forEach((kv, i) => {
-            const col = i % cols;
             const row = Math.floor(i / cols);
-            const x = contentLeft + col * colW;
-            const yy = y + row * rowH;
-            doc
-                .fillColor(theme.colors.muted)
-                .font(theme.fonts.family)
-                .fontSize(theme.fonts.size.xs)
-                .text(kv.label.toUpperCase(), x, yy, { width: colW - 4 });
-            doc
-                .fillColor(theme.colors.text)
-                .font(theme.fonts.familyBold)
-                .fontSize(theme.fonts.size.base)
-                .text(kv.value || '—', x, yy + 8, { width: colW - 4, ellipsis: true });
+            doc.font(theme.fonts.familyBold).fontSize(theme.fonts.size.base);
+            const vh = doc.heightOfString(kv.value || '—', { width: cellW });
+            rowHeights[row] = Math.max(rowHeights[row], 12 + vh + 6);
         });
-        const rows = Math.ceil(pairs.length / cols);
-        doc.y = y + rows * rowH + theme.spacing.sm;
+        let y = y0;
+        for (let row = 0; row < rowCount; row++) {
+            if (y + rowHeights[row] > ctx.footerTop) {
+                doc.addPage();
+                y = ctx.bodyTop;
+            }
+            for (let col = 0; col < cols; col++) {
+                const i = row * cols + col;
+                if (i >= pairs.length) break;
+                const kv = pairs[i];
+                const x = contentLeft + col * colW;
+                doc
+                    .fillColor(theme.colors.muted)
+                    .font(theme.fonts.family)
+                    .fontSize(theme.fonts.size.xs)
+                    .text(kv.label.toUpperCase(), x, y, { width: cellW, lineBreak: false });
+                doc
+                    .fillColor(theme.colors.text)
+                    .font(theme.fonts.familyBold)
+                    .fontSize(theme.fonts.size.base)
+                    .text(kv.value || '—', x, y + 11, { width: cellW });
+            }
+            y += rowHeights[row];
+        }
+        doc.y = y + theme.spacing.sm;
     },
 
     /**
@@ -154,6 +173,7 @@ export const Layout = {
             key: keyof T;
             width?: number; // proportion 0..1
             align?: 'left' | 'right' | 'center';
+            wrap?: boolean;
             format?: (v: T[keyof T], row: T) => string;
         }>,
         opts: { zebra?: boolean } = {},
@@ -169,7 +189,7 @@ export const Layout = {
         const widths = columns.map(c => (c.width ?? fillEach) * contentWidth);
 
         const headerH = 20;
-        const rowH = 20;
+        const minRowH = 20;
         let y = doc.y;
 
         // Header band
@@ -189,8 +209,27 @@ export const Layout = {
         });
         y += headerH;
 
+        const cellText = (row: T, c: (typeof columns)[number]): string => {
+            const raw = row[c.key];
+            const value = c.format ? c.format(raw, row) : (raw == null ? '' : String(raw));
+            return String(value).replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim();
+        };
+
+        const measureRowH = (row: T): number => {
+            let h = minRowH;
+            columns.forEach((c, i) => {
+                if (!c.wrap) return;
+                const cellW = Math.max(4, widths[i] - 8);
+                doc.font(theme.fonts.family).fontSize(theme.fonts.size.base);
+                const th = doc.heightOfString(cellText(row, c) || '—', { width: cellW });
+                h = Math.max(h, th + 10);
+            });
+            return h;
+        };
+
         // Rows
         rows.forEach((row, rIdx) => {
+            const rowH = measureRowH(row);
             // Page break check
             if (y + rowH > ctx.footerTop) {
                 doc.addPage();
@@ -218,17 +257,13 @@ export const Layout = {
             }
             x = contentLeft;
             columns.forEach((c, i) => {
-                const raw = row[c.key];
-                const value = c.format ? c.format(raw, row) : (raw == null ? '' : String(raw));
-                // Keep every cell strictly single-line: flatten newlines/tabs and collapse whitespace.
-                const safeValue = String(value).replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim();
+                const safeValue = cellText(row, c);
                 const cellW = Math.max(4, widths[i] - 8);
                 const align = c.align ?? 'left';
-                // Money/qty columns must never become "UGX…" — shrink font instead of ellipsis.
-                const allowEllipsis = align !== 'right';
+                const wrap = Boolean(c.wrap);
                 let fontSize = theme.fonts.size.base;
                 doc.font(theme.fonts.family).fontSize(fontSize);
-                if (!allowEllipsis) {
+                if (!wrap && align === 'right') {
                     const minSize = 6;
                     while (doc.widthOfString(safeValue) > cellW && fontSize > minSize) {
                         fontSize -= 0.5;
@@ -237,12 +272,12 @@ export const Layout = {
                 }
                 doc
                     .fillColor(theme.colors.text)
-                    .text(safeValue, x + 4, y + 6, {
+                    .text(safeValue || (wrap ? '—' : ''), x + 4, y + 5, {
                         width: cellW,
-                        height: rowH - 8,
+                        height: wrap ? rowH - 8 : minRowH - 8,
                         align,
-                        lineBreak: false,
-                        ellipsis: allowEllipsis,
+                        lineBreak: wrap,
+                        ellipsis: !wrap && align !== 'right',
                     });
                 x += widths[i];
             });
@@ -263,6 +298,11 @@ export const Layout = {
     totalsBlock(
         ctx: LayoutContext,
         rows: Array<{ label: string; value: string; emphasize?: boolean }>,
+        opts?: {
+            amountInWords?: string | number | Decimal | null;
+            wordsCaption?: string;
+            currencyCode?: string;
+        },
     ): void {
         const { doc, theme, contentLeft, contentWidth } = ctx;
         const blockW = Math.min(220, contentWidth * 0.5);
@@ -292,6 +332,42 @@ export const Layout = {
             y += rowH;
         });
         doc.y = y + theme.spacing.md;
+        if (opts && opts.amountInWords != null) {
+            Layout.amountInWords(ctx, opts.amountInWords, {
+                caption: opts.wordsCaption,
+                currencyCode: opts.currencyCode,
+            });
+        }
+    },
+
+    /** Spoken total — same rounding as Money.formatCurrency. */
+    amountInWords(
+        ctx: LayoutContext,
+        amount: string | number | Decimal | null | undefined,
+        opts: { caption?: string; currencyCode?: string } = {},
+    ): void {
+        const { doc, theme, contentLeft, contentWidth } = ctx;
+        const caption = opts.caption ?? 'Amount in words';
+        const code = opts.currencyCode ?? Money.getCurrency().code;
+        const words = amountToWords(amount, code);
+        const line = `${caption}: ${words}`;
+        doc.font(theme.fonts.familyItalic).fontSize(theme.fonts.size.sm);
+        const h = doc.heightOfString(line, { width: contentWidth });
+        if (doc.y + h + 8 > ctx.footerTop) {
+            doc.addPage();
+            doc.y = ctx.bodyTop;
+        }
+        doc
+            .fillColor(theme.colors.muted)
+            .font(theme.fonts.familyBold)
+            .fontSize(theme.fonts.size.xs)
+            .text(caption.toUpperCase(), contentLeft, doc.y, { width: contentWidth });
+        doc
+            .fillColor(theme.colors.text)
+            .font(theme.fonts.familyItalic)
+            .fontSize(theme.fonts.size.sm)
+            .text(words, contentLeft, doc.y + 2, { width: contentWidth });
+        doc.y = doc.y + theme.spacing.md;
     },
 };
 

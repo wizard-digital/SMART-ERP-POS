@@ -50,9 +50,11 @@ import {
     type PurchaseOrderBodyData,
 } from './bodies/purchaseOrderBody.js';
 import {
+    goodsReceiptLineValue,
     renderGoodsReceiptBody,
     type GoodsReceiptBodyData,
 } from './bodies/goodsReceiptBody.js';
+import { publicDocumentNumber, publicGoodsReceiptNote } from './documentPublicText.js';
 import {
     renderStoreIssueBody,
     toStoreIssueBodyData,
@@ -697,26 +699,38 @@ async function renderGoodsReceipt(
 
     const ctx = createDocument(meta, theme, output, { paperSize: req.paperSize ?? 'A4' });
 
+    const publicNotes = publicGoodsReceiptNote(
+        (gr.supplierDeliveryNote as string) ?? (gr.notes as string) ?? null,
+    );
+
     const body: GoodsReceiptBodyData = {
         gr: {
             grNumber,
             status,
             receivedDate: isoDate(gr.receivedDate),
-            poNumber: (gr.poNumber as string) ?? null,
+            poNumber: publicDocumentNumber((gr.poNumber as string) ?? null),
             supplierName: (gr.supplierName as string) ?? null,
             receivedByName: (gr.receivedByName as string) ?? null,
-            supplierDeliveryNote: (gr.supplierDeliveryNote as string) ?? null,
+            supplierDeliveryNote: publicNotes.note,
+            sourceDocument: publicNotes.sourceDocument,
+            supplierBillNumber: publicDocumentNumber((gr.supplierBillNumber as string) ?? null),
         },
-        items: items.map(it => ({
-            productName: (it.productName as string) ?? '—',
-            orderedQuantity: num(it.orderedQuantity),
-            receivedQuantity: num(it.receivedQuantity),
-            uomName: (it.uomName as string) ?? null,
-            unitCost: num(it.unitCost),
-            batchNumber: (it.batchNumber as string) ?? null,
-            expiryDate: isoDate(it.expiryDate),
-            isBonus: Boolean(it.isBonus),
-        })),
+        items: items.map(it => {
+            const receivedQuantity = num(it.receivedQuantity);
+            const unitCost = num(it.unitCost);
+            const isBonus = Boolean(it.isBonus);
+            return {
+                productName: (it.productName as string) ?? '—',
+                orderedQuantity: num(it.orderedQuantity),
+                receivedQuantity,
+                uomName: (it.uomName as string) ?? null,
+                unitCost,
+                lineTotal: goodsReceiptLineValue(receivedQuantity, unitCost, isBonus),
+                batchNumber: (it.batchNumber as string) ?? null,
+                expiryDate: isoDate(it.expiryDate),
+                isBonus,
+            };
+        }),
     };
 
     renderGoodsReceiptBody(ctx, body);

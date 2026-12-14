@@ -97,6 +97,7 @@ export function renderReceiptBody(ctx: LayoutContext, data: ReceiptBodyData): vo
         Layout.totalsBlock(
             ctx,
             buildTotalsRows(data, data.showTaxBreakdown ?? theme.flags.showTaxBreakdown),
+            { amountInWords: data.sale.totalAmount },
         );
     } else {
         // A4/A5/Letter — full-width layout
@@ -112,7 +113,7 @@ export function renderReceiptBody(ctx: LayoutContext, data: ReceiptBodyData): vo
             ctx,
             data.items,
             [
-                { header: 'Description', key: 'productName' as const, width: 0.55 },
+                { header: 'Description', key: 'productName' as const, width: 0.55, wrap: true },
                 { header: 'Qty', key: 'quantity' as const, width: 0.1, align: 'right' as const, format: v => String(v) },
                 { header: 'Unit Price', key: 'unitPrice' as const, width: 0.15, align: 'right' as const, format: v => fmt(v as number) },
                 { header: 'Total', key: 'lineTotal' as const, width: 0.2, align: 'right' as const, format: v => fmt(v as number) },
@@ -122,6 +123,7 @@ export function renderReceiptBody(ctx: LayoutContext, data: ReceiptBodyData): vo
         Layout.totalsBlock(
             ctx,
             buildTotalsRows(data, data.showTaxBreakdown ?? theme.flags.showTaxBreakdown),
+            { amountInWords: data.sale.totalAmount },
         );
 
         if (data.paymentLines.length > 1) {

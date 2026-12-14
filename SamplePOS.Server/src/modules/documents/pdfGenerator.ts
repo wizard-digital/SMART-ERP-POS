@@ -1,5 +1,6 @@
 // PDF Generator Utility - Consistent styling across all reports
 import PDFDocument from 'pdfkit';
+import { Money } from '../../utils/money.js';
 
 export const PDFColors = {
   primary: '#2563eb',      // Blue
@@ -424,9 +425,10 @@ export class ReportPDFGenerator {
 
 // Utility function to format currency with precision
 export function formatCurrencyPDF(amount: unknown): string {
-  const num = typeof amount === 'string' ? parseFloat(amount) : Number(amount);
-  if (isNaN(num)) return '0.00';
-  return num.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  if (typeof amount === 'number' || typeof amount === 'string' || amount == null) {
+    return Money.format(amount);
+  }
+  return Money.format(String(amount));
 }
 
 // Utility function to format quantity (comma-separated, no forced decimals)

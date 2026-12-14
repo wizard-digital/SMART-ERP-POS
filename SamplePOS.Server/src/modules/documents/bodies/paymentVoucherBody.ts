@@ -127,15 +127,19 @@ export function renderPaymentVoucherBody(
     }
 
     // ── Totals ──
-    Layout.totalsBlock(ctx, [
-        { label: 'Payment Amount', value: fmt(data.payment.amount) },
-        { label: 'Total Allocated', value: fmt(data.payment.allocatedAmount) },
-        {
-            label: 'Unallocated Balance',
-            value: fmt(data.payment.unallocatedAmount),
-            emphasize: true,
-        },
-    ]);
+    Layout.totalsBlock(
+        ctx,
+        [
+            { label: 'Payment Amount', value: fmt(data.payment.amount) },
+            { label: 'Total Allocated', value: fmt(data.payment.allocatedAmount) },
+            {
+                label: 'Unallocated Balance',
+                value: fmt(data.payment.unallocatedAmount),
+                emphasize: true,
+            },
+        ],
+        { amountInWords: data.payment.amount, wordsCaption: 'Payment amount in words' },
+    );
 
     if (data.payment.notes) {
         Layout.sectionTitle(ctx, 'Notes');

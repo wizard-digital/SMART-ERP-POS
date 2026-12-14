@@ -44,9 +44,22 @@ describe('amountToWords', () => {
         expect(amountToWords(5000000)).toBe('Five Million Uganda Shillings Only');
     });
 
-    it('ignores decimals (UGX has no cents)', () => {
+    it('includes fractional units after Money rounding', () => {
         expect(amountToWords(1500.75)).toBe(
+            'One Thousand Five Hundred Uganda Shillings and Seventy-Five Cents Only'
+        );
+    });
+
+    it('omits zero fractional units', () => {
+        expect(amountToWords(1500.00)).toBe(
             'One Thousand Five Hundred Uganda Shillings Only'
+        );
+    });
+
+    it('matches Money rounding for spoken vs printed totals', () => {
+        const n = 1330000;
+        expect(amountToWords(n)).toBe(
+            'One Million Three Hundred Thirty Thousand Uganda Shillings Only'
         );
     });
 
@@ -56,9 +69,9 @@ describe('amountToWords', () => {
         );
     });
 
-    it('handles negative amounts (uses absolute value)', () => {
+    it('prefixes minus for negative amounts', () => {
         expect(amountToWords(-3000)).toBe(
-            'Three Thousand Uganda Shillings Only'
+            'Minus Three Thousand Uganda Shillings Only'
         );
     });
 

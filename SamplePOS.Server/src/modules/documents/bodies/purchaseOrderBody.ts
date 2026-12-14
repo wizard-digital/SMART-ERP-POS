@@ -96,7 +96,7 @@ export function renderPurchaseOrderBody(ctx: LayoutContext, data: PurchaseOrderB
         ctx,
         data.items,
         [
-            { header: 'Product', key: 'productName' as const, width: 0.45 },
+            { header: 'Product', key: 'productName' as const, width: 0.45, wrap: true },
             {
                 header: 'Qty', key: 'quantity' as const, width: 0.12, align: 'right' as const, format: (v, row) => {
                     const r = row as PurchaseOrderBodyData['items'][number];
@@ -110,9 +110,11 @@ export function renderPurchaseOrderBody(ctx: LayoutContext, data: PurchaseOrderB
     );
 
     // ── Totals ──
-    Layout.totalsBlock(ctx, [
-        { label: 'Total', value: fmt(data.po.totalAmount), emphasize: true },
-    ]);
+    Layout.totalsBlock(
+        ctx,
+        [{ label: 'Total', value: fmt(data.po.totalAmount), emphasize: true }],
+        { amountInWords: data.po.totalAmount },
+    );
 
     if (data.po.notes) {
         Layout.sectionTitle(ctx, 'Notes');

@@ -1,5 +1,7 @@
 /**
  * GoodsReceiptBody — supplier delivery / GRN document.
+ * Received value = received quantity × unit cost (never ordered quantity).
+ * Does not invent tax or post AP.
  */
 
 import type { LayoutContext } from '../baseDocumentLayout.js';
@@ -15,6 +17,8 @@ export interface GoodsReceiptBodyData {
         supplierName: string | null;
         receivedByName: string | null;
         supplierDeliveryNote: string | null;
+        sourceDocument: string | null;
+        supplierBillNumber: string | null;
     };
     items: Array<{
         productName: string;
@@ -22,10 +26,31 @@ export interface GoodsReceiptBodyData {
         receivedQuantity: number;
         uomName: string | null;
         unitCost: number;
+        lineTotal: number;
         batchNumber: string | null;
         expiryDate: string | null;
         isBonus: boolean;
     }>;
+}
+
+export function goodsReceiptLineValue(receivedQuantity: number, unitCost: number, isBonus: boolean): number {
+    if (isBonus) return 0;
+    return Money.lineTotal(receivedQuantity, unitCost).toNumber();
+}
+
+export function goodsReceiptTotals(items: GoodsReceiptBodyData['items']): {
+    orderedQty: number;
+    receivedQty: number;
+    receivedValue: number;
+} {
+    return items.reduce(
+        (acc, it) => ({
+            orderedQty: acc.orderedQty + Number(it.orderedQuantity || 0),
+            receivedQty: acc.receivedQty + Number(it.receivedQuantity || 0),
+            receivedValue: Money.add(acc.receivedValue, it.lineTotal).toNumber(),
+        }),
+        { orderedQty: 0, receivedQty: 0, receivedValue: 0 },
+    );
 }
 
 export function renderGoodsReceiptBody(ctx: LayoutContext, data: GoodsReceiptBodyData): void {
@@ -34,15 +59,24 @@ export function renderGoodsReceiptBody(ctx: LayoutContext, data: GoodsReceiptBod
     const fmtDate = (d: string | null) =>
         d ? new Date(d).toLocaleDateString('en-US', { timeZone: 'Africa/Kampala' }) : '—';
 
-    Layout.kvGrid(ctx, [
+    const metaPairs: Array<{ label: string; value: string }> = [
         { label: 'GRN Number', value: data.gr.grNumber },
         { label: 'PO Number', value: data.gr.poNumber ?? '—' },
         { label: 'Received Date', value: fmtDate(data.gr.receivedDate) },
         { label: 'Status', value: data.gr.status },
         { label: 'Supplier', value: data.gr.supplierName ?? '—' },
         { label: 'Received By', value: data.gr.receivedByName ?? '—' },
-        { label: 'Supplier Delivery Note', value: data.gr.supplierDeliveryNote ?? '—' },
-    ]);
+    ];
+    if (data.gr.supplierBillNumber) {
+        metaPairs.push({ label: 'Supplier Bill', value: data.gr.supplierBillNumber });
+    }
+    if (data.gr.sourceDocument) {
+        metaPairs.push({ label: 'Source Document', value: data.gr.sourceDocument });
+    }
+    if (data.gr.supplierDeliveryNote) {
+        metaPairs.push({ label: 'Delivery Note', value: data.gr.supplierDeliveryNote });
+    }
+    Layout.kvGrid(ctx, metaPairs);
 
     Layout.sectionTitle(ctx, 'Received Items');
     Layout.table(
@@ -50,23 +84,78 @@ export function renderGoodsReceiptBody(ctx: LayoutContext, data: GoodsReceiptBod
         data.items,
         [
             {
-                header: 'Product', key: 'productName' as const, width: 0.32, format: (v, row) => {
+                header: 'Product',
+                key: 'productName' as const,
+                width: 0.24,
+                wrap: true,
+                format: (v, row) => {
                     const r = row as GoodsReceiptBodyData['items'][number];
                     return r.isBonus ? `${v as string}  (BONUS)` : (v as string);
-                }
+                },
             },
-            { header: 'Ordered', key: 'orderedQuantity' as const, width: 0.1, align: 'right' as const, format: v => String(v) },
             {
-                header: 'Received', key: 'receivedQuantity' as const, width: 0.1, align: 'right' as const, format: (v, row) => {
+                header: 'Ordered',
+                key: 'orderedQuantity' as const,
+                width: 0.1,
+                align: 'right' as const,
+                format: (v) => String(v),
+            },
+            {
+                header: 'Received',
+                key: 'receivedQuantity' as const,
+                width: 0.12,
+                align: 'right' as const,
+                format: (_v, row) => {
                     const r = row as GoodsReceiptBodyData['items'][number];
                     return `${r.receivedQuantity}${r.uomName ? ' ' + r.uomName : ''}`;
-                }
+                },
             },
-            { header: 'Unit Cost', key: 'unitCost' as const, width: 0.13, align: 'right' as const, format: v => fmt(v as number) },
-            { header: 'Batch', key: 'batchNumber' as const, width: 0.18, format: v => (v as string) || '—' },
-            { header: 'Expiry', key: 'expiryDate' as const, width: 0.17, format: v => fmtDate(v as string | null) },
+            {
+                header: 'Unit Cost',
+                key: 'unitCost' as const,
+                width: 0.13,
+                align: 'right' as const,
+                format: (v) => fmt(v as number),
+            },
+            {
+                header: 'Line Total',
+                key: 'lineTotal' as const,
+                width: 0.13,
+                align: 'right' as const,
+                format: (v) => fmt(v as number),
+            },
+            {
+                header: 'Batch',
+                key: 'batchNumber' as const,
+                width: 0.16,
+                wrap: true,
+                format: (v) => (v as string) || '—',
+            },
+            {
+                header: 'Expiry',
+                key: 'expiryDate' as const,
+                width: 0.12,
+                format: (v) => fmtDate(v as string | null),
+            },
         ],
     );
+
+    const totals = goodsReceiptTotals(data.items);
+    Layout.totalsBlock(
+        ctx,
+        [
+            { label: 'Ordered qty', value: String(totals.orderedQty) },
+            { label: 'Received qty', value: String(totals.receivedQty) },
+            { label: 'Received value', value: fmt(totals.receivedValue), emphasize: true },
+        ],
+        {
+            amountInWords: totals.receivedValue,
+            wordsCaption: 'Received value in words',
+        },
+    );
+    Layout.text(ctx, 'Received value is goods received × unit cost. It is not a supplier invoice or tax bill.', {
+        width: contentWidth,
+    });
 
     if (theme.copy.footerText) {
         doc.moveDown(0.5);

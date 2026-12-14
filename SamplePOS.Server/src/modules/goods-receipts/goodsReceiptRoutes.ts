@@ -148,26 +148,30 @@ export const goodsReceiptController = {
         userAgent: req.headers['user-agent'],
       };
 
-      const { logGoodsReceiptCreated } = await import('../audit/auditService.js');
-      await logGoodsReceiptCreated(
-        pool,
-        result.gr.id,
-        result.gr.grNumber,
-        {
-          itemCount: result.items?.length || 0,
-          totalAmount: 0, // totalAmount is not on GR header — computed from items if needed
-          supplierId: result.gr.supplierId,
-          purchaseOrderId: result.gr.purchaseOrderId,
-          source: result.manualPO ? 'MANUAL' : 'PURCHASE_ORDER',
-        },
-        auditContext
-      );
+      if (!result.reusedExistingDraft) {
+        const { logGoodsReceiptCreated } = await import('../audit/auditService.js');
+        await logGoodsReceiptCreated(
+          pool,
+          result.gr.id,
+          result.gr.grNumber,
+          {
+            itemCount: result.items?.length || 0,
+            totalAmount: 0, // totalAmount is not on GR header — computed from items if needed
+            supplierId: result.gr.supplierId,
+            purchaseOrderId: result.gr.purchaseOrderId,
+            source: result.manualPO ? 'MANUAL' : 'PURCHASE_ORDER',
+          },
+          auditContext
+        );
+      }
 
-      const responseMessage = result.manualPO
-        ? `Manual goods receipt created successfully. Auto-generated PO ${result.manualPO.poNumber} for tracking.`
-        : `Goods receipt ${result.gr.grNumber} created successfully`;
+      const responseMessage = result.reusedExistingDraft
+        ? `Opened existing draft ${result.gr.grNumber} — this purchase order already has a draft goods receipt.`
+        : result.manualPO
+          ? `Manual goods receipt created successfully. Auto-generated PO ${result.manualPO.poNumber} for tracking.`
+          : `Goods receipt ${result.gr.grNumber} created successfully`;
 
-      res.status(201).json({
+      res.status(result.reusedExistingDraft ? 200 : 201).json({
         success: true,
         data: result,
         message: responseMessage,

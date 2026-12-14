@@ -112,6 +112,7 @@ export function renderPartnerDispatchBody(ctx: LayoutContext, data: PartnerDispa
       header: 'Product',
       key: 'productName' as const,
       width: 0.28,
+      wrap: true,
       format: (v, row) => {
         const r = row as PartnerDispatchBodyData['items'][number];
         return r.sku && r.sku !== '—' ? `${String(v)} (${r.sku})` : String(v);
@@ -122,4 +123,8 @@ export function renderPartnerDispatchBody(ctx: LayoutContext, data: PartnerDispa
     { header: 'Unit cost', key: 'unitCost' as const, width: 0.16, align: 'right' as const },
     { header: 'Line cost', key: 'lineCost' as const, width: 0.16, align: 'right' as const },
   ]);
+
+  if (data.header.totalCost !== '—') {
+    Layout.amountInWords(ctx, data.header.totalCost, { caption: 'Total cost in words' });
+  }
 }

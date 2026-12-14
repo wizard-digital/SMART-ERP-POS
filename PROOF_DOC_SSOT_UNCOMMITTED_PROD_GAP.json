@@ -1,0 +1,25 @@
+{
+  "proofId": "PROOF_DOC_SSOT_UNCOMMITTED_PROD_GAP",
+  "generatedAt": "2026-12-14T06:53:00.000Z",
+  "question": "Why is the fixed GRN / document SSOT work not in production?",
+  "prodTip": "f0b3aa75",
+  "verdict": "FIXED_LOCALLY_NEVER_COMMITTED_SAME_CLASS_AS_DOCINT_NAV",
+  "evidence": {
+    "headGoodsReceiptBodyHasAmountInWords": false,
+    "headBaseDocumentLayoutHasAmountInWords": false,
+    "workingGoodsReceiptBodyHasReceivedValueTotals": true,
+    "workingGoodsReceiptBodyHasAmountInWords": true,
+    "workingBaseDocumentLayoutHasAmountInWords": true,
+    "uncommittedDocumentModuleFiles": 16,
+    "untrackedDocumentModuleFiles": [
+      "SamplePOS.Server/src/modules/documents/documentPublicText.ts",
+      "SamplePOS.Server/src/modules/documents/documentPublicText.test.ts",
+      "SamplePOS.Server/src/modules/documents/goodsReceiptPdf.integration.test.ts"
+    ],
+    "alsoModified": ["SamplePOS.Server/src/utils/amountToWords.ts"],
+    "diffStat": "16 files changed, 332 insertions(+), 119 deletions(-) under documents/"
+  },
+  "rootCause": "Document generation SSOT (kvGrid, GRN line totals, received value, amount-in-words, Money formatting) exists only in the local working tree. It was never included in the DocInt commits that were pushed/deployed.",
+  "screenshotNote": "Local Downloads PDF gr-GR-2026-1978 reflects local generation; production still builds PDFs from HEAD document bodies without the uncommitted SSOT changes.",
+  "parallelTo": "PROOF_DOCINT_PROD_NAV_MISSING — module/page committed without wiring; here layout SSOT fixed without commit"
+}

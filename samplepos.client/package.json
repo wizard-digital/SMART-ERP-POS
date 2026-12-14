@@ -28,6 +28,7 @@
     "proof:pos-search-typing-perf": "vitest run src/__tests__/pos-search-typing-perf.proof.test.ts",
     "proof:foh-keyboard-ownership-deploy": "node ../scripts/proof-foh-keyboard-ownership-deploy.mjs",
     "proof:inventory-worklist-columns": "vitest run src/__tests__/inventory-worklist-columns.evidence.test.ts",
+    "proof:document-intelligence-ssot": "vitest run src/__tests__/document-intelligence-ssot.evidence.test.ts",
     "proof:adaptive-reports-responsive": "node ../scripts/proof-adaptive-reports-responsive.mjs",
     "test:ui": "vitest --ui"
   },

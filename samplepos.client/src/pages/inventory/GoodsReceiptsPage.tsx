@@ -1397,7 +1397,26 @@ export default function GoodsReceiptsPage() {
       );
       console.log('🔍 [Frontend] User object:', user);
       console.log('🔍 [Frontend] PO Data:', poData);
-      await createGRMutation.mutateAsync(payload);
+      const created = await createGRMutation.mutateAsync(payload);
+      const envelope = created as {
+        data?: {
+          data?: { reusedExistingDraft?: boolean; gr?: { grNumber?: string } };
+          reusedExistingDraft?: boolean;
+          gr?: { grNumber?: string };
+          message?: string;
+        };
+        reusedExistingDraft?: boolean;
+        gr?: { grNumber?: string };
+      };
+      const payloadResult =
+        envelope?.data?.data ??
+        envelope?.data ??
+        envelope;
+      if (payloadResult?.reusedExistingDraft) {
+        toast.success(
+          `Opened existing draft ${payloadResult.gr?.grNumber ?? 'GR'} — this PO already has a draft receipt.`,
+        );
+      }
 
       // Reset modal state after successful creation
       setShowCreateModal(false);

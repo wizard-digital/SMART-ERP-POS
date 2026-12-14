@@ -56,6 +56,7 @@ type QuotationItemTableColumn = {
     key: keyof QuotationItem;
     width?: number;
     align?: 'left' | 'right' | 'center';
+    wrap?: boolean;
     format?: (v: QuotationItem[keyof QuotationItem], row: QuotationItem) => string;
 };
 
@@ -170,16 +171,20 @@ export function renderQuotationBody(ctx: LayoutContext, data: QuotationBodyData)
     Layout.table(ctx, data.items, buildQuotationItemColumns(showDiscount, showTax, fmt));
 
     // ── Totals ──
-    Layout.totalsBlock(ctx, [
-        { label: 'Subtotal', value: fmt(data.quotation.subtotal) },
-        ...(showDiscount && data.quotation.discountAmount > 0
-            ? [{ label: 'Discount', value: `-${fmt(data.quotation.discountAmount)}` }]
-            : []),
-        ...(showTax && theme.flags.showTaxBreakdown && data.quotation.taxAmount > 0
-            ? [{ label: 'Tax', value: fmt(data.quotation.taxAmount) }]
-            : []),
-        { label: 'Total', value: fmt(data.quotation.totalAmount), emphasize: true },
-    ]);
+    Layout.totalsBlock(
+        ctx,
+        [
+            { label: 'Subtotal', value: fmt(data.quotation.subtotal) },
+            ...(showDiscount && data.quotation.discountAmount > 0
+                ? [{ label: 'Discount', value: `-${fmt(data.quotation.discountAmount)}` }]
+                : []),
+            ...(showTax && theme.flags.showTaxBreakdown && data.quotation.taxAmount > 0
+                ? [{ label: 'Tax', value: fmt(data.quotation.taxAmount) }]
+                : []),
+            { label: 'Total', value: fmt(data.quotation.totalAmount), emphasize: true },
+        ],
+        { amountInWords: data.quotation.totalAmount },
+    );
 
     // ── Terms ──
     if (data.quotation.paymentTerms) {
@@ -212,7 +217,7 @@ function buildQuotationItemColumns(
 
     const cols: QuotationItemTableColumn[] = [
         { header: '#', key: 'lineNumber' as const, width: 0.05, align: 'right' as const, format: v => String(v) },
-        { header: 'Description', key: 'description' as const, width: descWidth },
+        { header: 'Description', key: 'description' as const, width: descWidth, wrap: true },
         { header: 'Qty', key: 'quantity' as const, width: 0.08, align: 'right' as const, format: (v) => String(v) },
         {
             header: 'UoM', key: 'uomName' as const, width: 0.08, align: 'left' as const,

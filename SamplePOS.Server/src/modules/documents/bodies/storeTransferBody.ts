@@ -124,6 +124,7 @@ export function renderStoreTransferBody(ctx: LayoutContext, data: StoreTransferB
       header: 'Product',
       key: 'productName' as const,
       width: 0.28,
+      wrap: true,
       format: (v, row) => {
         const r = row as StoreTransferBodyData['items'][number];
         const bits = [String(v)];

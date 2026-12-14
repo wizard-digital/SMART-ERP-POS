@@ -132,6 +132,20 @@ export class JobQueueService {
                 removeOnFail: 500,
             },
         });
+
+        // Document intelligence extraction (idempotent; safe to retry)
+        this.createQueue('document_intelligence', {
+            defaultJobOptions: {
+                attempts: 3,
+                backoff: {
+                    type: 'exponential',
+                    delay: 3000,
+                },
+                timeout: 120000,
+                removeOnComplete: 100,
+                removeOnFail: 200,
+            },
+        });
     }
 
     private createQueue(name: string, options: Bull.QueueOptions = {}) {

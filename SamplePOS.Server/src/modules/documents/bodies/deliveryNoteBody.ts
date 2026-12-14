@@ -99,7 +99,7 @@ export function renderDeliveryNoteBody(ctx: LayoutContext, data: DeliveryNoteBod
     Layout.sectionTitle(ctx, 'Delivered Items');
     const baseColumns = [
         {
-            header: 'Product', key: 'productName' as const, width: showPrices ? 0.5 : 0.7, format: (_v: unknown, row: unknown) => {
+            header: 'Product', key: 'productName' as const, width: showPrices ? 0.5 : 0.7, wrap: true, format: (_v: unknown, row: unknown) => {
                 const r = row as DeliveryNoteBodyData['lines'][number];
                 return r.productName || r.description || '—';
             }
@@ -120,9 +120,11 @@ export function renderDeliveryNoteBody(ctx: LayoutContext, data: DeliveryNoteBod
     Layout.table(ctx, data.lines, [...baseColumns, ...priceColumns]);
 
     if (showPrices) {
-        Layout.totalsBlock(ctx, [
-            { label: 'Total', value: fmt(data.dn.totalAmount), emphasize: true },
-        ]);
+        Layout.totalsBlock(
+            ctx,
+            [{ label: 'Total', value: fmt(data.dn.totalAmount), emphasize: true }],
+            { amountInWords: data.dn.totalAmount },
+        );
     }
 
     if (data.dn.warehouseNotes) {

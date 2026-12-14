@@ -4,7 +4,6 @@
 import type { LayoutContext } from '../baseDocumentLayout.js';
 import { Layout } from '../baseDocumentLayout.js';
 import { Money } from '../../../utils/money.js';
-import { amountToWords } from '../../../utils/amountToWords.js';
 
 export interface SupplierInvoiceBodyData {
   invoice: {
@@ -117,7 +116,7 @@ export function renderSupplierInvoiceBody(ctx: LayoutContext, data: SupplierInvo
     data.lineItems,
     [
       { header: '#', key: 'lineNumber' as const, width: 0.06, align: 'left' as const },
-      { header: 'Product/Service', key: 'productName' as const, width: 0.34 },
+      { header: 'Product/Service', key: 'productName' as const, width: 0.34, wrap: true },
       {
         header: 'Qty',
         key: 'quantity' as const,
@@ -160,10 +159,7 @@ export function renderSupplierInvoiceBody(ctx: LayoutContext, data: SupplierInvo
       emphasize: data.invoice.outstandingBalance > 0,
     },
   );
-  Layout.totalsBlock(ctx, totalRows);
-
-  Layout.sectionTitle(ctx, 'Amount in Words');
-  Layout.text(ctx, amountToWords(data.invoice.totalAmount));
+  Layout.totalsBlock(ctx, totalRows, { amountInWords: data.invoice.totalAmount });
 
   if (data.allocations.length > 0) {
     Layout.sectionTitle(ctx, 'Payment History');

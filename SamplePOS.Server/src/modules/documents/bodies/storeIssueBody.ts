@@ -105,6 +105,7 @@ export function renderStoreIssueBody(ctx: LayoutContext, data: StoreIssueBodyDat
       header: 'Product',
       key: 'productName' as const,
       width: 0.34,
+      wrap: true,
       format: (v, row) => {
         const r = row as StoreIssueBodyData['items'][number];
         return r.sku ? `${v as string}  (${r.sku})` : String(v);
@@ -147,9 +148,11 @@ export function renderStoreIssueBody(ctx: LayoutContext, data: StoreIssueBodyDat
   ]);
 
   if (data.header.posted) {
-    Layout.totalsBlock(ctx, [
-      { label: 'Total cost', value: fmt(data.header.totalCost), emphasize: true },
-    ]);
+    Layout.totalsBlock(
+      ctx,
+      [{ label: 'Total cost', value: fmt(data.header.totalCost), emphasize: true }],
+      { amountInWords: data.header.totalCost, wordsCaption: 'Total cost in words' },
+    );
   }
 
   if (data.header.reversalReason) {

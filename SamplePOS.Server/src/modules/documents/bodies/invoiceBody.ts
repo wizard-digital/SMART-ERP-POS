@@ -170,7 +170,7 @@ export function renderInvoiceBody(ctx: LayoutContext, data: InvoiceBodyData): vo
                     return code || String(r.lineNumber);
                 }
             },
-            { header: 'Description', key: 'productName' as const, width: 0.47, format: (v) => (v as string) || '—' },
+            { header: 'Description', key: 'productName' as const, width: 0.47, wrap: true, format: (v) => (v as string) || '—' },
             { header: 'Qty', key: 'quantity' as const, width: 0.1, align: 'right' as const, format: (v, row) => {
                 const r = row as InvoiceBodyData['items'][number];
                 return r.uomName ? `${v} ${r.uomName}` : String(v);
@@ -180,18 +180,22 @@ export function renderInvoiceBody(ctx: LayoutContext, data: InvoiceBodyData): vo
         ],
     );
 
-    Layout.totalsBlock(ctx, [
-        { label: 'Subtotal', value: fmt(data.invoice.subtotal) },
-        ...(data.invoice.discountAmount > 0
-            ? [{ label: 'Discount', value: `-${fmt(data.invoice.discountAmount)}` }]
-            : []),
-        ...(theme.flags.showTaxBreakdown && data.invoice.taxAmount > 0
-            ? [{ label: 'Tax', value: fmt(data.invoice.taxAmount) }]
-            : []),
-        { label: 'Total', value: fmt(data.invoice.totalAmount), emphasize: true },
-        { label: 'Amount Paid', value: fmt(data.invoice.amountPaid) },
-        { label: 'Amount Due', value: fmt(data.invoice.amountDue), emphasize: data.invoice.amountDue > 0 },
-    ]);
+    Layout.totalsBlock(
+        ctx,
+        [
+            { label: 'Subtotal', value: fmt(data.invoice.subtotal) },
+            ...(data.invoice.discountAmount > 0
+                ? [{ label: 'Discount', value: `-${fmt(data.invoice.discountAmount)}` }]
+                : []),
+            ...(theme.flags.showTaxBreakdown && data.invoice.taxAmount > 0
+                ? [{ label: 'Tax', value: fmt(data.invoice.taxAmount) }]
+                : []),
+            { label: 'Total', value: fmt(data.invoice.totalAmount), emphasize: true },
+            { label: 'Amount Paid', value: fmt(data.invoice.amountPaid) },
+            { label: 'Amount Due', value: fmt(data.invoice.amountDue), emphasize: data.invoice.amountDue > 0 },
+        ],
+        { amountInWords: data.invoice.totalAmount },
+    );
 
     if (data.payments.length > 0) {
         Layout.sectionTitle(ctx, 'Payments Received');

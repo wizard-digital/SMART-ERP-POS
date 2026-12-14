@@ -235,10 +235,14 @@ export function renderStatementBody(
     ]);
 
     // ── Closing summary ──
-    Layout.totalsBlock(ctx, [
-        { label: 'Opening Balance', value: fmt(data.openingBalance) },
-        { label: 'Closing Balance', value: fmt(data.closingBalance), emphasize: true },
-    ]);
+    Layout.totalsBlock(
+        ctx,
+        [
+            { label: 'Opening Balance', value: fmt(data.openingBalance) },
+            { label: 'Closing Balance', value: fmt(data.closingBalance), emphasize: true },
+        ],
+        { amountInWords: data.closingBalance, wordsCaption: 'Closing balance in words' },
+    );
 
     if (theme.copy.footerText) {
         doc.moveDown(0.5);

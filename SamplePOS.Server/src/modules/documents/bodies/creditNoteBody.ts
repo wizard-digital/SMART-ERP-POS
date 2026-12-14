@@ -108,7 +108,7 @@ export function renderCreditNoteBody(ctx: LayoutContext, data: CreditNoteBodyDat
         [
             { header: '#', key: 'lineNumber' as const, width: 0.06, align: 'right' as const, format: v => String(v) },
             {
-                header: 'Description', key: 'productName' as const, width: 0.45, format: (_v, row) => {
+                header: 'Description', key: 'productName' as const, width: 0.45, wrap: true, format: (_v, row) => {
                     const r = row as CreditNoteBodyData['items'][number];
                     return r.description || r.productName || '—';
                 }
@@ -120,13 +120,17 @@ export function renderCreditNoteBody(ctx: LayoutContext, data: CreditNoteBodyDat
     );
 
     // ── Totals ──
-    Layout.totalsBlock(ctx, [
-        { label: 'Subtotal', value: fmt(data.note.subtotal) },
-        ...(theme.flags.showTaxBreakdown && data.note.taxAmount > 0
-            ? [{ label: 'Tax', value: fmt(data.note.taxAmount) }]
-            : []),
-        { label: 'Total', value: fmt(data.note.totalAmount), emphasize: true },
-    ]);
+    Layout.totalsBlock(
+        ctx,
+        [
+            { label: 'Subtotal', value: fmt(data.note.subtotal) },
+            ...(theme.flags.showTaxBreakdown && data.note.taxAmount > 0
+                ? [{ label: 'Tax', value: fmt(data.note.taxAmount) }]
+                : []),
+            { label: 'Total', value: fmt(data.note.totalAmount), emphasize: true },
+        ],
+        { amountInWords: data.note.totalAmount },
+    );
 
     if (data.note.notes) {
         Layout.sectionTitle(ctx, 'Notes');

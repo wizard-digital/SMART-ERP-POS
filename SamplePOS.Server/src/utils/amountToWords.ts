@@ -1,12 +1,10 @@
 /**
- * Convert a numeric amount to words for use on invoices and statements.
- * Supports Uganda Shillings (UGX) and generic currency labels.
- *
- * Examples:
- *   amountToWords(1234567)          → "One Million Two Hundred Thirty-Four Thousand Five Hundred Sixty-Seven Uganda Shillings Only"
- *   amountToWords(0)                → "Zero Uganda Shillings Only"
- *   amountToWords(1234567, 'USD')   → "One Million Two Hundred Thirty-Four Thousand Five Hundred Sixty-Seven USD Only"
+ * Amount in words — SSOT for commercial PDFs.
+ * Uses Money parse/round so spoken totals match printed currency amounts.
  */
+
+import type Decimal from 'decimal.js';
+import { CURRENCIES, Money } from './money.js';
 
 const ones = [
     '', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine',
@@ -28,6 +26,16 @@ const CURRENCY_LABELS: Record<string, string> = {
     KES: 'Kenya Shillings',
     TZS: 'Tanzania Shillings',
     RWF: 'Rwanda Francs',
+};
+
+const SUBUNIT_LABELS: Record<string, string> = {
+    UGX: 'Cents',
+    USD: 'Cents',
+    EUR: 'Cents',
+    GBP: 'Pence',
+    KES: 'Cents',
+    TZS: 'Cents',
+    RWF: 'Cents',
 };
 
 function convertChunk(n: number): string {
@@ -54,20 +62,15 @@ function convertChunk(n: number): string {
     return parts.join(' ');
 }
 
-export function amountToWords(amount: number | string, currencyCode = 'UGX'): string {
-    const num = Math.abs(Math.floor(Number(amount) || 0));
+function integerToWordsFromDigits(digits: string): string {
+    const d = digits.replace(/^0+/, '') || '0';
+    if (d === '0') return 'Zero';
 
-    if (num === 0) {
-        const label = CURRENCY_LABELS[currencyCode.toUpperCase()] || currencyCode;
-        return `Zero ${label} Only`;
-    }
-
-    // Split number into 3-digit chunks from right
     const chunks: number[] = [];
-    let remaining = num;
-    while (remaining > 0) {
-        chunks.push(remaining % 1000);
-        remaining = Math.floor(remaining / 1000);
+    let rest = d;
+    while (rest.length > 0) {
+        chunks.push(parseInt(rest.slice(-3), 10));
+        rest = rest.slice(0, -3);
     }
 
     const parts: string[] = [];
@@ -77,7 +80,33 @@ export function amountToWords(amount: number | string, currencyCode = 'UGX'): st
         const scale = scales[i] || '';
         parts.push(scale ? `${chunkWords} ${scale}` : chunkWords);
     }
+    return parts.join(' ');
+}
 
-    const label = CURRENCY_LABELS[currencyCode.toUpperCase()] || currencyCode;
-    return `${parts.join(' ')} ${label} Only`;
+export function amountToWords(
+    amount: number | string | Decimal | null | undefined,
+    currencyCode?: string,
+): string {
+    const code = (currencyCode || Money.getCurrency().code).toUpperCase();
+    const currency = CURRENCIES[code] ?? Money.getCurrency();
+    const rounded = Money.round(Money.parse(amount), currency.decimalPlaces);
+    const negative = Money.isNegative(rounded);
+    const abs = Money.abs(rounded);
+    const formatted = Money.format(abs, currency.decimalPlaces);
+    const plain = formatted.split(currency.thousandsSeparator).join('');
+    const [intDigits, fracDigits = ''] = plain.split(currency.decimalSeparator);
+    const fracValue = parseInt(fracDigits || '0', 10);
+
+    const label = CURRENCY_LABELS[code] || code;
+    const subunit = SUBUNIT_LABELS[code] || 'Cents';
+    const intWords = integerToWordsFromDigits(intDigits || '0');
+
+    let body: string;
+    if (fracValue === 0) {
+        body = `${intWords} ${label} Only`;
+    } else {
+        body = `${intWords} ${label} and ${integerToWordsFromDigits(String(fracValue))} ${subunit} Only`;
+    }
+
+    return negative ? `Minus ${body}` : body;
 }
