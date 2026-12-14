@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   TrendingUp,
   TrendingDown,
@@ -11,6 +12,7 @@ import {
   CreditCard,
   Landmark,
   HandCoins,
+  ArrowRight,
 } from 'lucide-react';
 import Layout from '../../components/Layout';
 import { DateRangeFilter } from '../../components/ui/DateRangeFilter';
@@ -146,6 +148,16 @@ interface BusinessSummary {
   glNetCogs?: number;
 }
 
+/** SAP-style liquidity bridge — not Net Profit. Optional for older API payloads. */
+interface LiquidityCashBridge {
+  openingCash: number;
+  periodCashIn: number;
+  periodCashOut: number;
+  closingCash: number;
+  netCashMovement: number;
+  detailReportPath: string;
+}
+
 interface BusinessPerformanceData {
   summary: BusinessSummary;
   moneyIn: MoneyInEntry[];
@@ -155,6 +167,7 @@ interface BusinessPerformanceData {
   supplierPaymentsByAccount?: SupplierPaymentByAccountEntry[];
   customerDeposits?: CustomerDepositSummary;
   arCollections?: ArCollectionsSection;
+  cashBridge?: LiquidityCashBridge;
 }
 
 // ---------------------------------------------------------------------------
@@ -516,6 +529,104 @@ const BusinessPerformancePage: React.FC = () => {
             }
             table={
               <div className="space-y-4 sm:space-y-6" data-bp-detail="sections">
+            {/* ── Cash position bridge (SAP cash desk) — not Net Profit ── */}
+            {report.cashBridge && (
+              <div
+                className="bg-slate-50 rounded-lg border border-slate-200 shadow-sm"
+                data-bp-cash-bridge="true"
+              >
+                <div className="px-3 py-3 sm:px-6 sm:py-4 border-b border-slate-200">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <Landmark className="h-5 w-5 text-slate-700" />
+                        <h2 className="text-lg font-semibold text-gray-900">
+                          Cash position (liquidity) — not profit
+                        </h2>
+                      </div>
+                      <p className="text-sm text-gray-500 mt-1">
+                        SAP-style cash desk: Opening includes prior months&apos; cash. Period Net
+                        Profit above is separate and is not rewritten by this bridge. Detail
+                        register stays on Liquidity Movements (no duplicate grid).
+                      </p>
+                    </div>
+                    <Link
+                      to={
+                        report.cashBridge.detailReportPath ||
+                        '/reports/liquidity-movements'
+                      }
+                      className="inline-flex items-center gap-1 text-sm font-medium text-blue-700 hover:text-blue-900"
+                      data-bp-cash-bridge-link="liquidity-movements"
+                    >
+                      Liquidity Movements
+                      <ArrowRight className="h-4 w-4" />
+                    </Link>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 p-3 sm:p-4">
+                  <div className="rounded-md bg-white border px-3 py-2">
+                    <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">
+                      Opening cash
+                    </p>
+                    <p className="text-base font-semibold text-gray-900 tabular-nums">
+                      {formatCurrency(report.cashBridge.openingCash)}
+                    </p>
+                  </div>
+                  <div className="rounded-md bg-white border px-3 py-2">
+                    <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">
+                      Period in
+                    </p>
+                    <p className="text-base font-semibold text-blue-700 tabular-nums">
+                      {formatCurrency(report.cashBridge.periodCashIn)}
+                    </p>
+                  </div>
+                  <div className="rounded-md bg-white border px-3 py-2">
+                    <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">
+                      Period out
+                    </p>
+                    <p className="text-base font-semibold text-red-700 tabular-nums">
+                      {formatCurrency(report.cashBridge.periodCashOut)}
+                    </p>
+                  </div>
+                  <div className="rounded-md bg-white border px-3 py-2">
+                    <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">
+                      Closing cash
+                    </p>
+                    <p
+                      className={`text-base font-semibold tabular-nums ${
+                        report.cashBridge.closingCash >= 0 ? 'text-emerald-700' : 'text-red-700'
+                      }`}
+                    >
+                      {formatCurrency(report.cashBridge.closingCash)}
+                    </p>
+                  </div>
+                  <div className="rounded-md bg-white border px-3 py-2 col-span-2 sm:col-span-1">
+                    <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">
+                      Net cash move
+                    </p>
+                    <p
+                      className={`text-base font-semibold tabular-nums ${
+                        report.cashBridge.netCashMovement >= 0
+                          ? 'text-emerald-700'
+                          : 'text-red-700'
+                      }`}
+                    >
+                      {formatCurrency(report.cashBridge.netCashMovement)}
+                    </p>
+                  </div>
+                </div>
+                {report.summary.netProfit < 0 && report.cashBridge.closingCash >= 0 && (
+                  <p
+                    className="px-3 pb-3 sm:px-6 sm:pb-4 text-sm text-slate-600"
+                    data-bp-cash-vs-profit-note="true"
+                  >
+                    Net Profit is negative for this period while closing cash is still available —
+                    prior profit sits in opening cash, not in this period&apos;s income.
+                  </p>
+                )}
+              </div>
+            )}
+
             {/* ── Section 1: Money In ── */}
             {showSection('MONEY_IN') && (
               <div className="bg-white rounded-lg border shadow-sm">
@@ -527,8 +638,10 @@ const BusinessPerformancePage: React.FC = () => {
                     </h2>
                   </div>
                   <p className="text-sm text-gray-500 mt-1">
-                    Cash and receivables from sales, customer payments received (incl. Undeposited
-                    Funds 1015), and opening balances
+                    Settlement and collections only — not period profit. Includes sales settlement
+                    (cash/AR), customer payments (incl. Undeposited Funds 1015), and opening AR.
+                    Collecting prior invoices adds cash here without adding this period&apos;s
+                    Gross Profit.
                   </p>
                 </div>
                 <div className="overflow-x-auto">
@@ -1124,7 +1237,8 @@ const BusinessPerformancePage: React.FC = () => {
                     </h2>
                   </div>
                   <p className="text-sm text-gray-500 mt-1">
-                    Combined income statement — revenue, cost, expenses, bottom line
+                    Combined income statement — revenue, cost, expenses, bottom line. Cash on hand
+                    is the Cash position bridge above (not this Net Profit line).
                   </p>
                 </div>
                 <div className="overflow-x-auto">

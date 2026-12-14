@@ -12,7 +12,7 @@ export const AR_CONTROL_ACCOUNT = '1200' as const;
 export const SALES_RETURNS_ACCOUNT = '4010' as const;
 
 /** Inventory loss expenses — off-limits (BD-INV-5). */
-export const INVENTORY_LOSS_OFF_LIMITS_ACCOUNTS = ['5110', '5120', '5130'] as const;
+export const INVENTORY_LOSS_OFF_LIMITS_ACCOUNTS = ['5110', '5120', '5130', '5140'] as const;
 
 export const BAD_DEBT_REASON_CODES = [
   'UNCOLLECTIBLE',

@@ -6,6 +6,7 @@
  * - Any catalog key outside that set → lockdown OFF; ProtectedRoute + permission nav apply
  */
 
+import { CASHIER_NAV_PLAN_FEATURE, planFeaturesAllowModule } from '@shared/capabilities';
 import { SYSTEM_CASHIER_PERMISSION_KEYS } from '../../../shared/authorization/systemRoleGrants';
 import { isWarehouseRoutePath } from '../../../shared/utils/warehouseRbac';
 import {
@@ -200,6 +201,7 @@ export const CASHIER_NAV_ITEMS: CashierNavItem[] = [
 export function resolveCashierNavItems(
   restaurantEnabled?: boolean | null,
   permissions?: Iterable<string> | null,
+  planFeatures?: readonly string[] | null,
 ): CashierNavItem[] {
   const perms = permissionSet(permissions);
   const base: CashierNavItem[] = !shouldHideRetailPos(restaurantEnabled)
@@ -239,5 +241,11 @@ export function resolveCashierNavItems(
       seen.add(item.path);
     }
   }
-  return base;
+
+  // Fail-closed: hide nav the plan does not entitle (same SSOT as full Layout).
+  return base.filter((item) => {
+    const feature = CASHIER_NAV_PLAN_FEATURE[item.path];
+    if (!feature) return true;
+    return planFeaturesAllowModule(planFeatures, feature);
+  });
 }

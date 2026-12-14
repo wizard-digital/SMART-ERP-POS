@@ -30,6 +30,7 @@ export const LEGACY_MANAGER_MODULES = [
   'orders',
   'restaurant',
   'distribution',
+  'ownership',
   'targets',
 ] as const;
 
@@ -80,7 +81,7 @@ const LEGACY_ROLE_PERMISSIONS: Record<string, LegacyChecker> = {
     LEGACY_MANAGER_MODULES.includes(key.split('.')[0] as (typeof LEGACY_MANAGER_MODULES)[number]),
   CASHIER: (key) => (LEGACY_CASHIER_PERMISSIONS as readonly string[]).includes(key),
   STAFF: (key) =>
-    key.endsWith('.read') ||
+    (key.endsWith('.read') && !key.startsWith('ownership.')) ||
     (LEGACY_STAFF_EXTRA_PERMISSIONS as readonly string[]).includes(key),
 };
 

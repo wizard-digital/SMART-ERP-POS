@@ -57,6 +57,10 @@ interface QuickCreateProductModalProps {
     suggestedName?: string;
     /** Pre-fill preferred supplier from active PO */
     preferredSupplierId?: string;
+    suggestedBarcode?: string;
+    suggestedSupplierProductCode?: string;
+    suggestedCostPrice?: string;
+    suggestedDescription?: string;
 }
 
 export function QuickCreateProductModal({
@@ -64,12 +68,20 @@ export function QuickCreateProductModal({
     onCreated,
     suggestedName,
     preferredSupplierId,
+    suggestedBarcode,
+    suggestedSupplierProductCode,
+    suggestedCostPrice,
+    suggestedDescription,
 }: QuickCreateProductModalProps) {
     const [values, setValues] = useState<ProductFormValues>(() => ({
         ...initialValues,
         name: suggestedName || '',
         sku: `PRD-${Date.now().toString(36).toUpperCase().slice(-5)}`,
         preferredSupplierId: preferredSupplierId || '',
+        barcode: suggestedBarcode || '',
+        supplierProductCode: suggestedSupplierProductCode || '',
+        costPrice: suggestedCostPrice || '',
+        description: suggestedDescription || suggestedName || '',
     }));
     const [stockUomId, setStockUomId] = useState('');
     const [purchaseConversionFactor, setPurchaseConversionFactor] = useState('1');

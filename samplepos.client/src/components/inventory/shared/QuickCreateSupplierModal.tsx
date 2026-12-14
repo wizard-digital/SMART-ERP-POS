@@ -14,13 +14,24 @@ const PAYMENT_TERMS = [
 interface QuickCreateSupplierModalProps {
     onClose: () => void;
     onCreated: (supplier: { id: string; name: string }) => void;
+    suggestedName?: string;
+    suggestedEmail?: string;
+    suggestedPhone?: string;
+    suggestedAddress?: string;
 }
 
-export function QuickCreateSupplierModal({ onClose, onCreated }: QuickCreateSupplierModalProps) {
-    const [name, setName] = useState('');
+export function QuickCreateSupplierModal({
+    onClose,
+    onCreated,
+    suggestedName,
+    suggestedEmail,
+    suggestedPhone,
+    suggestedAddress,
+}: QuickCreateSupplierModalProps) {
+    const [name, setName] = useState(suggestedName || '');
     const [contactPerson, setContactPerson] = useState('');
-    const [phone, setPhone] = useState('');
-    const [email, setEmail] = useState('');
+    const [phone, setPhone] = useState(suggestedPhone || '');
+    const [email, setEmail] = useState(suggestedEmail || '');
     const [paymentTerms, setPaymentTerms] = useState('NET30');
     const [error, setError] = useState('');
 
@@ -46,6 +57,7 @@ export function QuickCreateSupplierModal({ onClose, onCreated }: QuickCreateSupp
                 contactPerson: contactPerson.trim() || undefined,
                 phone: phone.trim() || undefined,
                 email: email.trim() || undefined,
+                address: suggestedAddress?.trim() || undefined,
                 paymentTerms,
             };
 

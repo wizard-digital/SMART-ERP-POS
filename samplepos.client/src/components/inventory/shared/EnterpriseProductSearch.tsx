@@ -144,6 +144,16 @@ export function EnterpriseProductSearch(props: EnterpriseProductSearchProps) {
     }
   }, [props.mode === 'warehouse' ? props.storeLocationId : null, props.mode]);
 
+  // Same contract as warehouse store change: supplier context change resets the query.
+  useEffect(() => {
+    if (props.mode === 'procurement') {
+      setSearch('');
+      setDebouncedSearch('');
+      setShowDropdown(false);
+      setHighlightedIndex(-1);
+    }
+  }, [props.mode === 'procurement' ? props.supplierId : null, props.mode]);
+
   const shouldSearch = debouncedSearch.length >= minChars;
 
   const { data: procurementResults, isLoading: procurementLoading, isFetching: procurementFetching } = useQuery({

@@ -98,7 +98,7 @@ export const creditDebitNoteController = {
         const { id } = UuidParamSchema.parse(req.params);
 
         try {
-            const note = await creditDebitNoteService.postNote(pool, id);
+            const note = await creditDebitNoteService.postNote(pool, id, req.user?.id);
             res.json({
                 success: true,
                 data: note,

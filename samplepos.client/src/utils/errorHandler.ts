@@ -278,7 +278,7 @@ export function toastApiError(error: unknown, fallback?: string): void {
 }
 
 export interface ValidationDetail {
-  path: string;
+  path: string | Array<string | number>;
   message: string;
   field?: string;
 }
@@ -547,15 +547,31 @@ function formatSaleError(parsed: ParsedApiError): string {
 
 // ── Map error_code prefix → formatter ──────────────────────────────
 
+function validationFieldPath(detail: ValidationDetail): string {
+  const raw = detail.field ?? detail.path;
+  if (Array.isArray(raw)) return raw.map((part) => String(part)).filter(Boolean).join('.');
+  return raw == null ? '' : String(raw);
+}
+
+function friendlyValidationMessage(fieldPath: string, message: string): string {
+  if (!/invalid uuid/i.test(message)) return message;
+  const key = fieldPath.toLowerCase();
+  if (key.includes('supplier')) return 'Choose a supplier from the list';
+  if (key.includes('product')) return 'Choose a product from the list';
+  if (key.includes('uom')) return 'Choose a unit of measure';
+  return 'Choose a valid item from the list';
+}
+
 function formatValidationErrors(parsed: ParsedApiError): string {
   const errors = parsed.validationErrors;
   if (!errors || errors.length === 0) return parsed.message;
 
   const bullets = errors
     .map((e) => {
-      const field = e.field || e.path;
+      const field = validationFieldPath(e);
       const label = field ? humanizeField(field) : '';
-      return label ? `• ${label}: ${e.message}` : `• ${e.message}`;
+      const message = friendlyValidationMessage(field, e.message || 'Check this value');
+      return label ? `• ${label}: ${message}` : `• ${message}`;
     })
     .join('\n');
 
@@ -564,8 +580,8 @@ function formatValidationErrors(parsed: ParsedApiError): string {
 
 /** Convert snake_case / camelCase field paths to readable labels */
 function humanizeField(field: string): string {
-  // Take the last segment (e.g. "items.0.quantity" → "quantity")
-  const last = field.split('.').pop() || field;
+  const raw = Array.isArray(field) ? field.map(String).join('.') : String(field ?? '');
+  const last = raw.split('.').filter(Boolean).pop() || raw;
   return last
     .replace(/([a-z])([A-Z])/g, '$1 $2')
     .replace(/_/g, ' ')

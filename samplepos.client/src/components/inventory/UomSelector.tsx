@@ -8,12 +8,15 @@
  * never derived from an async server-side displayCost. This ensures
  * the cost is always correct immediately on UOM selection.
  *
- * Used in: Purchase Orders, Goods Receipts, Products Management
+ * Used in: Purchase Orders, Goods Receipts, Products Management, Transfers
+ *
+ * Invariant: never emit vague "Base" / "Base UoM" — always a real unit label.
  */
 
 import { useEffect, useMemo, useRef } from 'react';
 import { useProductWithUoms, type ProductUomDetail } from '../../hooks/useProductWithUoms';
 import { computeUnitCost } from '../../utils/uom';
+import { pickEntryUomLabel } from '../../../../shared/utils/entryUomSsot';
 
 interface UomSelectorProps {
   productId: string;
@@ -31,6 +34,10 @@ interface UomSelectorProps {
   prefetchedUoms?: ProductUomDetail[];
 }
 
+function labelOf(u: ProductUomDetail): string {
+  return pickEntryUomLabel(u.uomSymbol, u.uomName);
+}
+
 export function UomSelector({
   productId,
   baseCost,
@@ -46,15 +53,36 @@ export function UomSelector({
     [prefetchedUoms, productWithUoms],
   );
 
-  // Track whether we've already synced cost for the current selectedUomId
   const syncedUomRef = useRef<string | null>(null);
-  // Keep a stable ref to onChange to avoid triggering useEffect on every render
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
-  const baseUomLabel = useMemo(() => {
-    const baseUom = uoms.find((u) => u.isDefault) || uoms[0];
-    return baseUom ? (baseUom.uomSymbol || baseUom.uomName) : 'Base';
-  }, [uoms]);
+
+  const defaultUom = useMemo(
+    () => uoms.find((u) => u.isDefault) || uoms[0] || null,
+    [uoms],
+  );
+  const baseUomLabel = useMemo(
+    () => (defaultUom ? labelOf(defaultUom) : 'PCS'),
+    [defaultUom],
+  );
+
+  const emitDefault = () => {
+    if (!defaultUom) {
+      onChangeRef.current({
+        uomId: null,
+        newCost: computeUnitCost(baseCost),
+        conversionFactor: '1',
+        uomName: 'PCS',
+      });
+      return;
+    }
+    onChangeRef.current({
+      uomId: defaultUom.uomId,
+      newCost: computeUnitCost(baseCost, defaultUom.conversionFactor, defaultUom.costOverride),
+      conversionFactor: String(defaultUom.conversionFactor),
+      uomName: labelOf(defaultUom),
+    });
+  };
 
   // When server UOM data loads with a pre-selected UOM,
   // ensure the parent's displayed cost reflects baseCost × factor, computed locally.
@@ -62,89 +90,74 @@ export function UomSelector({
     if (disabled) return;
     if (uoms.length === 0) return;
 
-    if (!selectedUomId) return;
+    if (!selectedUomId) {
+      // No selection → stock/default UoM (real name), never "Base UoM"
+      if (syncedUomRef.current === '__default__') return;
+      syncedUomRef.current = '__default__';
+      emitDefault();
+      return;
+    }
 
-    // Only fire once per UOM selection to avoid infinite loops
     if (syncedUomRef.current === selectedUomId) return;
 
-    // Match by master uomId (uoms table PK) or product_uoms.id for backward compat
-    const selected = uoms.find(u => u.uomId === selectedUomId || u.id === selectedUomId);
+    const selected = uoms.find((u) => u.uomId === selectedUomId || u.id === selectedUomId);
     if (!selected) {
-      // Orphan selection (e.g. products.purchase_uom_id not in product_uoms) — fall back to base
       syncedUomRef.current = '__orphan__';
-      onChangeRef.current({
-        uomId: null,
-        newCost: computeUnitCost(baseCost),
-        conversionFactor: '1',
-        uomName: 'Base UoM',
-      });
+      emitDefault();
       return;
     }
 
     syncedUomRef.current = selectedUomId;
-
-    // Display cost = baseCost × factor (or costOverride if set)
-    // CRITICAL: Return selected.uomId (master uoms.id), NOT selected.id (product_uoms.id)
-    // purchase_order_items.uom_id FK references uoms(id)
     onChangeRef.current({
       uomId: selected.uomId,
       newCost: computeUnitCost(baseCost, selected.conversionFactor, selected.costOverride),
       conversionFactor: String(selected.conversionFactor),
-      uomName: selected.uomName,
+      uomName: labelOf(selected),
     });
-  }, [disabled, selectedUomId, uoms, baseCost]);
+  }, [disabled, selectedUomId, uoms, baseCost, defaultUom]);
 
   const handleChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
     const value = e.target.value;
-
     if (uoms.length === 0) return;
 
-    // Reset sync tracker so the effect can work for the new selection
-    syncedUomRef.current = value || null;
+    syncedUomRef.current = value || '__default__';
 
-    // Revert to base UoM
     if (value === '') {
-      onChange({
-        uomId: null,
-        newCost: computeUnitCost(baseCost),
-        conversionFactor: '1',
-        uomName: 'Base UoM',
-      });
+      emitDefault();
       return;
     }
 
-    // Match by master uomId (uoms.id) or product_uoms.id for backward compat
-    const selected = uoms.find(u => u.uomId === value || u.id === value);
+    const selected = uoms.find((u) => u.uomId === value || u.id === value);
     if (!selected) return;
 
-    // Display cost = baseCost × factor (or costOverride if set)
-    // CRITICAL: Return selected.uomId (master uoms.id), NOT selected.id (product_uoms.id)
-    // purchase_order_items.uom_id FK references uoms(id)
     onChange({
       uomId: selected.uomId,
       newCost: computeUnitCost(baseCost, selected.conversionFactor, selected.costOverride),
       conversionFactor: String(selected.conversionFactor),
-      uomName: selected.uomName,
+      uomName: labelOf(selected),
     });
   };
 
-  // Always show at least "Base UoM" option, even if no additional UoMs configured
   return (
     <select
-      value={selectedUomId || ''}
+      value={selectedUomId || defaultUom?.uomId || ''}
       onChange={handleChange}
       disabled={disabled}
       className={className || 'ml-2 px-2 py-1 text-xs border border-gray-300 rounded'}
       aria-label="Unit of Measure"
+      data-uom-selector="true"
     >
-      <option value="">Base UoM</option>
-      {uoms.map((u) => (
-        <option key={u.uomId} value={u.uomId}>
-          {u.isDefault
-            ? `${u.uomSymbol || u.uomName} (Base)`
-            : `1 ${u.uomSymbol || u.uomName} = ${parseFloat(u.conversionFactor).toString()} ${baseUomLabel}`}
-        </option>
-      ))}
+      {uoms.length === 0 ? (
+        <option value="">PCS</option>
+      ) : (
+        uoms.map((u) => (
+          <option key={u.uomId} value={u.uomId}>
+            {u.isDefault
+              ? `${labelOf(u)} (stock unit)`
+              : `1 ${labelOf(u)} = ${parseFloat(u.conversionFactor).toString()} ${baseUomLabel}`}
+          </option>
+        ))
+      )}
     </select>
   );
 }

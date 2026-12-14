@@ -16,7 +16,9 @@ export type MovementType =
   | 'SUPPLIER_RETURN'
   | 'DAMAGE'
   | 'EXPIRY'
-  | 'OPENING_BALANCE';
+  | 'OPENING_BALANCE'
+  | 'GOODS_ISSUE'
+  | 'GOODS_ISSUE_REVERSAL';
 
 /**
  * Manual movement types (can be created manually)
@@ -38,6 +40,7 @@ export const IN_MOVEMENT_TYPES: MovementType[] = [
   'TRANSFER_IN',
   'RETURN',
   'OPENING_BALANCE',
+  'GOODS_ISSUE_REVERSAL',
 ];
 
 /**
@@ -51,6 +54,7 @@ export const OUT_MOVEMENT_TYPES: MovementType[] = [
   'SUPPLIER_RETURN',
   'DAMAGE',
   'EXPIRY',
+  'GOODS_ISSUE',
 ];
 
 /**
@@ -84,6 +88,7 @@ export interface StockMovementWithDetails extends StockMovement {
   batchNumber: string | null;
   saleNumber?: string | null;
   grNumber?: string | null;
+  transferNumber?: string | null;
   supplierName?: string | null;
   balanceAfter?: number | null;
 }

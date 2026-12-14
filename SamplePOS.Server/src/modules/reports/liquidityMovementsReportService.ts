@@ -101,8 +101,9 @@ export interface LiquidityMovementsTotals {
   truncated: boolean;
 }
 
-const LIQUIDITY_CODES = ['1010', '1012', '1015', '1020', '1030', '1040'];
-const LIQUIDITY_TAGS = [
+/** Shared with Management P&L cash bridge — one liquidity account set (SAP cash desk family). */
+export const LIQUIDITY_CODES = ['1010', '1012', '1015', '1020', '1030', '1040'];
+export const LIQUIDITY_TAGS = [
   'CASH',
   'PETTY_CASH',
   'UNDEPOSITED_FUNDS',

@@ -1,5 +1,7 @@
 /**
  * Purchase-order product search — thin wrapper over EnterpriseProductSearch (SSOT).
+ * PO create/edit should pass supplierId and disable until a supplier is selected
+ * (BR-PO-001). GR may search the catalog without a supplier.
  */
 import { EnterpriseProductSearch, type ProcurementProduct } from './EnterpriseProductSearch';
 

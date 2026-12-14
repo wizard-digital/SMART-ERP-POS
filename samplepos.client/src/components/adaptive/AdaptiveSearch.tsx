@@ -79,6 +79,7 @@ export function AdaptiveSearch({
   const touchMin = 'min-h-[var(--layout-touch-target)]';
   const inputClass = [
     'w-full rounded-md border border-stone-300 bg-white pl-3 pr-11 text-stone-900',
+    'placeholder:text-stone-400 placeholder:opacity-100',
     'focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500',
     touchMin,
     presentation === 'compact' ? 'text-sm py-1.5' : 'text-sm py-2',

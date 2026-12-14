@@ -168,6 +168,20 @@ export interface BusinessSummary {
   glNetCogs: number;
 }
 
+/**
+ * SAP-style cash position bridge (liquidity accounts).
+ * Not Net Profit — prior-period cash lives in openingCash.
+ */
+export interface LiquidityCashBridge {
+  openingCash: number;
+  periodCashIn: number;
+  periodCashOut: number;
+  closingCash: number;
+  netCashMovement: number;
+  /** Detail register — do not duplicate the full movements grid here. */
+  detailReportPath: '/reports/liquidity-movements';
+}
+
 // ---------------------------------------------------------------------------
 // Full report shape
 // ---------------------------------------------------------------------------
@@ -182,6 +196,8 @@ export interface BusinessPerformanceReport {
   customerDeposits: CustomerDepositSummary;
   /** Additive: AR collections received in period (posts to Undeposited Funds) */
   arCollections: ArCollectionsSection;
+  /** Cash desk bridge — separate from P&L Net Profit (SAP cash vs FI P&L). */
+  cashBridge: LiquidityCashBridge;
 }
 
 // ---------------------------------------------------------------------------
@@ -286,6 +302,7 @@ export async function getBusinessPerformanceReport(
       depositSummary,
       arCollectionRows,
       depositDetailRows,
+      cashBridgeRow,
     ] = await Promise.all([
       repo.getMoneyIn(datedFilters, pool),
       reportsRepository.getSalesByCategory(pool as Pool, {
@@ -302,6 +319,11 @@ export async function getBusinessPerformanceReport(
       repo.getCustomerDepositSummary(datedFilters, pool),
       repo.getArCollectionsByDay(datedFilters, pool),
       repo.getCustomerDepositsByDay(datedFilters, pool),
+      // Ignore sale paymentMethod filter — cash desk is treasury, not a P&L tender slice.
+      repo.getLiquidityCashBridge(
+        { startDate, endDate, includeExpenses: datedFilters.includeExpenses, includeStockAdjustments: datedFilters.includeStockAdjustments },
+        pool,
+      ),
     ]);
 
     // --- Normalize Section 1 ---
@@ -411,11 +433,25 @@ export async function getBusinessPerformanceReport(
         : Money.toNumber(Money.subtract(totalRevenue, totalCogs));
     // Operating net = GP − operating expenses. Stock adjustments (5130/5140) stay in Section 3
     // and are disclosed separately — they are not silently folded into revenue.
+    // Cash bridge (opening/closing liquidity) must NEVER rewrite netProfit.
     const netProfit = Money.toNumber(Money.subtract(grossProfit, totalExpenses));
     const grossMarginPct =
       totalRevenue > 0 ? Money.toNumber(Money.percentageRate(grossProfit, totalRevenue)) : 0;
     const netMarginPct =
       totalRevenue > 0 ? Money.toNumber(Money.percentageRate(netProfit, totalRevenue)) : 0;
+
+    const openingCash = Money.toNumber(Money.parseDb(cashBridgeRow.opening_cash));
+    const periodCashIn = Money.toNumber(Money.parseDb(cashBridgeRow.period_cash_in));
+    const periodCashOut = Money.toNumber(Money.parseDb(cashBridgeRow.period_cash_out));
+    const closingCash = Money.toNumber(Money.parseDb(cashBridgeRow.closing_cash));
+    const cashBridge: LiquidityCashBridge = {
+      openingCash,
+      periodCashIn,
+      periodCashOut,
+      closingCash,
+      netCashMovement: Money.toNumber(Money.subtract(periodCashIn, periodCashOut)),
+      detailReportPath: '/reports/liquidity-movements',
+    };
 
     const summary: BusinessSummary = {
       totalRevenue,
@@ -444,6 +480,7 @@ export async function getBusinessPerformanceReport(
       supplierPaymentsByAccount,
       customerDeposits,
       arCollections,
+      cashBridge,
     };
   } catch (error) {
     logger.error('Error generating business performance report', { error, filters });

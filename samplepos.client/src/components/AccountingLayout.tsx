@@ -7,8 +7,10 @@ import {
   Landmark, FileCheck, AlertTriangle, Receipt, Package, ShieldCheck, Banknote, Globe,
   CalendarCheck, Percent, RefreshCw, Clock, ArrowRightLeft, FileWarning
 } from 'lucide-react';
+import { ACCOUNTING_NAV_PLAN_FEATURE, planFeaturesAllowModule } from '@shared/capabilities';
 import ServerClock from './ServerClock';
 import { useBackendPermission } from '../hooks/useBackendPermission';
+import { usePlanFeatures } from '../hooks/useFeatureAccess';
 import { AdaptiveAppShell } from './adaptive';
 
 interface AccountingLayoutProps {
@@ -32,6 +34,7 @@ export default function AccountingLayout({ children }: AccountingLayoutProps) {
   const canReadAccounting = useBackendPermission('accounting.read');
   const canReadBanking = useBackendPermission('banking.read');
   const canReadOwnership = useBackendPermission('ownership.read');
+  const planFeatures = usePlanFeatures();
   const showDiagnosticsNav = canManageAccounting || canReadAccounting;
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set(['Overview', 'ERP Controls', 'Advanced Accounting']));
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -300,12 +303,18 @@ export default function AccountingLayout({ children }: AccountingLayoutProps) {
   }, [showDiagnosticsNav, canReadOwnership]);
 
   const visibleNavGroups = useMemo(() => {
-    if (canReadBanking) return navGroups;
-    return navGroups.map((g) => ({
-      ...g,
-      items: g.items.filter((item) => item.path !== '/accounting/banking'),
-    }));
-  }, [navGroups, canReadBanking]);
+    return navGroups
+      .map((g) => ({
+        ...g,
+        items: g.items.filter((item) => {
+          if (!canReadBanking && item.path === '/accounting/banking') return false;
+          const nested = ACCOUNTING_NAV_PLAN_FEATURE[item.path];
+          if (nested && !planFeaturesAllowModule(planFeatures, nested)) return false;
+          return true;
+        }),
+      }))
+      .filter((g) => g.items.length > 0);
+  }, [navGroups, canReadBanking, planFeatures]);
 
   const isActive = (path: string) => {
     return location.pathname === path ||

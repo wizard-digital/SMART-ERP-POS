@@ -3,6 +3,10 @@ import { pool as globalPool } from '../db/pool.js';
 import { toUtcRange, BUSINESS_TIMEZONE } from '../utils/dateRange.js';
 import { LEDGER_NET_ACTIVE_SQL } from '../utils/ledgerNetActive.js';
 import { PNL_GL_EXPENSE_REFERENCE_TYPES_SQL } from '@shared/reporting/index.js';
+import {
+  LIQUIDITY_CODES,
+  LIQUIDITY_TAGS,
+} from '../modules/reports/liquidityMovementsReportService.js';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -25,6 +29,17 @@ export interface MoneyInRow {
   account_name: string;
   transaction_count: number;
   total_amount: string;
+}
+
+/**
+ * SAP-style liquidity cash bridge (cash desk / cash position) — not Net Profit.
+ * Same account set as Liquidity Movements (LIQUIDITY_CODES / LIQUIDITY_TAGS).
+ */
+export interface LiquidityCashBridgeRow {
+  opening_cash: string;
+  period_cash_in: string;
+  period_cash_out: string;
+  closing_cash: string;
 }
 
 // Section 2 — Revenue by Product Category is now handled by reportsRepository.getSalesByCategory
@@ -218,6 +233,78 @@ export async function getMoneyIn(
 
   const result = await db.query(query, params);
   return result.rows;
+}
+
+// ---------------------------------------------------------------------------
+// Liquidity cash bridge (SAP cash position) — Opening + In − Out = Closing
+// Reuses Liquidity Movements account SSOT. Does not alter P&L Net Profit.
+// ---------------------------------------------------------------------------
+
+export async function getLiquidityCashBridge(
+  filters: BusinessReportFilters,
+  dbPool?: Pool | PoolClient,
+): Promise<LiquidityCashBridgeRow> {
+  const db = dbPool || globalPool;
+  const [startUtc, endUtc] = dateParams(filters);
+  if (!startUtc || !endUtc) {
+    return {
+      opening_cash: '0',
+      period_cash_in: '0',
+      period_cash_out: '0',
+      closing_cash: '0',
+    };
+  }
+
+  const query = `
+    WITH liq AS (
+      SELECT a."Id" AS account_id
+      FROM accounts a
+      WHERE a."IsActive" = true
+        AND (
+          a."AccountCode" = ANY($3::text[])
+          OR a."SystemAccountTag" = ANY($4::text[])
+        )
+    ),
+    opening AS (
+      SELECT COALESCE(SUM(le."DebitAmount" - le."CreditAmount"), 0) AS bal
+      FROM ledger_entries le
+      JOIN ledger_transactions lt ON lt."Id" = le."TransactionId"
+      WHERE ${LEDGER_NET_ACTIVE_SQL}
+        AND le."AccountId" IN (SELECT account_id FROM liq)
+        AND le."EntryDate" < $1::timestamptz
+    ),
+    period_move AS (
+      SELECT
+        COALESCE(SUM(le."DebitAmount"), 0) AS cash_in,
+        COALESCE(SUM(le."CreditAmount"), 0) AS cash_out
+      FROM ledger_entries le
+      JOIN ledger_transactions lt ON lt."Id" = le."TransactionId"
+      WHERE ${LEDGER_NET_ACTIVE_SQL}
+        AND le."AccountId" IN (SELECT account_id FROM liq)
+        AND le."EntryDate" >= $1::timestamptz
+        AND le."EntryDate" < $2::timestamptz
+    )
+    SELECT
+      ROUND(o.bal::numeric, 2) AS opening_cash,
+      ROUND(p.cash_in::numeric, 2) AS period_cash_in,
+      ROUND(p.cash_out::numeric, 2) AS period_cash_out,
+      ROUND((o.bal + p.cash_in - p.cash_out)::numeric, 2) AS closing_cash
+    FROM opening o CROSS JOIN period_move p
+  `;
+
+  const result = await db.query<LiquidityCashBridgeRow>(query, [
+    startUtc,
+    endUtc,
+    LIQUIDITY_CODES,
+    LIQUIDITY_TAGS,
+  ]);
+  const row = result.rows[0];
+  return {
+    opening_cash: row?.opening_cash ?? '0',
+    period_cash_in: row?.period_cash_in ?? '0',
+    period_cash_out: row?.period_cash_out ?? '0',
+    closing_cash: row?.closing_cash ?? '0',
+  };
 }
 
 // ---------------------------------------------------------------------------
