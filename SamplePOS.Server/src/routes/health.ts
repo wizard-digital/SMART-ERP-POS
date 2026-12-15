@@ -370,8 +370,9 @@ function checkMemoryUsage(): HealthCheckResult {
   const usage = process.memoryUsage();
   const totalMem = usage.heapTotal;
   const usedMem = usage.heapUsed;
-  // Compare RSS (actual memory usage) against a sensible limit (e.g. 450MB of the 512MB max)
-  const rssLimitMB = 450;
+  // RSS includes native addons (canvas/pdfjs/tesseract). Heap max is ~512MB via NODE_OPTIONS;
+  // host containers have ~2GB — flag only when RSS is genuinely pressured, not V8 heap fill.
+  const rssLimitMB = Number(process.env.HEALTH_RSS_LIMIT_MB) || 900;
   const rssMB = usage.rss / 1024 / 1024;
   const status = rssMB > rssLimitMB ? 'unhealthy' : 'healthy';
 
@@ -383,7 +384,8 @@ function checkMemoryUsage(): HealthCheckResult {
       heapTotal: `${Math.round(totalMem / 1024 / 1024)}MB`,
       usagePercentage: `${((usedMem / totalMem) * 100).toFixed(1)}%`,
       external: `${Math.round(usage.external / 1024 / 1024)}MB`,
-      rss: `${Math.round(usage.rss / 1024 / 1024)}MB`
+      rss: `${Math.round(usage.rss / 1024 / 1024)}MB`,
+      rssLimitMB,
     },
     timestamp: new Date().toISOString()
   };
