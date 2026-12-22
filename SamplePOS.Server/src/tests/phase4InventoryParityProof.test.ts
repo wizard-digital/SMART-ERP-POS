@@ -23,10 +23,12 @@ describe('Phase 4 warehouse adjustment parity', () => {
   it('M01: multistore DAMAGE quarantine is internal transfer + audit movement (no GL handler)', () => {
     const adj = src('src/modules/inventory/warehouse/warehouseAdjustmentService.ts');
     const body = fnBody(adj, 'adjustAtStore');
-    const damageBlock = body.slice(
-      body.indexOf("params.reason === 'DAMAGE'"),
-      body.indexOf('await warehouseInventoryRepository.adjustSellableQuantity'),
-    );
+    const start = body.indexOf("params.reason === 'DAMAGE'");
+    const end = body.indexOf("params.reason === 'EXPIRY'");
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const damageBlock = body.slice(start, end);
+    expect(damageBlock).toContain('postsGl: false');
     expect(damageBlock).toContain('moveLotQuantityBetweenStores');
     expect(damageBlock).toContain('recordMovement');
     expect(damageBlock).toContain('internal quarantine transfer');

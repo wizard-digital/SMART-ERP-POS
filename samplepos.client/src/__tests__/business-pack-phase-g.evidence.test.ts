@@ -107,14 +107,20 @@ describe('EVIDENCE — Business pack Phase G', () => {
     }
     let allowed = true;
     try {
-      assertBusinessPackAllowedForPlan('INVENTORY_DISTRIBUTION', PLAN_LIMITS.STARTER.features);
+      assertBusinessPackAllowedForPlan('INVENTORY_DISTRIBUTION', PLAN_LIMITS.PROFESSIONAL.features);
     } catch {
       allowed = false;
     }
+    let starterBlocked = false;
+    try {
+      assertBusinessPackAllowedForPlan('INVENTORY_DISTRIBUTION', PLAN_LIMITS.STARTER.features);
+    } catch {
+      starterBlocked = true;
+    }
     gate(
       'PLAN_GATE',
-      blocked && allowed,
-      'Distribution blocked on FREE; allowed when plan has inventory',
+      blocked && starterBlocked && allowed,
+      'Distribution blocked on FREE/STARTER; allowed on PROFESSIONAL (inventory+distribution+suppliers)',
     );
   });
 

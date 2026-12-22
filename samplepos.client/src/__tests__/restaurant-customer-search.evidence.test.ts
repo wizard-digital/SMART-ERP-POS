@@ -43,10 +43,12 @@ describe('order/restaurant complete sale receipt print', () => {
       resolve(here, '../pages/orders/OrderPaymentPage.tsx'),
       'utf8',
     );
-    expect(page).toContain("import { printReceipt } from '../../lib/print'");
     expect(page).toContain('buildReceiptDataFromCheckout');
     expect(page).toContain('fetchInvoiceSettingsForReceipt');
-    expect(page).toContain('printReceipt(');
+    expect(page).toContain('await printRestaurantSettlementReceipt(');
+    expect(page).toContain("{ preferSettingsPrinter: returnToPath !== '/restaurant' }");
     expect(page).toContain('Sale completed — receipt print failed');
+    const helper = readFileSync(resolve(here, '../lib/restaurantSettlementReceipt.ts'), 'utf8');
+    expect(helper).toMatch(/await printReceipt\(presented, options\)/);
   });
 });

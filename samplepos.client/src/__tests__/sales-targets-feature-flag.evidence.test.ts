@@ -23,6 +23,10 @@ function read(rel: string): string {
 describe('EVIDENCE — Sales Targets tenant feature flag', () => {
   const sql = read('shared/sql/632_sales_targets_enabled.sql');
   const settingsTab = read('samplepos.client/src/pages/settings/tabs/SystemSettingsTab.tsx');
+  const capabilitiesPanel = read(
+    'samplepos.client/src/components/settings/TenantCapabilitiesSettingsPanel.tsx',
+  );
+  const capabilityCatalog = read('shared/capabilities/tenantCapabilityCatalog.ts');
   const layout = read('samplepos.client/src/components/Layout.tsx');
   const strip = read('samplepos.client/src/components/sales/SalesTargetProgressStrip.tsx');
   const app = read('samplepos.client/src/App.tsx');
@@ -37,10 +41,12 @@ describe('EVIDENCE — Sales Targets tenant feature flag', () => {
     );
     gate(
       'SETTINGS_TOGGLE',
-      settingsTab.includes('id="salesTargetsEnabled"') &&
-        settingsTab.includes('data-sales-targets-enabled-toggle') &&
-        settingsTab.includes('onSave({ salesTargetsEnabled: e.target.checked })'),
-      'System Settings has Enable Sales Targets checkbox that saves immediately',
+      settingsTab.includes('TenantCapabilitiesSettingsPanel') &&
+        capabilitiesPanel.includes("def.id === 'sales_targets'") &&
+        capabilitiesPanel.includes('data-sales-targets-enabled-toggle') &&
+        capabilityCatalog.includes("settingsKey: 'salesTargetsEnabled'") &&
+        capabilityCatalog.includes("id: 'sales_targets'"),
+      'Sales Targets toggle is catalog SSOT → TenantCapabilitiesSettingsPanel → salesTargetsEnabled',
     );
     gate(
       'SETTINGS_INVALIDATE',

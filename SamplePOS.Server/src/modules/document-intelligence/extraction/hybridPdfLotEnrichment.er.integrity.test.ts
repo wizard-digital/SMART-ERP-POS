@@ -105,13 +105,10 @@ describe('hybrid PDF lot enrichment — er.pdf Pharmacure', () => {
     expect(lotOf(merged[0])?.expiryDate).not.toBe(lotOf(merged[1])?.expiryDate);
   });
 
-  it(
+  // Missing fixture is reported as skipped, never as a pass.
+  (existsSync(erPdf) ? it : it.skip)(
     'extracts Artefan / Ecorin / Bisoprolol / Rosuvastatin batch+mfg+expiry from er.pdf via hybrid OCR',
     async () => {
-      if (!existsSync(erPdf)) {
-        console.warn('er.pdf fixture missing — skip live hybrid OCR');
-        return;
-      }
       const buffer = readFileSync(erPdf);
       const result = await pdfEmbeddedTextProvider.extract({
         buffer,
@@ -161,6 +158,52 @@ describe('hybrid PDF lot enrichment — er.pdf Pharmacure', () => {
       // No duplicate batches on Artefan
       expect((artefan?.proposedLots ?? []).filter((p) => p.batchNumber).length).toBeLessThanOrEqual(1);
 
+      // Whole invoice: 83 printed lines (3 recovered from page OCR where the text layer missed them),
+      // each with exactly its own batch and a real expiry. Stener and Flucamox print no Mfg line.
+      expect(result.lines).toHaveLength(83);
+      // Line identity: one unique positive number per line (matching / draft PO / GR key on it).
+      const lineNumbers = result.lines.map((l) => l.sourceLineNumber);
+      expect(lineNumbers.every((n) => Number.isInteger(n) && n > 0)).toBe(true);
+      expect(new Set(lineNumbers).size).toBe(83);
+      const noMfgPrinted = /stener 300mg|flucamox caps/i;
+      const batchOwner = new Map<string, string>();
+      for (const line of result.lines) {
+        const label = String(line.description);
+        const lots = line.proposedLots ?? [];
+        expect({ label, lots: lots.length }).toEqual({ label, lots: 1 });
+        const lot = lots[0];
+        if (line.supplierProductCode) {
+          expect({ label, batch: lot.batchNumber?.toLowerCase() }).toEqual({
+            label,
+            batch: line.supplierProductCode.toLowerCase(),
+          });
+        }
+        expect({ label, expiry: /^\d{4}-\d{2}-\d{2}$/.test(lot.expiryDate ?? '') }).toEqual({ label, expiry: true });
+        expect({ label, mfg: Boolean(lot.manufacturingDate) }).toEqual({ label, mfg: !noMfgPrinted.test(label) });
+        if (lot.manufacturingDate) expect({ label, order: lot.expiryDate! > lot.manufacturingDate }).toEqual({ label, order: true });
+        expect({ label, lotQty: lot.quantity }).toEqual({ label, lotQty: line.quantity });
+        expect({ label, money: Math.abs(line.quantity! * line.unitPrice! - line.lineTotal!) < 0.01 }).toEqual({
+          label,
+          money: true,
+        });
+        const key = String(lot.batchNumber).toLowerCase();
+        expect({ batch: key, alsoOn: batchOwner.get(key) }).toEqual({ batch: key, alsoOn: undefined });
+        batchOwner.set(key, label);
+      }
+      const recovered = (re: RegExp) => {
+        const line = findLine(result.lines, re);
+        const lot = lotOf(line);
+        return [line?.sourceLineNumber, line?.quantity, line?.unitPrice, line?.lineTotal, lot?.batchNumber, lot?.manufacturingDate, lot?.expiryDate];
+      };
+      // Recovered rows take the next free numbers after the text layer's 1..80.
+      expect(recovered(/myo .*chiro/i)).toEqual([81, 1, 140000, 140000, '26051234', '2026-11-25', '2029-05-31']);
+      expect(recovered(/artesunate 60mg/i)).toEqual([82, 25, 3000, 75000, '0cd066', '2026-11-25', '2028-03-31']);
+      expect(recovered(/artesunate 30mg/i)).toEqual([83, 30, 3000, 90000, 'Ip25197', '2026-11-25', '2028-07-31']);
+      expect(lotOf(findLine(result.lines, /ablept 300mg/i))?.batchNumber).toBe('Gcdh0061');
+      expect(lotOf(findLine(result.lines, /manix caps/i))?.batchNumber).toBe('Wtl5013');
+      expect(lotOf(findLine(result.lines, /p-alaxin/i))?.expiryDate).toBe('2029-03-31');
+      expect(lotOf(findLine(result.lines, /maxcal tabs/i))?.manufacturingDate).toBe('2026-11-25');
+
       writeFileSync(
         outJson,
         JSON.stringify(
@@ -180,7 +223,7 @@ describe('hybrid PDF lot enrichment — er.pdf Pharmacure', () => {
         ),
       );
     },
-    600_000,
+    1_800_000,
   );
 
   it('applyProposedLotsToLines parses OCR-style Batch/Mfg/Expiry under product', () => {

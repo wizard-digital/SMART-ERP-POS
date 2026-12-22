@@ -235,7 +235,9 @@ describe('Tenant plan resilience (no false FREE plan lockouts)', () => {
     // Auto recovery triggers in TenantContext
     expect(ctxSrc).toContain("window.addEventListener('online'");
     expect(ctxSrc).toContain("window.addEventListener('auth-changed'");
-    expect(ctxSrc).toContain("document.addEventListener('visibilitychange'");
+    // Tab resume via the single visibility SSOT (session resume coordinator).
+    expect(ctxSrc).toContain("registerSessionResume(handleResume, { phase: 'after' })");
+    expect(ctxSrc).not.toContain("document.addEventListener('visibilitychange'");
     expect(ctxSrc).toContain('RETRY_DELAYS_MS');
 
     // Service Worker caches /api/tenant/config for offline PWA boots

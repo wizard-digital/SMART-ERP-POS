@@ -4,6 +4,7 @@ import {
   kotLineMergeKey,
   kotLineNotesMergeKey,
 } from '../../../shared/utils/consolidateKotLines';
+import { buildKotThermalTicket } from '../../../shared/printing/buildKotTicket';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -57,7 +58,22 @@ describe('KOT line consolidation (Samba/Toast kitchen qty)', () => {
       resolve(here, '../../../SamplePOS.Server/src/modules/restaurant/restaurantService.ts'),
       'utf8',
     );
-    expect(print).toContain('consolidateKotLines');
+    expect(print).toContain('buildKotThermalTicket');
+    const ticket = buildKotThermalTicket({
+      kotNumber: 'KOT-1',
+      station: 'KITCHEN',
+      tableLabel: 'T1',
+      firedAt: 'now',
+      items: [
+        { productName: 'Burger', quantity: 1 },
+        { productName: 'Burger', quantity: 2 },
+        { productName: 'Fries', quantity: 1 },
+      ],
+    });
+    expect(ticket.items.map((i) => [i.name, i.quantity])).toEqual([
+      ['Burger', 3],
+      ['Fries', 1],
+    ]);
     expect(offline).toContain('consolidateKotLines');
     expect(service).toContain('consolidateKotLines');
     expect(service).toContain('toConsolidatedKotItems');

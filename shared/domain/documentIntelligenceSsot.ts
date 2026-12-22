@@ -11,13 +11,16 @@
  * - send PO to supplier, finalizeGR, create AP/supplier bills, post inventory, or journals
  * - write cross_tenant_product_mappings / call matchImportLine (SPTX)
  *
- * COMMITTED is reserved for an authoritative business commit (future AP / post-finalize
- * association). Draft PO/GR preparation leaves status at READY_FOR_ADAPTER.
+ * COMMITTED is reserved for an authoritative business commit: it is set only once the linked
+ * goods receipt is finalized (goods received). Draft PO/GR preparation leaves status at
+ * READY_FOR_ADAPTER. A COMMITTED upload — and any other upload of the same file or the same
+ * supplier invoice — can never prepare a PO or GR again.
  *
  * Physical originals remain DocumentService `documents` with entity_type DOC_INTELLIGENCE
  * until a later increment associates them after that commit.
  */
 import type { DocIntelligenceMatchingState } from './documentIntelligenceMatchingSsot.js';
+import type { DocIntDuplicateMatch, DocIntLifecycleState } from './documentIntelligenceLifecycleSsot.js';
 export type { DocIntelligenceMatchingState } from './documentIntelligenceMatchingSsot.js';
 
 export const DOC_INTELLIGENCE_ENTITY_TYPE = 'DOC_INTELLIGENCE' as const;
@@ -32,7 +35,7 @@ export const DOC_INTELLIGENCE_METADATA_KEY = 'docIntelligence' as const;
  * - READY_FOR_EXTRACTION → QUEUED
  * - EXTRACTING → PROCESSING
  * - REVIEWED → READY_FOR_ADAPTER (human review complete; draft PO/GR adapters may run)
- * - COMMITTED → set only after authoritative business commit (not by draft PO/GR)
+ * - COMMITTED → set only when the linked goods receipt is finalized (not by draft PO/GR)
  */
 export const DOC_INTELLIGENCE_STATUSES = [
   'UPLOADED',
@@ -78,7 +81,7 @@ const ALLOWED_TRANSITIONS: Record<DocIntelligenceStatus, readonly DocIntelligenc
   EXTRACTED: ['NEEDS_REVIEW', 'READY_FOR_ADAPTER', 'CANCELLED', 'PROCESSING'],
   NEEDS_REVIEW: ['EXTRACTED', 'NEEDS_REVIEW', 'READY_FOR_ADAPTER', 'CANCELLED', 'PROCESSING'],
   READY_FOR_ADAPTER: ['NEEDS_REVIEW', 'COMMITTED', 'CANCELLED', 'PROCESSING'],
-  COMMITTED: [], // terminal after authoritative business commit
+  COMMITTED: [], // terminal: goods received on the linked GR
   FAILED: ['QUEUED', 'PROCESSING', 'CANCELLED'],
   CANCELLED: [],
 };
@@ -170,6 +173,8 @@ export const DOC_LOT_FLAGS = [
   'MISSING_BATCH',
   'MISSING_EXPIRY',
   'ASSOCIATION_AMBIGUOUS',
+  /** Several lots on one line whose quantities are missing or do not add up to the line quantity. */
+  'QUANTITY_UNCONFIRMED',
 ] as const;
 export type DocLotFlag = (typeof DOC_LOT_FLAGS)[number];
 
@@ -304,6 +309,58 @@ export interface DocIntelligenceDuplicateHint {
   note: string;
 }
 
+export interface DocIntelligenceReuseBlock {
+  otherDocumentId: string;
+  otherFilename: string | null;
+  match: 'SAME_FILE' | 'SAME_INVOICE' | 'PROBABLE_INVOICE';
+  /** True when goods were already received on the other upload. */
+  otherReceived: boolean;
+  purchaseOrderNumber: string | null;
+  goodsReceiptNumber: string | null;
+  /** PROBABLE_INVOICE only: fields that differ (e.g. total, date). */
+  differences?: string[];
+}
+
+/** An administrator confirmed this upload is NOT the probable duplicate named here. */
+export interface DocIntelligenceDuplicateOverride {
+  otherDocumentId: string;
+  at: string;
+  by: string;
+  reason: string;
+}
+
+/**
+ * SSOT: an upload is "used" once it has a PO/GR, or goods were received (COMMITTED).
+ * A cancelled upload never had a PO/GR (cancel is blocked once linked), so it is not used.
+ */
+export function docIntDocumentInUse(
+  other: Pick<DocIntelligenceState, 'status' | 'linkedBusiness'> | null | undefined,
+): boolean {
+  if (!other) return false;
+  if (other.status === 'COMMITTED') return true;
+  if (other.status === 'CANCELLED') return false;
+  return Boolean(other.linkedBusiness?.purchaseOrderId || other.linkedBusiness?.goodsReceiptId);
+}
+
+export function docIntReuseBlockMessage(block: DocIntelligenceReuseBlock): string {
+  if (block.match === 'PROBABLE_INVOICE') {
+    const used = block.otherReceived
+      ? `goods were already received${block.goodsReceiptNumber ? ` on ${block.goodsReceiptNumber}` : ''}`
+      : `it is already on ${block.goodsReceiptNumber ? `goods receipt ${block.goodsReceiptNumber}` : `purchase order ${block.purchaseOrderNumber ?? ''}`.trim()}`;
+    const from = block.otherFilename ? ` "${block.otherFilename}"` : '';
+    const diff = block.differences?.length ? ` (differs: ${block.differences.join(', ')})` : '';
+    return `This is probably the same invoice as upload${from}${diff} — ${used}. An administrator must confirm it is a different invoice before it can be used.`;
+  }
+  const what = block.match === 'SAME_FILE' ? 'This same file' : 'This supplier invoice';
+  const where = block.otherReceived
+    ? `goods were already received${block.goodsReceiptNumber ? ` on ${block.goodsReceiptNumber}` : ''}`
+    : block.goodsReceiptNumber
+      ? `it is already on goods receipt ${block.goodsReceiptNumber}`
+      : `it is already on purchase order ${block.purchaseOrderNumber ?? ''}`.trim();
+  const from = block.otherFilename ? ` (upload "${block.otherFilename}")` : '';
+  return `${what} was already used${from} — ${where}. It cannot be used again; cancel this upload.`;
+}
+
 export interface DocIntelligenceState {
   version: 1;
   status: DocIntelligenceStatus;
@@ -333,7 +390,19 @@ export interface DocIntelligenceState {
     preparedBy?: string | null;
     grPreparedAt?: string | null;
     grPreparedBy?: string | null;
+    /** Set when the linked goods receipt is finalized — the document is then COMMITTED. */
+    goodsReceivedAt?: string | null;
   } | null;
+  /**
+   * Another upload of the same file / same supplier invoice is already in use (PO, GR) or
+   * received. This upload can never prepare a PO or GR — it may only be cancelled.
+   */
+  reuseBlock?: DocIntelligenceReuseBlock | null;
+  /** Live duplicate matches across all lifecycle stages (active, cancelled, archived, purged). */
+  duplicateMatches?: DocIntDuplicateMatch[];
+  duplicateOverride?: DocIntelligenceDuplicateOverride | null;
+  /** Cancellation, archive, legal hold, retention and purge records (stage is derived). */
+  lifecycle?: DocIntLifecycleState | null;
   failureReason?: string | null;
   jobId?: string | null;
   statusHistory: Array<{

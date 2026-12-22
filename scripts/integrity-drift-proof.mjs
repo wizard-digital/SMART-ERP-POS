@@ -28,7 +28,7 @@ function resolveDatabaseUrl() {
   const tenantDb = TENANT_DB[tenantKey] || tenantKey;
   const base = process.env.DATABASE_URL;
   if (base) return base.replace(/\/([^/?]+)(\?.*)?$/, `/${tenantDb}$2`);
-  return `postgresql://postgres:55b9bed51c599b26e7115ab126a974e8@postgres:5432/${tenantDb}`;
+  return `postgresql://postgres:${process.env.PROD_PG_PASSWORD ?? process.env.DB_PASSWORD}@postgres:5432/${tenantDb}`;
 }
 
 function fmt(n) {

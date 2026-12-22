@@ -24,6 +24,10 @@ import {
   annotateProposedLot,
   detectedLotSignals,
   emptyProposedLot,
+  normalizeLineProposedLots,
+  normalizeProposedLots,
+  proposedLotQuantityAllocation,
+  uniqueSourceLineNumbers,
 } from '../../../../../shared/domain/documentIntelligenceLotSsot.js';
 import { localOcr } from './ocr/localOcr.js';
 import { recognizeImageBestEffort } from './ocr/recognizeImageBest.js';
@@ -120,63 +124,31 @@ function mergeLotOntoLine(
   donor: DocIntelligenceExtractedLine,
   asOf: string,
 ): DocIntelligenceExtractedLine {
-  const existing = [...(line.proposedLots ?? [])];
-  const incoming = [...(donor.proposedLots ?? [])];
+  const incoming = donor.proposedLots ?? [];
   if (!incoming.length) return line;
-
-  const merged = [...existing];
-  for (const lot of incoming) {
-    const batch = (lot.batchNumber || '').trim().toLowerCase();
-    const dupIdx = merged.findIndex(
-      (p) => batch && (p.batchNumber || '').trim().toLowerCase() === batch,
-    );
-    if (dupIdx >= 0) {
-      const prev = merged[dupIdx];
-      merged[dupIdx] = annotateProposedLot(
-        materializeProposedLotDates(
-          {
-            ...prev,
-            batchNumber: prev.batchNumber ?? lot.batchNumber,
-            originalExpiryText: prev.originalExpiryText ?? lot.originalExpiryText,
-            originalMfgText: prev.originalMfgText ?? lot.originalMfgText,
-            expiryDate: prev.expiryDate ?? lot.expiryDate,
-            manufacturingDate: prev.manufacturingDate ?? lot.manufacturingDate,
-            expiryPrecision:
-              prev.expiryPrecision !== 'UNKNOWN' ? prev.expiryPrecision : lot.expiryPrecision,
-            quantity: prev.quantity ?? lot.quantity ?? line.quantity ?? null,
-            uom: prev.uom ?? lot.uom ?? line.uom ?? null,
-            sourcePage: prev.sourcePage ?? lot.sourcePage,
-            fieldConfidence: Math.max(prev.fieldConfidence ?? 0, lot.fieldConfidence ?? 0),
-            reviewStatus: prev.reviewStatus === 'EXTRACTED' ? prev.reviewStatus : lot.reviewStatus,
-            flags: [...new Set([...prev.flags, ...lot.flags])],
-          },
-          true,
-        ),
-        asOf,
-      );
-    } else if (detectedLotSignals(lot).detected) {
-      merged.push(
+  // Identity/dedupe/quantity rules live in the shared normalizer — existing lots win field ties.
+  // Donor lot quantities are trusted only when they split exactly this line's quantity.
+  const donorQtyTrusted =
+    incoming.length > 1 && proposedLotQuantityAllocation(line.quantity, incoming).reason === 'BALANCED';
+  const merged = normalizeProposedLots(
+    [
+      ...(line.proposedLots ?? []),
+      ...incoming.map((lot) =>
         annotateProposedLot(
-          materializeProposedLotDates(
-            {
-              ...lot,
-              quantity: lot.quantity ?? line.quantity ?? null,
-              uom: lot.uom ?? line.uom ?? null,
-            },
-            true,
-          ),
+          materializeProposedLotDates({ ...lot, quantity: donorQtyTrusted ? lot.quantity : null }, true),
           asOf,
         ),
-      );
-    }
-  }
+      ),
+    ],
+    line,
+  );
 
   // Prefer donor description only when embedded description is empty.
   return {
     ...line,
     description: line.description || donor.description,
     // Keep commercial fields from embedded extract (qty/price) — do not overwrite with OCR noise.
-    proposedLots: merged.filter((l) => detectedLotSignals(l).detected),
+    proposedLots: merged,
   };
 }
 
@@ -234,12 +206,14 @@ export function associateOcrLotsToProductLines(
     // Skip if description already present.
     const dup = out.some((l) => descMatchScore(l.description || '', o.description || '') >= 80);
     if (dup) continue;
-    out.push({
-      ...o,
-      proposedLots: (o.proposedLots ?? []).map((p) =>
-        annotateProposedLot(materializeProposedLotDates(p, true), asOf),
-      ),
-    });
+    out.push(
+      normalizeLineProposedLots({
+        ...o,
+        proposedLots: (o.proposedLots ?? []).map((p) =>
+          annotateProposedLot(materializeProposedLotDates(p, true), asOf),
+        ),
+      }),
+    );
   }
 
   return out;
@@ -399,14 +373,15 @@ function applyLotTextToLines(
       const key = normalizeDesc(ol.description || '').slice(0, 40);
       const emb = byDesc.get(key);
       if (!emb) {
-        return {
+        return normalizeLineProposedLots({
           ...ol,
           proposedLots:
             loted.lines.find(
               (x) => x === ol || descMatchScore(x.description || '', ol.description || '') >= 70,
             )?.proposedLots ?? ol.proposedLots,
-        };
+        });
       }
+      // Base = embedded line's already-associated lots; OCR row is the donor (never self-merge).
       return mergeLotOntoLine(
         {
           ...ol,
@@ -415,6 +390,7 @@ function applyLotTextToLines(
           quantity: emb.quantity ?? ol.quantity,
           uom: emb.uom ?? ol.uom,
           supplierProductCode: emb.supplierProductCode ?? ol.supplierProductCode,
+          proposedLots: emb.proposedLots,
         },
         ol,
         asOf,
@@ -427,7 +403,8 @@ function applyLotTextToLines(
       `Kept ${merged.length} product lines; secondary OCR table had only ${ocrFields.lines.length} row(s).`,
     );
   }
-  return merged;
+  // OCR-only rows carry the printed SL, which can collide with the text layer's sequential numbers.
+  return uniqueSourceLineNumbers(merged.map((l) => normalizeLineProposedLots(l))).lines;
 }
 
 export async function enrichPdfLinesWithPageOcr(args: {

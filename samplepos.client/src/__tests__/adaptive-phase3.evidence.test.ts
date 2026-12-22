@@ -33,8 +33,15 @@ describe('adaptive pilots (Phase 3)', () => {
     expect(src).toContain('SupplierNotesAdaptiveGrid');
     expect(src).toContain('AdaptiveDialog');
     expect(src).toContain('AdaptiveFormLayout');
-    expect(src).toContain('Create & Post to GL');
-    expect(src).toContain('Apply to Open Bills');
+    // CN/DN creation is owned by AdjustCustomerInvoiceModal; Apply lives in the adaptive grid.
+    expect(src).toContain('AdjustCustomerInvoiceModal');
+    expect(src).toMatch(/onApplyFifo=\{handleApplyFIFO\}/);
+    const grids = readFileSync(
+      resolve(here, '../components/accounting/CreditDebitNotesAdaptiveGrids.tsx'),
+      'utf8',
+    );
+    expect(grids).toMatch(/onClick=\{\(\) => onApplyFifo\(note\.id\)\}/);
+    expect(grids).toContain('Apply to Open Bills');
   });
 
   it('POS DiscountDialog uses AdaptiveDialog; POSModal keeps DialogPortal', () => {

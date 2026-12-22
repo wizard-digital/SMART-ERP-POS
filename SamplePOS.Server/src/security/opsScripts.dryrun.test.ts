@@ -47,7 +47,8 @@ const MUTATING = [
 function runScript(script: string, args: string[], env: Record<string, string> = {}) {
   writeFileSync(log, '');
   const r = spawnSync(BASH!, [join(OPS, script).replace(/\\/g, '/'), ...args], {
-    cwd: ROOT, encoding: 'utf8', timeout: 60000,
+    // bash + fake binaries on Windows can exceed 60s when the full suite saturates the CPU
+    cwd: ROOT, encoding: 'utf8', timeout: 180000,
     env: {
       ...process.env, PATH: `${bin};${process.env.PATH}`, FAKE_LOG: log, FAKE_HOST: FAKE, FAKE_VOL: vol.replace(/\\/g, '/'),
       OPS_COMPOSE: composeFile.replace(/\\/g, '/'), OPS_LOCKDOWN_SCRIPT: lockdownFile.replace(/\\/g, '/'), OPS_DEPLOY: composeFile.replace(/\\/g, '/'), OPS_ENVF: join(work, 'env').replace(/\\/g, '/'),

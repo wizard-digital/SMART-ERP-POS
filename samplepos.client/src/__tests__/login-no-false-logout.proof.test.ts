@@ -67,12 +67,17 @@ describe('PROOF login must not false-logout', () => {
     const loginIdx = auth.indexOf('const login = async');
     expect(loginIdx).toBeGreaterThan(-1);
     const loginFn = auth.slice(loginIdx, loginIdx + 2200);
-    expect(loginFn).toMatch(/markLoginGrace\(\)/);
-    expect(loginFn).toMatch(/clearActorLock\(\)/);
-    expect(loginFn.indexOf('markLoginGrace()')).toBeLessThan(loginFn.indexOf('storeTokens'));
-    expect(loginFn.indexOf('markLoginGrace()')).toBeLessThan(loginFn.indexOf("setItem('auth_token'"));
-    expect(loginFn.indexOf('clearActorLock()')).toBeLessThan(loginFn.indexOf('fetchPermissionKeys'));
-    expect(loginFn.indexOf('markLoginGrace()')).toBeLessThan(loginFn.indexOf('markBrowserSessionAlive()'));
+    const at = (needle: string) => {
+      const i = loginFn.indexOf(needle);
+      expect({ needle, found: i > -1 }).toEqual({ needle, found: true });
+      return i;
+    };
+    const grace = at('markLoginGrace()');
+    expect(grace).toBeLessThan(at('storeTokens'));
+    expect(grace).toBeLessThan(at("persistAuthStorage('auth_token'"));
+    expect(at('clearActorLock()')).toBeLessThan(at('fetchPermissionKeys'));
+    expect(grace).toBeLessThan(at('markBrowserSessionAlive()'));
+    expect(loginFn).not.toMatch(/localStorage\.setItem\(\s*['"]auth_token['"]/);
   });
 
   it('L2b grace is durable in localStorage (cross-tab PC peers)', () => {

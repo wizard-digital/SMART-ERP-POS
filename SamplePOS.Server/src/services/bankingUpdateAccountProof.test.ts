@@ -54,6 +54,43 @@ function qResult(rows: unknown[]): QueryResult {
   return { rows, rowCount: rows.length, command: '', oid: 0, fields: [] } as QueryResult;
 }
 
+type GlRow = {
+  Id: string;
+  AccountCode: string;
+  AccountName: string;
+  AccountType: string;
+  IsPostingAccount: boolean;
+  SystemAccountTag: string | null;
+};
+
+const BANK_GL: GlRow = {
+  Id: GL_ID,
+  AccountCode: '1030',
+  AccountName: 'Cash at Bank — Proof',
+  AccountType: 'ASSET',
+  IsPostingAccount: true,
+  SystemAccountTag: 'BANK',
+};
+
+/** Answer client queries by SQL shape, so extra guard/heal queries cannot shift the fixtures. */
+function routeClientQueries(opts: { bankRow: Record<string, unknown>; gls: GlRow[]; clash?: unknown[] }) {
+  mockClientQuery.mockImplementation(async (...args: unknown[]) => {
+    const sql = String(args[0]);
+    const params = Array.isArray(args[1]) ? (args[1] as unknown[]) : [];
+    if (sql.includes('SELECT * FROM bank_accounts WHERE id = $1')) return qResult([opts.bankRow]);
+    if (sql.includes('FROM bank_accounts') && sql.includes('gl_account_id = $1')) return qResult(opts.clash ?? []);
+    if (sql.includes('FROM accounts') && sql.includes('"Id" = $1')) {
+      return qResult(opts.gls.filter((g) => g.Id === params[0]));
+    }
+    if (sql.includes(`"SystemAccountTag" = 'OPENING_BALANCE_EQUITY'`)) return qResult([{ AccountCode: '3050' }]);
+    if (sql.includes('next_num')) return qResult([{ next_num: 9 }]);
+    return qResult([]);
+  });
+}
+
+const sqlCalls = (fragment: string) =>
+  mockClientQuery.mock.calls.filter((c) => typeof c[0] === 'string' && String(c[0]).includes(fragment));
+
 function existingBankRow(overrides: Record<string, unknown> = {}) {
   return {
     id: BANK_ID,
@@ -148,19 +185,13 @@ describe('Bank Account UPDATE (BankingService.updateAccount)', () => {
   });
 
   it('rejects changing GL to non-ASSET (Sales Revenue)', async () => {
-    mockClientQuery
-      .mockResolvedValueOnce(qResult([existingBankRow()]))
-      .mockResolvedValueOnce(
-        qResult([
-          {
-            Id: GL_ASSET_2,
-            AccountCode: '4000',
-            AccountName: 'Sales Revenue',
-            AccountType: 'REVENUE',
-            IsPostingAccount: true,
-          },
-        ]),
-      );
+    routeClientQueries({
+      bankRow: existingBankRow(),
+      gls: [
+        BANK_GL,
+        { Id: GL_ASSET_2, AccountCode: '4000', AccountName: 'Sales Revenue', AccountType: 'REVENUE', IsPostingAccount: true, SystemAccountTag: null },
+      ],
+    });
 
     await expect(
       BankingService.updateAccount(
@@ -170,19 +201,27 @@ describe('Bank Account UPDATE (BankingService.updateAccount)', () => {
         mockPool,
       ),
     ).rejects.toThrow(/not ASSET/);
+    expect(sqlCalls('UPDATE bank_accounts SET')).toHaveLength(0);
+    expect(sqlCalls('UPDATE accounts')).toHaveLength(0);
+    expect(mockCreateJournalEntry).not.toHaveBeenCalled();
+  });
+
+  it('rejects a GL already linked to another active bank account', async () => {
+    routeClientQueries({
+      bankRow: existingBankRow(),
+      gls: [BANK_GL],
+      clash: [{ id: 'other-bank', name: 'Stanbic Ops' }],
+    });
+
+    await expect(
+      BankingService.updateAccount(BANK_ID, { glAccountId: GL_ASSET_2 }, USER_ID, mockPool),
+    ).rejects.toThrow('GL Account is already used by bank account "Stanbic Ops".');
+    expect(sqlCalls('UPDATE bank_accounts SET')).toHaveLength(0);
   });
 
   it('corrects wrong opening balance by posting delta JE (BANK_OPENING_ADJ)', async () => {
     // Stored OB 120020 → correct to 100000 → delta -20020
-    mockClientQuery
-      .mockResolvedValueOnce(qResult([existingBankRow({ opening_balance: '120020' })]))
-      .mockResolvedValueOnce(qResult([{ AccountCode: '1030' }])) // resolve GL code
-      .mockResolvedValueOnce(qResult([{ AccountCode: '3050' }])) // OBE
-      .mockResolvedValueOnce(qResult([])) // advisory lock BTX
-      .mockResolvedValueOnce(qResult([{ next_num: 9 }])) // BTX number
-      .mockResolvedValueOnce(qResult([])) // insert bank_transactions
-      .mockResolvedValueOnce(qResult([])) // UPDATE bank_accounts
-      .mockResolvedValueOnce(qResult([])); // audit
+    routeClientQueries({ bankRow: existingBankRow({ opening_balance: '120020' }), gls: [BANK_GL] });
 
     mockPoolQuery.mockResolvedValueOnce(
       qResult([refreshedAccountRow({ opening_balance: '100000', current_balance: '100000' })]),
@@ -210,6 +249,13 @@ describe('Bank Account UPDATE (BankingService.updateAccount)', () => {
       expect.objectContaining({ accountCode: '1030', debitAmount: 0, creditAmount: 20_020 }),
       expect.objectContaining({ accountCode: '3050', debitAmount: 20_020, creditAmount: 0 }),
     ]);
+    // Bank register mirrors the GL delta; stored opening becomes the corrected value.
+    const btx = sqlCalls('INSERT INTO bank_transactions');
+    expect(btx).toHaveLength(1);
+    expect(btx[0]![1]).toEqual(expect.arrayContaining(['WITHDRAWAL', 20_020, 'gl-corr-1']));
+    const update = sqlCalls('UPDATE bank_accounts SET');
+    expect(update).toHaveLength(1);
+    expect(update[0]![1]).toEqual(expect.arrayContaining([100_000]));
   });
 
   it('does not post JE when opening balance unchanged', async () => {

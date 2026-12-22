@@ -120,8 +120,14 @@ describe('PROOF: Inventory × Supplier inconsistency audit', () => {
 
     it('H09: warehouseSupplierReturnDeductionService deducts per-store inventory_balances', () => {
       const svc = src('src/modules/inventory/warehouse/warehouseSupplierReturnDeductionService.ts');
-      expect(svc).toContain('inventory_balances');
-      expect(svc).toMatch(/Insufficient warehouse stock for return/);
+      expect(svc).toMatch(/lotService\.consumeLot\(client, \{[\s\S]{0,200}specificLotId: params\.inventoryBatchId[\s\S]{0,120}deductAcrossAllStoreBalances: true/);
+      expect(svc).toMatch(/Insufficient on-hand batch quantity for return/);
+
+      const lot = src('src/modules/inventory-lot/lotService.ts');
+      expect(lot).toMatch(/crossStoreDeduct && layer\.lotId === input\.specificLotId\) \{\s*await deductBalancesAcrossStores\(/);
+      const fn = lot.slice(lot.indexOf('async function deductBalancesAcrossStores'));
+      expect(fn).toMatch(/FROM inventory_balances[\s\S]{0,120}FOR UPDATE/);
+      expect(fn).toMatch(/Insufficient warehouse stock for deduction/);
     });
   });
 
@@ -161,10 +167,12 @@ describe('PROOF: Inventory × Supplier inconsistency audit', () => {
     it('M01: multistore DAMAGE quarantine is internal transfer + audit movement (no GL handler)', () => {
       const adj = src('src/modules/inventory/warehouse/warehouseAdjustmentService.ts');
       const body = fnBody(adj, 'adjustAtStore');
-      const damageBlock = body.slice(
-        body.indexOf("params.reason === 'DAMAGE'"),
-        body.indexOf('await warehouseInventoryRepository.adjustSellableQuantity'),
-      );
+      const start = body.indexOf("params.reason === 'DAMAGE'");
+      const end = body.indexOf("params.reason === 'EXPIRY'");
+      expect(start).toBeGreaterThan(-1);
+      expect(end).toBeGreaterThan(start);
+      const damageBlock = body.slice(start, end);
+      expect(damageBlock).toContain('postsGl: false');
       expect(damageBlock).toContain('moveLotQuantityBetweenStores');
       expect(damageBlock).toContain('recordMovement');
       expect(damageBlock).toContain('internal quarantine transfer');

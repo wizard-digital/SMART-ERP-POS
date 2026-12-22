@@ -73,6 +73,9 @@ describe('Manual GR UX remediation — static proof', () => {
     const src = readSrc('components/InventoryLayout.tsx');
     expect(src).toContain('useNavOverflow');
     expect(src).toContain('PopoverContent');
-    expect(src).not.toContain('overflow-x-auto');
+    // overflow-x-auto is a narrow-phone scroll fallback; the More menu must stay portaled so it is never clipped.
+    expect(src).toMatch(/import \{[^}]*PopoverContent[^}]*\} from '\.\/ui\/popover'/);
+    const popover = readSrc('components/ui/popover.tsx');
+    expect(popover).toMatch(/<PopoverPrimitive\.Portal>[\s\S]*<PopoverPrimitive\.Content/);
   });
 });

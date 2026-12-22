@@ -31,8 +31,9 @@ function gate(
   expect({ id, ok, detail }).toEqual({ id, ok: true, detail });
 }
 
+// Character-window regexes below must not depend on core.autocrlf (CRLF checkouts are longer).
 function read(rel: string): string {
-  return readFileSync(path.join(repoRoot, rel), 'utf8');
+  return readFileSync(path.join(repoRoot, rel), 'utf8').replace(/\r\n/g, '\n');
 }
 
 describe('plan module full-surface integrity', () => {

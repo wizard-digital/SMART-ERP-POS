@@ -12,9 +12,23 @@ describe('InventoryAdjustments multistore parity', () => {
     'utf8',
   );
 
-  it('passes storeLocationId in manual adjust submit payload', () => {
-    expect(source).toMatch(
-      /handleSubmitAdjustment[\s\S]*?storeLocationId:\s*isMultistoreEnabled\s*\?\s*adjustmentStoreId/,
+  it('passes storeLocationId in manual adjust submit payload (page → resolver → drawer)', () => {
+    const openIdx = source.indexOf('const handleOpenAdjustModal');
+    expect(openIdx).toBeGreaterThan(-1);
+    const openBlock = source.slice(openIdx, openIdx + 1200);
+    expect(openBlock).toMatch(
+      /resolveAdjustInventoryTarget\(\{[\s\S]*?storeLocationId:\s*isMultistoreEnabled\s*\?\s*adjustmentStoreId/,
+    );
+
+    const drawer = readFileSync(
+      resolve(__dirname, '../components/inventory/AdjustInventoryDrawer.tsx'),
+      'utf8',
+    );
+    const resolverIdx = drawer.indexOf('export async function resolveAdjustInventoryTarget');
+    expect(resolverIdx).toBeGreaterThan(-1);
+    expect(drawer.slice(resolverIdx)).toMatch(/return \{[\s\S]*?storeLocationId,/);
+    expect(drawer).toMatch(
+      /BatchAdjustmentSchema\.parse\(\{[\s\S]*?storeLocationId:\s*target\.storeLocationId/,
     );
   });
 

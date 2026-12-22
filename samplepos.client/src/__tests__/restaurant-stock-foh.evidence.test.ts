@@ -4,6 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { buildCapabilityTogglePatch, getTenantCapability } from '@shared/capabilities';
 
 const root = resolve(__dirname, '../../..');
 const read = (rel: string) => readFileSync(resolve(root, rel), 'utf8');
@@ -22,7 +23,8 @@ describe('restaurant FOH stock policy evidence', () => {
     expect(sql).toMatch(/restaurant_allow_oversell/);
     expect(sql).toMatch(/647/);
     const ver = read('SamplePOS.Server/src/constants/schemaVersion.ts');
-    expect(ver).toMatch(/CURRENT_SCHEMA_VERSION = 647/);
+    const current = Number(/CURRENT_SCHEMA_VERSION = (\d+)/.exec(ver)?.[1]);
+    expect(current).toBeGreaterThanOrEqual(647);
   });
 
   it('menu list exposes remaining_quantity; service null', () => {
@@ -44,7 +46,24 @@ describe('restaurant FOH stock policy evidence', () => {
   it('settings toggle + enabled API expose allowOversell', () => {
     const tab = read('samplepos.client/src/pages/settings/tabs/SystemSettingsTab.tsx');
     expect(tab).toMatch(/restaurantAllowOversell/);
-    expect(tab).toMatch(/data-restaurant-allow-oversell-toggle/);
+    const panel = read('samplepos.client/src/components/settings/TenantCapabilitiesSettingsPanel.tsx');
+    expect(panel).toMatch(
+      /data-restaurant-allow-oversell-toggle=\{\s*def\.id === 'restaurant_allow_oversell'/,
+    );
+    expect(panel).toMatch(/buildCapabilityTogglePatch\([\s\S]*?onSave\(patch\)/);
+    const def = getTenantCapability('restaurant_allow_oversell');
+    expect(def?.settingsKey).toBe('restaurantAllowOversell');
+    expect(def?.lifecycle).toBe('live');
+    expect(
+      buildCapabilityTogglePatch('restaurant_allow_oversell', true, { restaurantModeEnabled: true }),
+    ).toEqual({ restaurantAllowOversell: true });
+    expect(
+      buildCapabilityTogglePatch('restaurant_allow_oversell', false, { restaurantModeEnabled: true }),
+    ).toEqual({ restaurantAllowOversell: false });
+    // Requires Restaurant module: cannot enable while restaurant mode is off.
+    expect(
+      buildCapabilityTogglePatch('restaurant_allow_oversell', true, { restaurantModeEnabled: false }),
+    ).toBeNull();
     const routes = read('SamplePOS.Server/src/modules/restaurant/restaurantRoutes.ts');
     expect(routes).toMatch(/allowOversell/);
     const settings = read('SamplePOS.Server/src/modules/restaurant/restaurantSettings.ts');

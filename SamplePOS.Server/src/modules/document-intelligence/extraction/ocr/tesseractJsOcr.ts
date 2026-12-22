@@ -4,6 +4,7 @@
  */
 import { createWorker, type Worker } from 'tesseract.js';
 import type { OcrEngine, OcrRecognizeResult } from './tesseractCliOcr.js';
+import { imageHeaderProblem } from './imageHeaderGuard.js';
 
 const MAX_OCR_BYTES = 10 * 1024 * 1024;
 
@@ -20,6 +21,9 @@ async function getWorker(): Promise<Worker> {
       const worker = await createWorker('eng', 1, {
         // Keep quiet in production logs; warnings surface via recognize().
         logger: () => undefined,
+        // Without this, tesseract.js re-throws a failed job as an uncaught exception
+        // (process abort); the job promise still rejects and is handled by the caller.
+        errorHandler: () => undefined,
       });
       await worker.setParameters({
         tessedit_pageseg_mode: '6' as never,
@@ -66,6 +70,10 @@ export const tesseractJsOcr: OcrEngine = {
         ],
         meanConfidence: null,
       };
+    }
+    const headerProblem = imageHeaderProblem(buffer);
+    if (headerProblem) {
+      return { text: '', warnings: [`OCR skipped: ${headerProblem}`], meanConfidence: null };
     }
     try {
       const worker = await getWorker();

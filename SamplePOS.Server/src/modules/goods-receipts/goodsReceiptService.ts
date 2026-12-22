@@ -646,9 +646,44 @@ export const goodsReceiptService = {
         }
       }
 
+      // Same PO line + same lot identity twice = a duplicated row (e.g. a stale draft built from
+      // duplicated document lots). Receiving it would double stock for one physical lot.
+      const lotRowSeen = new Map<string, string>();
+      for (const item of items) {
+        if (item.isBonus || !item.poItemId) continue;
+        const key = [
+          item.poItemId,
+          String(item.batchNumber ?? '').trim().toLowerCase(),
+          String(item.expiryDate ?? '').slice(0, 10),
+        ].join('|');
+        const name = item.productName ?? 'Unknown product';
+        if (lotRowSeen.has(key)) {
+          preValidationErrors.push(
+            `${name}: the same batch/expiry appears on more than one line for one PO line — merge the duplicate lines before finalize`,
+          );
+        } else {
+          lotRowSeen.set(key, name);
+        }
+      }
+
       if (preValidationErrors.length > 0) {
         throw new Error(`Validation failed: ${preValidationErrors.join('; ')}`);
       }
+
+      // One allocation for the whole receipt — shared by stock posting and the GRIR total.
+      const receiptSplits = gr.purchaseOrderId
+        ? PurchaseOrderBusinessRules.allocateGRReceiptSplits(
+            items.map((item) => ({
+              poItemId: item.poItemId ?? null,
+              orderedQuantity: Money.parseDb(item.orderedQuantity).toNumber(),
+              alreadyReceivedOnPo: Money.parseDb(
+                (item as GoodsReceiptItem & { poAlreadyReceived?: number }).poAlreadyReceived ?? 0
+              ).toNumber(),
+              receivedQuantity: Money.parseDb(item.receivedQuantity).toNumber(),
+              isFullLineBonus: !!item.isBonus,
+            }))
+          )
+        : null;
 
       const grNumber: string = gr.grNumber ?? '';
       const receivedBy: string = gr.receivedBy ?? '';
@@ -675,7 +710,7 @@ export const goodsReceiptService = {
       // StockMovementHandler GOODS_RECEIPT targets MAIN-batch adjustments only and does not
       // support per-lot expiry, bonus splits, or multistore inventory_balances coupling.
 
-      for (const item of items) {
+      for (const [itemIdx, item] of items.entries()) {
         const productId: string = item.productId;
         const productName: string = item.productName;
         const poItemId: string | null = item.poItemId ?? null;
@@ -683,19 +718,11 @@ export const goodsReceiptService = {
         const receivedQty: number = Money.parseDb(item.receivedQuantity).toNumber();
         const unitCost: number = Money.parseDb(item.unitCost).toNumber();
         const isFullLineBonus: boolean = !!item.isBonus;
-        const poAlreadyReceived: number = Money.parseDb(
-          (item as GoodsReceiptItem & { poAlreadyReceived?: number }).poAlreadyReceived ?? 0
-        ).toNumber();
 
         if (receivedQty <= 0) continue;
 
-        const receiptSplit = gr.purchaseOrderId
-          ? PurchaseOrderBusinessRules.validateGRReceiptAgainstPO(
-              orderedQty,
-              poAlreadyReceived,
-              receivedQty,
-              isFullLineBonus
-            )
+        const receiptSplit = receiptSplits
+          ? receiptSplits[itemIdx]
           : {
               billableQty: isFullLineBonus ? 0 : receivedQty,
               bonusQty: isFullLineBonus ? receivedQty : 0,
@@ -900,19 +927,11 @@ export const goodsReceiptService = {
       // AP (2100) is created only when a Supplier Invoice is posted
       // via the 3-way match workflow (POST /supplier-payments/invoices/:id/post).
       // ============================================================
-      const totalAmountDec = items.reduce((sum: Decimal, item: GoodsReceiptItem) => {
+      const totalAmountDec = items.reduce((sum: Decimal, item: GoodsReceiptItem, itemIdx: number) => {
         const receivedQty = Money.parseDb(item.receivedQuantity).toNumber();
         const orderedQty = Money.parseDb(item.orderedQuantity).toNumber();
-        const poAlready = Money.parseDb(
-          (item as GoodsReceiptItem & { poAlreadyReceived?: number }).poAlreadyReceived ?? 0
-        ).toNumber();
-        const split = gr.purchaseOrderId
-          ? PurchaseOrderBusinessRules.validateGRReceiptAgainstPO(
-              orderedQty,
-              poAlready,
-              receivedQty,
-              !!item.isBonus
-            )
+        const split = receiptSplits
+          ? receiptSplits[itemIdx]
           : { billableQty: item.isBonus ? 0 : receivedQty, bonusQty: 0, openQty: orderedQty };
         if (split.billableQty <= 0) return sum;
         const cost = new Decimal(String(item.unitCost ?? 0));

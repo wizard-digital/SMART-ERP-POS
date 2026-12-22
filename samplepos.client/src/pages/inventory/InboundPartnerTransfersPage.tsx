@@ -383,7 +383,7 @@ function CreateProductDialog({ line, onClose, onCreate }: { line: ImportLine; on
             <input className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm font-mono" value={barcode} onChange={(e) => setBarcode(e.target.value)} />
           </label>
           <label className="text-xs text-slate-700">Selling price (optional)
-            <input type="number" min={0} step="0.01" className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" value={sellingPrice} onChange={(e) => setSellingPrice(e.target.value)} data-testid="inbound-create-price" />
+            <input type="number" step="1" className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" value={sellingPrice} onChange={(e) => setSellingPrice(e.target.value)} data-testid="inbound-create-price" />
           </label>
           <label className="flex items-center gap-2 text-xs text-slate-700 pt-5">
             <input type="checkbox" checked={trackExpiry} onChange={(e) => setTrackExpiry(e.target.checked)} /> Track expiry
@@ -400,7 +400,7 @@ function CreateProductDialog({ line, onClose, onCreate }: { line: ImportLine; on
           <button type="button" onClick={onClose} className="rounded-lg border border-slate-300 px-3 py-2 text-sm">Cancel</button>
           <button
             type="button"
-            disabled={busy || !name.trim() || !sku.trim()}
+            disabled={busy || !name.trim() || !sku.trim() || (sellingPrice !== '' && !(Number(sellingPrice) >= 0))}
             onClick={async () => {
               setBusy(true);
               try {

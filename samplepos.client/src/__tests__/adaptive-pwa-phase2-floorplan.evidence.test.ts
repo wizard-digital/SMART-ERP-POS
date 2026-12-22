@@ -151,9 +151,12 @@ describe('Phase 2 adaptive components exist and stay presentation-only', () => {
 
   it('AdaptivePage collapses secondary actions under More on essentials', () => {
     const src = readAdaptive('AdaptivePage.tsx');
-    expect(src).toContain('data-adaptive-page-more-trigger');
+    const more = readAdaptive('AdaptiveMoreMenu.tsx');
+    expect(src).toContain('AdaptiveMoreMenu');
     expect(src).toContain('progressiveDisclosure');
     expect(src).toContain('AdaptiveActionBar');
+    expect(more).toContain('data-adaptive-page-more-trigger');
+    expect(more).toContain('data-adaptive-more-trigger');
   });
 
   it('barrel exports Phase 2 components + floorplan resolvers', () => {

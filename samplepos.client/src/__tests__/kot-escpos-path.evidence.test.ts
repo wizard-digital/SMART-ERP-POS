@@ -144,7 +144,32 @@ describe('KOT ESC/POS dual-path architecture', () => {
     expect(queue).toMatch(/writeRawToPrinter/);
     expect(queue).toMatch(/format === 'escpos'/);
 
+    // ESC/POS RAW needs agent >= 1.3.0.
     const config = readRepo('smart-print-agent/src/config.ts');
-    expect(config).toMatch(/1\.3\.\d+/);
+    const [major, minor] = (/AGENT_VERSION = '(\d+)\.(\d+)\.\d+'/.exec(config) ?? [])
+      .slice(1)
+      .map(Number);
+    expect(major * 1000 + minor).toBeGreaterThanOrEqual(1003);
+  });
+
+  it('kitchen ticket header is company name only on both ESC/POS and HTML paths', () => {
+    const kot = buildKotThermalTicket({
+      kotNumber: 'KOT-7',
+      station: 'KITCHEN',
+      tableLabel: 'TABLE 3',
+      firedAt: 'now',
+      ticketKind: 'FIRE',
+      companyName: 'Acme Cafe',
+      companyAddress: '1 Main St',
+      companyPhone: '+256700000',
+      items: [{ productName: 'Burger', quantity: 1 }],
+    });
+    const raw = new TextDecoder('latin1').decode(renderThermalTicketEscPos(kot));
+    const html = renderThermalTicketHtml(kot, '');
+    for (const out of [raw, html]) {
+      expect(out).toContain('Acme Cafe');
+      expect(out).not.toContain('1 Main St');
+      expect(out).not.toContain('+256700000');
+    }
   });
 });

@@ -14,17 +14,15 @@ const dir = path.dirname(fileURLToPath(import.meta.url));
 describe('PO update vs goods_receipt_status enum', () => {
   it('getPOSupplierChangeBlocker does not use FINALIZED (invalid enum label)', () => {
     const src = readFileSync(path.join(dir, 'purchaseOrderRepository.ts'), 'utf8');
-    // The blocking query must only use valid enum values
-    expect(src).toMatch(/status\s*=\s*'COMPLETED'/);
     expect(src).not.toMatch(/status\s+IN\s*\([^)]*FINALIZED/);
-    // Avoid future regressions: no FINALIZED cast into goods_receipts status filters
+    // The blocker decides "already received" from net received quantity (receipts minus
+    // reversals), not from a goods_receipts status filter — so no enum label is bound at all.
     const blockerSlice = src.slice(
       src.indexOf('getPOSupplierChangeBlocker'),
       src.indexOf('updatePOHeader'),
     );
-    expect(blockerSlice).toContain("status = 'COMPLETED'");
-    expect(blockerSlice).not.toMatch(/status\s+IN\s*\(\s*'COMPLETED'\s*,\s*'FINALIZED'\s*\)/);
-    expect(blockerSlice).not.toMatch(/status\s*=\s*'FINALIZED'/);
+    expect(blockerSlice).toContain('poItemNetReceivedQuantitySql');
+    expect(blockerSlice).not.toMatch(/FINALIZED/);
   });
 
   it('schema enum does not include FINALIZED', () => {

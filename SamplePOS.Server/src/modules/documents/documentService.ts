@@ -5,6 +5,8 @@ import { v4 as uuidv4 } from 'uuid';
 import logger from '../../utils/logger.js';
 import { DocumentRepository, Document, DocumentCreateData } from './documentRepository.js';
 import { resolveSafeDocumentPath } from './pathSafety.js';
+import { ConflictError } from '../../middleware/errorHandler.js';
+import { DOC_INTELLIGENCE_ENTITY_TYPE } from '../../../../shared/domain/documentIntelligenceSsot.js';
 
 export interface FileUploadResult {
   document: Document;
@@ -234,6 +236,14 @@ export class DocumentService {
     if (!document) {
       throw new Error('Document not found');
     }
+    if (
+      document.entityType === DOC_INTELLIGENCE_ENTITY_TYPE &&
+      (entityType !== DOC_INTELLIGENCE_ENTITY_TYPE || entityId !== documentId)
+    ) {
+      throw new ConflictError(
+        'This file belongs to Document Intelligence and cannot be re-associated here.',
+      );
+    }
 
     return await this.documentRepo.updateEntityAssociation(documentId, entityType, entityId);
   }
@@ -252,6 +262,11 @@ export class DocumentService {
     const document = await this.documentRepo.findById(documentId);
     if (!document) {
       throw new Error('Document not found');
+    }
+    if (document.entityType === DOC_INTELLIGENCE_ENTITY_TYPE) {
+      throw new ConflictError(
+        'Document Intelligence files are governed by archive and retention — they cannot be deleted here.',
+      );
     }
 
     // Soft delete in database

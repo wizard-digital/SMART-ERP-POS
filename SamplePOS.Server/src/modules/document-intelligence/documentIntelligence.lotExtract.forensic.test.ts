@@ -186,3 +186,123 @@ Batch W-1`;
     expect(lot?.expiryDate).toBe('2028-08-31');
   });
 });
+
+describe('DocInt lot extraction — real er.pdf OCR row shapes', () => {
+  const lotsOf = (text: string, descs: string[]) =>
+    applyProposedLotsToLines(
+      text,
+      descs.map((d, i) => ({ ...goods(d, 1, 'Pkt'), sourceLineNumber: i + 1 })),
+      { asOfDate: asOf, preferDmy: true },
+    ).lines.map((l) => ({
+      desc: l.description,
+      lots: (l.proposedLots ?? []).map((p) => [p.batchNumber, p.manufacturingDate, p.expiryDate]),
+    }));
+
+  it('finds the product row despite stray punctuation and column spacing in the OCR description', () => {
+    const ocr = `1 |Artefan 24s                                                          20 Pkt, 2,000.00 Pkt      40,000.00
+Batch : Ar25115                                         20 Pkt
+Mfg Dt. : 25-Nov-2026 Expiry  : 30-Sep-2028
+2 |Ecorin 75mg 100s                                 10 Pkt| 11,000.00 Pkt   110,000.00`;
+    expect(lotsOf(ocr, ['Artefan 24s ,'])).toEqual([
+      { desc: 'Artefan 24s ,', lots: [['Ar25115', '2026-11-25', '2028-09-30']] },
+    ]);
+  });
+
+  it('finds the product row when the parsed description dropped a dosage-form word', () => {
+    const ocr = `9 Livolin Caps 30s                     5 Pkt| 4,000.00 Pkt   20,000.00
+Batch : 26f29g1                        5 Pkt
+Mfg Dt. : 25-Nov-2026 Expiry : 31-Jan-2028
+10 Sacoplus 24/26 Tabs 30s             2 Pkt| 9,000.00 Pkt   18,000.00
+Batch : D0357                          2 Pkt
+Mfg Dt. : 25-Nov-2026 Expiry : 30-Jun-2029
+11 Ascoril 100ml                       35 Btl| 5,000.00 Btl  175,000.00
+Batch : 05260118a                      35 Btl
+Mfg Dt. : 25-Nov-2026 Expiry : 31-May-2028`;
+    expect(lotsOf(ocr, ['Livolin 30s', 'Sacoplus 24/ 30s', 'Ascoril 100ml 35Btl'])).toEqual([
+      { desc: 'Livolin 30s', lots: [['26f29g1', '2026-11-25', '2028-01-31']] },
+      { desc: 'Sacoplus 24/ 30s', lots: [['D0357', '2026-11-25', '2029-06-30']] },
+      { desc: 'Ascoril 100ml 35Btl', lots: [['05260118a', '2026-11-25', '2028-05-31']] },
+    ]);
+  });
+
+  it('never guesses between two rows that fit a loose description equally well', () => {
+    const ocr = `1 Livolin Forte 30s                 5 Pkt| 4,000.00 Pkt   20,000.00
+Batch : LF111                        5 Pkt
+Mfg Dt. : 25-Nov-2026 Expiry : 31-Jan-2028
+2 Livolin Caps 30s                   5 Pkt| 4,000.00 Pkt   20,000.00
+Batch : LC222                        5 Pkt
+Mfg Dt. : 25-Nov-2026 Expiry : 28-Feb-2029`;
+    expect(lotsOf(ocr, ['Livolin 30s', 'Livolin Forte 30s', 'Livolin Caps 30s'])).toEqual([
+      { desc: 'Livolin 30s', lots: [] },
+      { desc: 'Livolin Forte 30s', lots: [['LF111', '2026-11-25', '2028-01-31']] },
+      { desc: 'Livolin Caps 30s', lots: [['LC222', '2026-11-25', '2029-02-28']] },
+    ]);
+  });
+
+  it('reads the expiry through a one- or two-character OCR artefact after the label', () => {
+    const rows: Array<[string, string]> = [
+      ['Expiry   © 31-Mar-2028', '2028-03-31'],
+      ['Expiry   2 30-Jun-2028', '2028-06-30'],
+      ['Expiry — : 30-Apr-2029', '2029-04-30'],
+      ['Expiry ® 31-Aug-2028', '2028-08-31'],
+      ['Expiry | 31-Dec-2027', '2027-12-31'],
+    ];
+    for (const [expiryText, iso] of rows) {
+      const ocr = `1 Ecorin 75mg 100s   10 Pkt| 11,000.00 Pkt 110,000.00
+Batch : 04012019   10 Pkt
+Mfg Dt. : 25-Nov-2026 ${expiryText}`;
+      const [line] = lotsOf(ocr, ['Ecorin 75mg 100s']);
+      expect({ expiryText, lots: line.lots }).toEqual({ expiryText, lots: [['04012019', '2026-11-25', iso]] });
+    }
+  });
+
+  it('does not strip a real leading day or alter clean dates', () => {
+    const cases: Array<[string, string | null]> = [
+      ['Expiry : 1 Sep 2028', '2028-09-01'],
+      ['Expiry : 30-Sep-2028', '2028-09-30'],
+      ['Expiry 25/05/2028', '2028-05-25'],
+      ['Expiry 12/05/2028', null],
+      ['Expiry : 2028-07-31', '2028-07-31'],
+      ['Expiry © unreadable', null],
+    ];
+    for (const [expiryText, iso] of cases) {
+      const ocr = `1 Widget 10s   1 Pkt| 100.00 Pkt 100.00
+Batch : W1
+${expiryText}`;
+      const [line] = lotsOf(ocr, ['Widget 10s']);
+      expect({ expiryText, expiry: line.lots[0]?.[2] ?? null }).toEqual({ expiryText, expiry: iso });
+    }
+  });
+
+  it('anchors on the first real word when the description starts with a one-letter token', () => {
+    const ocr = `44 P-Alaxin Tabs 8s                                         30 Pkt, 8,200.00 Pkt 246,000.00
+Batch : Uiafno26                                                   30 Pkt
+Mfg Dt. : 25-Nov-2026 Expiry   © 31-Mar-2029`;
+    expect(lotsOf(ocr, ['P-Alaxin Tabs 8s ,'])).toEqual([
+      { desc: 'P-Alaxin Tabs 8s ,', lots: [['Uiafno26', '2026-11-25', '2029-03-31']] },
+    ]);
+  });
+
+  it('reads "Mig Dt." as the OCR misread of "Mfg Dt." without treating the word "mig" as a label', () => {
+    const ocr = `76 Maxcal Tabs 30s     5 Pkt| 35,000.00 Pkt 175,000.00
+Batch : Pg0109     5 Pkt
+Mig Dt. : 25Nov-2026 Expiry: 31-May-2028
+77 Mig Welding Rods 10s     1 Pkt| 9,000.00 Pkt 9,000.00
+Batch : MW1
+Expiry : 30-Jun-2029`;
+    expect(lotsOf(ocr, ['Maxcal Tabs 30s', 'Mig Welding Rods 10s'])).toEqual([
+      { desc: 'Maxcal Tabs 30s', lots: [['Pg0109', '2026-11-25', '2028-05-31']] },
+      { desc: 'Mig Welding Rods 10s', lots: [['MW1', null, '2029-06-30']] },
+    ]);
+  });
+
+  it('is idempotent: re-applying the parsed lines yields the same lots', () => {
+    const ocr = `1 |Artefan 24s      20 Pkt, 2,000.00 Pkt 40,000.00
+Batch : Ar25115   20 Pkt
+Mfg Dt. : 25-Nov-2026 Expiry   © 30-Sep-2028`;
+    const first = applyProposedLotsToLines(ocr, [goods('Artefan 24s ,', 20, 'Pkt')], { asOfDate: asOf, preferDmy: true });
+    const second = applyProposedLotsToLines(ocr, first.lines, { asOfDate: asOf, preferDmy: true });
+    expect(second.lines).toEqual(first.lines);
+    expect(first.lines[0].proposedLots?.[0]?.originalExpiryText).toBe('30-Sep-2028');
+  });
+});

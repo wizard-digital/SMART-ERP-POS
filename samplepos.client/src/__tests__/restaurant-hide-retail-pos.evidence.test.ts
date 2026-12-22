@@ -29,8 +29,10 @@ describe('restaurant mode hides retail POS', () => {
   it('EVIDENCE: cashier home and nav swap to Restaurant when mode on', () => {
     expect(resolveCashierHomePath(true)).toBe('/restaurant');
     expect(resolveCashierHomePath(false)).toBe('/pos');
-    expect(resolveCashierNavItems(true).map((i) => i.path)).toContain('/restaurant');
-    expect(resolveCashierNavItems(true).map((i) => i.path)).not.toContain('/pos');
+    const plan = ['pos', 'sales', 'customers', 'inventory', 'restaurant'];
+    expect(resolveCashierNavItems(true, null, plan).map((i) => i.path)).toContain('/restaurant');
+    expect(resolveCashierNavItems(true, null, plan).map((i) => i.path)).not.toContain('/pos');
+    expect(resolveCashierNavItems(false, null, plan).map((i) => i.path)).toContain('/pos');
     expect(isCashierAllowedPath('/pos', { restaurantEnabled: true })).toBe(false);
     expect(isCashierAllowedPath('/restaurant', { restaurantEnabled: true })).toBe(true);
     expect(resolvePostLoginPath({ role: 'CASHIER', restaurantEnabled: true })).toBe('/restaurant');

@@ -126,4 +126,29 @@ HALDOL INJ 50 MG 1x5 Amps 1 AM 50,000.00 50,000.00
     expect(haldol?.unitPrice).toBe(50000);
     expect(haldol?.lineTotal).toBe(50000);
   });
+
+  it('reads expiry and mfg through a one- or two-character OCR artefact after the label', () => {
+    const noisy = `
+INVOICE
+1 Uk - Flagyl 400mg Tab 1x200 1 PA 40,000.00 40,000.00
+Batch: Ae835
+Mfg Dt. © 25-Nov-26 Expiry © 31-Jul-28
+2 Melmet-Metformin Hydro 1000 MG SR(1x30) 1 PA 13,500.00 13,500.00
+Batch: METYO152
+Expiry 2 30-Aug-28
+3 Benylin 4 Flu Syrup 200ml 3 BC 32,000.00 96,000.00
+Batch: 348853
+Expiry: 31-Jan-29
+`;
+    const lots = extractPhotoInvoiceLines(noisy).map((l) => [
+      l.proposedLots?.[0]?.batchNumber,
+      l.proposedLots?.[0]?.manufacturingDate ?? null,
+      l.proposedLots?.[0]?.expiryDate,
+    ]);
+    expect(lots).toEqual([
+      ['Ae835', '2026-11-25', '2028-07-31'],
+      ['METYO152', null, '2028-08-30'],
+      ['348853', null, '2029-01-31'],
+    ]);
+  });
 });

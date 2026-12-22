@@ -50,6 +50,19 @@ describe('PROOF Management P&L category KPI SSOT', () => {
       svc.includes('paymentMethod: datedFilters.paymentMethod'),
       'payment method filter passed into getSalesByCategory',
     );
+    gate(
+      'NET_STILL_GP_MINUS_OPEX',
+      svc.includes('Money.subtract(grossProfit, totalExpenses)') &&
+        svc.includes('Cash bridge (opening/closing liquidity) must NEVER rewrite netProfit'),
+      'Net Profit formula unchanged; cash bridge is additive only',
+    );
+    gate(
+      'CASH_BRIDGE_EXPORTED',
+      svc.includes('cashBridge') &&
+        svc.includes('getLiquidityCashBridge') &&
+        svc.includes("detailReportPath: '/reports/liquidity-movements'"),
+      'exposes cashBridge and points to existing Liquidity Movements',
+    );
   });
 
   it('repository splits GL sales vs returns and nets refund COGS', () => {
@@ -60,6 +73,14 @@ describe('PROOF Management P&L category KPI SSOT', () => {
       'PAYMENT_SCOPE_SUMMARY',
       repo.includes('paymentScope') && repo.includes('cogsPaymentScope'),
       'summary totals respect payment method on sale/refund joins',
+    );
+    gate(
+      'CASH_BRIDGE_REUSES_LIQUIDITY_SSOT',
+      repo.includes('getLiquidityCashBridge') &&
+        repo.includes('LIQUIDITY_CODES') &&
+        repo.includes('LIQUIDITY_TAGS') &&
+        repo.includes('liquidityMovementsReportService'),
+      'cash bridge imports Liquidity Movements account SSOT (no duplicate CoA list)',
     );
   });
 
@@ -90,6 +111,20 @@ describe('PROOF Management P&L category KPI SSOT', () => {
       page.includes('Period sales by product category') &&
         !page.includes('GL revenue allocated proportionally'),
       'Section 2 copy matches sale_items SSOT',
+    );
+    gate(
+      'CASH_BRIDGE_UI',
+      page.includes('data-bp-cash-bridge="true"') &&
+        page.includes('Cash position (liquidity) — not profit') &&
+        page.includes('data-bp-cash-bridge-link="liquidity-movements"') &&
+        page.includes('Settlement and collections only — not period profit'),
+      'cash bridge UI + Money In not-profit copy; links to Liquidity Movements',
+    );
+    gate(
+      'NO_DUPLICATE_LIQUIDITY_GRID',
+      !page.includes('Liquidity Movements — cash / bank') &&
+        page.includes('no duplicate grid'),
+      'does not embed Liquidity Movements register grid on Mgmt P&L',
     );
   });
 

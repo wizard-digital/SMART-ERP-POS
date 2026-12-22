@@ -66,9 +66,10 @@ export function buildKotThermalTicket(input: KotTicketInput): ThermalTicket {
     guestPhone: input.guestPhone || null,
     deliveryAddress: input.deliveryAddress || null,
     pickupLabel: input.pickupLabel || null,
+    // Kitchen tickets carry the company name only (documentCompanyHeaderHtml 'kitchen' mode).
     companyName: input.companyName || null,
-    companyAddress: input.companyAddress || null,
-    companyPhone: input.companyPhone || null,
+    companyAddress: null,
+    companyPhone: null,
     items: consolidated.map((it) => ({
       quantity: it.quantity,
       name: it.productName,

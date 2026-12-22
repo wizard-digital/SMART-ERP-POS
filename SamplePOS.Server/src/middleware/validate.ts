@@ -2,8 +2,9 @@
 // Standardizes validation across all controllers
 
 import type { Request, Response, NextFunction } from 'express';
-import { z, ZodError } from 'zod';
+import { z } from 'zod';
 import logger from '../utils/logger.js';
+import { isZodError } from '../utils/isZodError.js';
 
 type ValidationTarget = 'body' | 'query' | 'params';
 
@@ -23,7 +24,7 @@ export function validate(schema: z.ZodSchema, target: ValidationTarget = 'body')
 
       next();
     } catch (error) {
-      if (error instanceof ZodError) {
+      if (isZodError(error)) {
         const formattedErrors = error.errors.map((err) => ({
           path: err.path.join('.'),
           message: err.message,
@@ -63,7 +64,7 @@ export function validateMultiple(
       }
       next();
     } catch (error) {
-      if (error instanceof ZodError) {
+      if (isZodError(error)) {
         const formattedErrors = error.errors.map((err) => ({
           path: err.path.join('.'),
           message: err.message,

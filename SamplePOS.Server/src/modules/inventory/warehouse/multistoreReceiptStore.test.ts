@@ -1,16 +1,18 @@
 /**
  * Unit: resolveMultistoreReceiptStoreId decision table (real function).
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 
-const mocks = vi.hoisted(() => ({
-  ensureDefaultNetworkStores: vi.fn(async () => undefined),
-  getById: vi.fn(),
-  getActivePosSellingStore: vi.fn(),
-  getDefaultReceivingStore: vi.fn(),
-}));
+type StoreRow = { id: string; isActive?: boolean } | null;
 
-vi.mock('./storeLocationRepository.js', () => ({
+const mocks = {
+  ensureDefaultNetworkStores: jest.fn(async () => undefined),
+  getById: jest.fn<() => Promise<StoreRow>>(),
+  getActivePosSellingStore: jest.fn<() => Promise<StoreRow>>(),
+  getDefaultReceivingStore: jest.fn<() => Promise<StoreRow>>(),
+};
+
+jest.unstable_mockModule('./storeLocationRepository.js', () => ({
   storeLocationRepository: {
     ensureDefaultNetworkStores: mocks.ensureDefaultNetworkStores,
     getById: mocks.getById,
@@ -19,11 +21,11 @@ vi.mock('./storeLocationRepository.js', () => ({
   },
 }));
 
-import { resolveMultistoreReceiptStoreId } from './multistoreReceiptStore.js';
+const { resolveMultistoreReceiptStoreId } = await import('./multistoreReceiptStore.js');
 
 describe('resolveMultistoreReceiptStoreId', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    jest.clearAllMocks();
   });
 
   it('prefers SELLING when target is null', async () => {

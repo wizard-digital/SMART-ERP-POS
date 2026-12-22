@@ -84,7 +84,7 @@
   "dependencies": {
     "@bull-board/api": "^5.23.0",
     "@bull-board/express": "^5.23.0",
-    "@napi-rs/canvas": "^0.1.65",
+    "@napi-rs/canvas": "^1.2.1",
     "@sentry/node": "^10.42.0",
     "@types/bcrypt": "^6.0.0",
     "@types/multer": "^2.0.0",
@@ -153,5 +153,10 @@
     "tsx": "^4.21.0",
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.46.2"
+  },
+  "overrides": {
+    "pdfjs-dist": {
+      "@napi-rs/canvas": "$@napi-rs/canvas"
+    }
   }
 }

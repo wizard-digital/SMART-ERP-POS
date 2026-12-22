@@ -13,13 +13,16 @@ import {
 } from '../../../../../shared/domain/documentIntelligenceLotExtract.js';
 import {
   annotateProposedLot,
+  detectedLotSignals,
   emptyProposedLot,
   interpretLotDate,
+  normalizeProposedLots,
   tallyCodeLooksLikeExpiryDate,
 } from '../../../../../shared/domain/documentIntelligenceLotSsot.js';
 import type {
   DocIntelligenceClassification,
   DocIntelligenceExtractedLine,
+  DocIntelligenceProposedLot,
 } from '../../../../../shared/domain/documentIntelligenceSsot.js';
 import { extractPhotoInvoiceLines } from './photoInvoiceParsers.js';
 import {
@@ -31,64 +34,90 @@ import {
 
 /**
  * Tally compact ": CODE" under a product row:
- * - When CODE is a calendar DDMMYYYY near the current year → proposed expiry (auto-fill).
- * - Otherwise treat CODE as the document batch/lot (common on pharmacy Tally invoices).
- * Does not invent dates. Keeps existing OCR/embedded proposedLots when already present.
+ * - When CODE is a calendar DDMMYYYY near the current year → proposed expiry (auto-fill),
+ *   only when the line has no lot yet or a single lot without expiry.
+ * - Otherwise CODE is the document batch (pharmacy Tally invoices), filled onto the line's
+ *   single lot or a new lot when none exists — never a second row.
+ * Does not invent dates. Output is normalized (deduped, quantity-checked) and idempotent.
  */
 export function attachTallyCodeExpiryLots(
   lines: DocIntelligenceExtractedLine[],
   asOfDate = new Date().toISOString().slice(0, 10),
 ): DocIntelligenceExtractedLine[] {
+  // Runs on extract and on every open — must be idempotent and never add rows to existing lots.
   return lines.map((line) => {
     const code = (line.supplierProductCode || '').trim();
-    let lots = [...(line.proposedLots ?? [])];
+    // Collapse stored duplicates first so "one lot" decisions below see the true lot count.
+    let lots: DocIntelligenceProposedLot[] = normalizeProposedLots(line.proposedLots, line);
 
     const asExp = tallyCodeLooksLikeExpiryDate(code, { preferDmy: true });
     const alreadyHasDayExp = lots.some(
       (p) => p.expiryPrecision === 'DAY' && p.expiryDate && !p.flags.includes('AMBIGUOUS_DATE'),
     );
-    const alreadyHasBatch = lots.some((p) => Boolean((p.batchNumber || '').trim()));
 
     if (asExp?.iso && !alreadyHasDayExp) {
-      lots = [
+      const codeExpiry = (base: Partial<DocIntelligenceProposedLot>) =>
         annotateProposedLot(
           materializeProposedLotDates(
             emptyProposedLot({
-              batchNumber: null,
+              ...base,
+              expiryDate: null,
+              expiryPrecision: 'UNKNOWN',
               originalExpiryText: code,
-              quantity: line.quantity ?? null,
-              uom: line.uom ?? null,
+              quantity: base.quantity ?? line.quantity ?? null,
+              uom: base.uom ?? line.uom ?? null,
               reviewStatus: 'EXTRACTED',
-              fieldConfidence: 0.7,
+              fieldConfidence: Math.max(base.fieldConfidence ?? 0, 0.7),
             }),
             true,
           ),
           asOfDate,
-        ),
-      ];
-    } else if (code && !asExp && !alreadyHasBatch) {
-      // Document batch from Tally ": CODE" — not a typed SKU echo when no other batch exists.
-      lots = [
-        annotateProposedLot(
-          materializeProposedLotDates(
-            emptyProposedLot({
-              batchNumber: code,
-              quantity: line.quantity ?? null,
-              uom: line.uom ?? null,
-              reviewStatus: 'EXTRACTED',
-              fieldConfidence: 0.65,
-            }),
-            true,
-          ),
-          asOfDate,
-        ),
-        ...lots,
-      ];
+        );
+      // A calendar-date code is the expiry, never a batch.
+      const signalled = lots
+        .filter((p) => detectedLotSignals(p).detected)
+        .map((p) => ((p.batchNumber || '').trim() === code ? { ...p, batchNumber: null } : p))
+        .filter((p) => detectedLotSignals(p).detected);
+      if (!signalled.length) {
+        lots = [codeExpiry({})];
+      } else if (signalled.length === 1 && !detectedLotSignals(signalled[0]).hasExpiry) {
+        lots = [codeExpiry(signalled[0])];
+      } else {
+        lots = signalled;
+      }
+    } else if (code && !asExp) {
+      // Tally ": CODE" under the product row is the document batch.
+      // Fill it onto the line's lot (never prepend a second row); a batch read from the
+      // Batch/Mfg/Expiry block wins, and several batch-less lots are left for review.
+      const signalled = lots.filter((p) => detectedLotSignals(p).detected);
+      const hasBatch = signalled.some((p) => Boolean((p.batchNumber || '').trim()));
+      if (!hasBatch) {
+        if (!signalled.length) {
+          lots = [
+            annotateProposedLot(
+              materializeProposedLotDates(
+                emptyProposedLot({
+                  batchNumber: code,
+                  quantity: line.quantity ?? null,
+                  uom: line.uom ?? null,
+                  reviewStatus: 'EXTRACTED',
+                  fieldConfidence: 0.65,
+                }),
+                true,
+              ),
+              asOfDate,
+            ),
+          ];
+        } else if (signalled.length === 1) {
+          lots = [annotateProposedLot({ ...signalled[0], batchNumber: code }, asOfDate)];
+        }
+      }
     }
 
+    const normalized = normalizeProposedLots(lots, line);
     return {
       ...line,
-      proposedLots: lots.length ? lots : undefined,
+      proposedLots: normalized.length ? normalized : undefined,
     };
   });
 }

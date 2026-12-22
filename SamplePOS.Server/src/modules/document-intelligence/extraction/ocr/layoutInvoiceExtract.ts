@@ -4,7 +4,13 @@
  */
 import { createWorker, type Worker } from 'tesseract.js';
 import { preprocessImageForOcr } from './imagePreprocess.js';
-import { materializeProposedLotDates } from '../../../../../../shared/domain/documentIntelligenceLotExtract.js';
+import { imageHeaderProblem } from './imageHeaderGuard.js';
+import {
+  dropNoiseBeforeDate,
+  materializeProposedLotDates,
+  OCR_DATE_LABEL_NOISE,
+  OCR_MFG_DT_VARIANT,
+} from '../../../../../../shared/domain/documentIntelligenceLotExtract.js';
 import {
   annotateProposedLot,
   emptyProposedLot,
@@ -13,13 +19,18 @@ import {
 import type { DocIntelligenceExtractedLine } from '../../../../../../shared/domain/documentIntelligenceSsot.js';
 import { filterProductLines } from '../../../../../../shared/domain/documentIntelligenceSummarySsot.js';
 
+const LAYOUT_DATE_VALUE = String.raw`\s*[:.\-]*\s*(${OCR_DATE_LABEL_NOISE}[A-Za-z0-9][A-Za-z0-9.\-\/ ]{3,24})`;
+const LAYOUT_EXP_RE = new RegExp(String.raw`\bexpir(?:y|ation)?` + LAYOUT_DATE_VALUE, 'i');
+const LAYOUT_MFG_RE = new RegExp(String.raw`\b(?:mfg(?:\s*dt\.?)?|${OCR_MFG_DT_VARIANT})` + LAYOUT_DATE_VALUE, 'i');
+
 type BoxWord = { text: string; conf: number; x0: number; y0: number; x1: number; y1: number };
 
 let workerPromise: Promise<Worker> | null = null;
 
 async function getWorker(): Promise<Worker> {
   if (!workerPromise) {
-    workerPromise = createWorker('eng', 1, { logger: () => undefined }).catch((e) => {
+    // errorHandler: tesseract.js otherwise re-throws a failed job as an uncaught exception.
+    workerPromise = createWorker('eng', 1, { logger: () => undefined, errorHandler: () => undefined }).catch((e) => {
       workerPromise = null;
       throw e;
     });
@@ -72,6 +83,10 @@ export async function extractInvoiceLayoutFromPageImage(
   pageNumber: number,
 ): Promise<LayoutExtractResult> {
   const warnings: string[] = [];
+  const headerProblem = imageHeaderProblem(pngBuffer);
+  if (headerProblem) {
+    return { text: '', lines: [], warnings: [`Layout OCR skipped: ${headerProblem}`], meanConfidence: null, pageNumber };
+  }
   let work = pngBuffer;
   try {
     const pre = await preprocessImageForOcr(pngBuffer, { upscale: 1.35, maxWidth: 1800 });
@@ -138,11 +153,8 @@ export async function extractInvoiceLayoutFromPageImage(
       const prev = lines[lines.length - 1];
       if (!prev) continue;
       const batch = rt.match(/\bbatch\s*[:.\-]*\s*([A-Za-z0-9][A-Za-z0-9._\-\/]{1,24})/i)?.[1] ?? null;
-      const exp =
-        rt.match(/\bexpir(?:y|ation)?\s*[:.\-]*\s*([A-Za-z0-9][A-Za-z0-9.\-\/ ]{3,24})/i)?.[1]?.trim() ??
-        null;
-      const mfg =
-        rt.match(/\bmfg(?:\s*dt\.?)?\s*[:.\-]*\s*([A-Za-z0-9][A-Za-z0-9.\-\/ ]{3,24})/i)?.[1]?.trim() ?? null;
+      const exp = dropNoiseBeforeDate(rt.match(LAYOUT_EXP_RE)?.[1]?.trim() ?? null);
+      const mfg = dropNoiseBeforeDate(rt.match(LAYOUT_MFG_RE)?.[1]?.trim() ?? null);
       const base = prev.proposedLots?.[0] ?? emptyProposedLot({ quantity: prev.quantity, uom: prev.uom });
       let nextLot = annotateProposedLot(
         materializeProposedLotDates(
@@ -195,11 +207,11 @@ export async function extractInvoiceLayoutFromPageImage(
       const peek = rowText(rows[j]);
       if (/^\d{1,3}\b/.test(peek) && /[\d,]+\.\d{2}/.test(peek)) break;
       const b = peek.match(/\bbatch\s*[:.\-]*\s*([A-Za-z0-9][A-Za-z0-9._\-\/]{1,24})/i);
-      const e = peek.match(/\bexpir(?:y|ation)?\s*[:.\-]*\s*([A-Za-z0-9][A-Za-z0-9.\-\/ ]{3,24})/i);
-      const m = peek.match(/\bmfg(?:\s*dt\.?)?\s*[:.\-]*\s*([A-Za-z0-9][A-Za-z0-9.\-\/ ]{3,24})/i);
+      const e = peek.match(LAYOUT_EXP_RE);
+      const m = peek.match(LAYOUT_MFG_RE);
       if (b && !batch) batch = b[1];
-      if (e && !expRaw) expRaw = e[1].trim();
-      if (m && !mfgRaw) mfgRaw = m[1].trim();
+      if (e && !expRaw) expRaw = dropNoiseBeforeDate(e[1].trim());
+      if (m && !mfgRaw) mfgRaw = dropNoiseBeforeDate(m[1].trim());
     }
 
     let proposedLots: DocIntelligenceExtractedLine['proposedLots'];

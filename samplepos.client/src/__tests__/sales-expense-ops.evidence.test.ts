@@ -4,8 +4,8 @@
  * Invariants:
  *   - Export Report removed from Sales Analytics chrome
  *   - New Expense CTA gated by expenses.create + opens CreateExpenseForm
- *   - /expenses route exists WITHOUT requiredFeature="accounting"
- *   - /accounting/expenses keeps accounting feature lock
+ *   - /expenses requires plan feature `expenses` (NOT accounting)
+ *   - /accounting/expenses also requires `expenses` (+ AccountingLayout)
  *   - Cashier lockdown allows /expenses when expenses.read|create granted
  *   - CreateExpenseForm is the shared SSOT form (same as ExpensesPage)
  *
@@ -70,7 +70,7 @@ describe('PROOF: Sales expense ops path (precision + consistency)', () => {
     );
   });
 
-  it('Routes: ops /expenses without accounting feature; accounting path stays locked', () => {
+  it('Routes: /expenses and /accounting/expenses both require plan feature expenses (not accounting)', () => {
     const app = read('App.tsx');
     const opsBlock = app.slice(
       app.indexOf('path="/expenses"'),
@@ -84,17 +84,19 @@ describe('PROOF: Sales expense ops path (precision + consistency)', () => {
       'OPS_EXPENSES_ROUTE',
       opsBlock.includes('path="/expenses"') &&
         opsBlock.includes("requiredPermissions={['expenses.read', 'expenses.create']}") &&
+        opsBlock.includes('requiredFeature="expenses"') &&
         !opsBlock.includes('requiredFeature="accounting"') &&
         opsBlock.includes('<Layout>') &&
         opsBlock.includes('<ExpensesPage />'),
-      '/expenses: expenses.read|create, Layout, NO accounting feature',
+      '/expenses: expenses.read|create + plan feature expenses, Layout',
     );
     gate(
       'ACCT_EXPENSES_ROUTE',
-      acctBlock.includes('requiredFeature="accounting"') &&
+      acctBlock.includes('requiredFeature="expenses"') &&
+        !acctBlock.includes('requiredFeature="accounting"') &&
         acctBlock.includes('AccountingLayout') &&
         acctBlock.includes("requiredPermissions={['expenses.read']}"),
-      '/accounting/expenses keeps accounting feature + AccountingLayout',
+      '/accounting/expenses uses expenses plan feature + AccountingLayout',
     );
   });
 
@@ -114,10 +116,13 @@ describe('PROOF: Sales expense ops path (precision + consistency)', () => {
     );
     gate(
       'CASHIER_NAV_EXPENSES',
-      resolveCashierNavItems(false, SYSTEM_CASHIER_PERMISSION_KEYS).some(
+      resolveCashierNavItems(false, SYSTEM_CASHIER_PERMISSION_KEYS, ['pos', 'expenses']).some(
         (i) => i.path === '/expenses',
-      ),
-      'Cashier nav surfaces Expenses → /expenses',
+      ) &&
+        !resolveCashierNavItems(false, SYSTEM_CASHIER_PERMISSION_KEYS, ['pos']).some(
+          (i) => i.path === '/expenses',
+        ),
+      'Cashier nav surfaces Expenses → /expenses when the plan includes expenses',
     );
   });
 
@@ -150,7 +155,7 @@ afterAll(() => {
     total: gates.length,
     gates,
     integrity:
-      'Sales Analytics New Expense (expenses.create) opens CreateExpenseForm without Accounting feature; /expenses ops route + cashier lockdown SSOT; /accounting/expenses remains accounting-locked.',
+      'Sales Analytics New Expense (expenses.create) opens CreateExpenseForm; /expenses and /accounting/expenses require plan feature expenses (not accounting); cashier lockdown SSOT unchanged.',
   };
   const json = JSON.stringify(payload, null, 2);
   const md = `# PROOF — Sales expense ops path

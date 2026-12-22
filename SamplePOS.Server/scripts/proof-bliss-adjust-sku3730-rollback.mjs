@@ -17,7 +17,7 @@ const productId = 'de04d835-0892-4477-a29a-e66aec097bb0';
 const batchId = '399acb3a-1afa-465f-8aab-42abd34ac04b';
 
 const pool = new pg.Pool({
-  connectionString: `postgresql://postgres:55b9bed51c599b26e7115ab126a974e8@209.38.203.138:5432/${db}`,
+  connectionString: `postgresql://postgres:${process.env.PROD_PG_PASSWORD ?? process.env.DB_PASSWORD}@${process.env.PROD_PG_HOST ?? '127.0.0.1'}:${process.env.PROD_PG_PORT ?? '15432'}/${db}`,
   connectionTimeoutMillis: 30000,
 });
 

@@ -73,11 +73,15 @@ async function accountAllowsSource(
     accountCode: string,
     source: string,
 ): Promise<boolean> {
+    // Same rule as PostingGovernanceService: an empty AllowedSources list is unrestricted.
     const { rows } = await pool.query<{ ok: boolean }>(
         `SELECT EXISTS (
             SELECT 1 FROM accounts
             WHERE "AccountCode" = $1
-              AND $2 = ANY(COALESCE("AllowedSources", '{}'::text[]))
+              AND (
+                COALESCE(array_length("AllowedSources", 1), 0) = 0
+                OR $2 = ANY("AllowedSources")
+              )
         ) AS ok`,
         [accountCode, source],
     );

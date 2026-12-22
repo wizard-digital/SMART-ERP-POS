@@ -133,14 +133,12 @@ Bill for Goods Receipt GR-2026-1987
     expect(fields.total).toBe(129000);
   });
 
-  it(
+  const livePath = existsSync(fixture) ? fixture : uploadFallback;
+  // Missing fixture is reported as skipped, never as a pass.
+  (existsSync(livePath) ? it : it.skip)(
     'live PDF extract: exactly 3 products + financial summary — no SubtotalUGX product',
     async () => {
-      const path = existsSync(fixture) ? fixture : uploadFallback;
-      if (!existsSync(path)) {
-        console.warn('SBILL-2026-1970 fixture missing — skip live PDF');
-        return;
-      }
+      const path = livePath;
       const buffer = readFileSync(path);
       const result = await pdfEmbeddedTextProvider.extract({
         buffer,

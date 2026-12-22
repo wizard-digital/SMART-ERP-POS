@@ -36,7 +36,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await db?.drop();
-});
+}, 120000);
 
 function prove(name: string, detail: Record<string, unknown>): void {
   evidence.push({ name, ok: true, detail });

@@ -23,7 +23,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await db?.drop();
-});
+}, 120000);
 
 const maybe = (name: string, fn: () => Promise<void>) =>
   it(name, async () => {
@@ -71,8 +71,14 @@ describe('638 sale totals trigger on real Postgres', () => {
     await db!.pool.query(sql638);
     expect(await triggerExists()).toBe(false);
 
+    // Scoped to 638's table: the local template may predate later trigger drops (645/646 on
+    // invoice_payments), which their own realpg suites prove.
     const { verifyTenantSchemaIntegrity } = await import('./tenantSchemaIntegrity.js');
     const integrity = await verifyTenantSchemaIntegrity(db!.pool);
-    expect(integrity.forbiddenTriggers).toEqual([]);
+    expect(integrity.forbiddenTriggers.filter((t) => t.table === 'sale_items')).toEqual([]);
+
+    // Re-running 638 is idempotent and never re-creates the trigger.
+    await db!.pool.query(sql638);
+    expect(await triggerExists()).toBe(false);
   });
 });

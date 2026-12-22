@@ -9,6 +9,9 @@ import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { lotService } from './lotService.js';
 import { postgresLotRepository } from './postgresLotRepository.js';
+import { isMultistoreEnabled } from '../inventory/warehouse/multistoreSettings.js';
+import { storeLocationRepository } from '../inventory/warehouse/storeLocationRepository.js';
+import { warehouseInventoryRepository } from '../inventory/warehouse/warehouseInventoryRepository.js';
 
 const serverRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const RUN_LIVE = !!process.env.DATABASE_URL;
@@ -141,11 +144,13 @@ describe('Gate H — audit proof (live DB)', () => {
 
     const setup = await pool.connect();
     let batchId = '';
+    let sellingStoreId: string | null = null;
     try {
       await setup.query('BEGIN');
+      const lotNumber = `AUDIT-SALE-${Date.now()}`;
       const lot = await postgresLotRepository.upsertMaster(setup, {
         productId,
-        lotNumber: `AUDIT-SALE-${Date.now()}`,
+        lotNumber,
         attributes: { expiryDate: null, receivedDate: '2026-07-07' },
         quantity: 3,
         remainingQuantity: 3,
@@ -154,6 +159,20 @@ describe('Gate H — audit proof (live DB)', () => {
         sourceType: 'OPENING_BALANCE',
       });
       batchId = lot.id;
+      // Multistore: a sellable lot also lives in a store (receipt path), so the sale can dual-write.
+      if (await isMultistoreEnabled(setup)) {
+        const selling = await storeLocationRepository.getActivePosSellingStore(setup);
+        expect(selling?.id).toBeTruthy();
+        sellingStoreId = selling!.id;
+        await warehouseInventoryRepository.upsertLotAndIncrementBalance(setup, {
+          storeLocationId: sellingStoreId,
+          productId,
+          lotNumber,
+          costPrice: 15,
+          quantity: 3,
+          inventoryBatchId: batchId,
+        });
+      }
       await setup.query('COMMIT');
     } catch (e) {
       await setup.query('ROLLBACK');
@@ -197,8 +216,29 @@ describe('Gate H — audit proof (live DB)', () => {
       expect(movement.rows).toHaveLength(1);
       expect(movement.rows[0]?.movement_type).toBe('SALE');
       expect(movement.rows[0]?.batch_id).toBe(batchId);
+
+      const master = await pool.query<{ remaining: string }>(
+        `SELECT remaining_quantity::text AS remaining FROM inventory_batches WHERE id = $1`,
+        [batchId],
+      );
+      expect(Number(master.rows[0]?.remaining)).toBe(2);
+      if (sellingStoreId) {
+        const store = await pool.query<{ on_hand: string }>(
+          `SELECT COALESCE(SUM(ib.quantity_on_hand), 0)::text AS on_hand
+             FROM inventory_balances ib
+             JOIN product_lots pl ON pl.id = ib.product_lot_id
+            WHERE pl.inventory_batch_id = $1`,
+          [batchId],
+        );
+        expect(Number(store.rows[0]?.on_hand)).toBe(2);
+      }
     } finally {
       await pool.query('DELETE FROM stock_movements WHERE batch_id = $1', [batchId]);
+      await pool.query(
+        `DELETE FROM inventory_balances WHERE product_lot_id IN (SELECT id FROM product_lots WHERE inventory_batch_id = $1)`,
+        [batchId],
+      );
+      await pool.query('DELETE FROM product_lots WHERE inventory_batch_id = $1', [batchId]);
       await pool.query('DELETE FROM inventory_batches WHERE id = $1', [batchId]);
     }
   });

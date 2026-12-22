@@ -54,7 +54,9 @@ describe('EVIDENCE — unlimited customer credit (enterprise)', () => {
     const mig = readRepo('shared/sql/585_customer_unlimited_credit.sql');
     expect(mig).toMatch(/unlimited_credit BOOLEAN NOT NULL DEFAULT false/);
     const schema = readServer('src/constants/schemaVersion.ts');
-    expect(schema).toMatch(/CURRENT_SCHEMA_VERSION\s*=\s*585/);
+    expect(schema).toMatch(/CURRENT_SCHEMA_VERSION\s*=\s*\d+/);
+    const m = schema.match(/CURRENT_SCHEMA_VERSION\s*=\s*(\d+)/);
+    expect(Number(m?.[1])).toBeGreaterThanOrEqual(585);
   });
 
   it('validateCreditSale uses shared evaluator and unlimited_credit column', () => {

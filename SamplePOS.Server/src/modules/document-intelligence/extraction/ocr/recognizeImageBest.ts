@@ -8,6 +8,7 @@ import { createWorker, type Worker } from 'tesseract.js';
 import type { OcrRecognizeResult } from './tesseractCliOcr.js';
 import { localOcr } from './localOcr.js';
 import { cropGoodsTableBand, preprocessImageForOcr } from './imagePreprocess.js';
+import { imageHeaderProblem } from './imageHeaderGuard.js';
 import { scoreOcrInvoiceText } from './ocrTextQuality.js';
 
 function ocrForcedOff(): boolean {
@@ -19,7 +20,8 @@ let multiWorker: Promise<Worker> | null = null;
 
 async function getMultiWorker(): Promise<Worker> {
   if (!multiWorker) {
-    multiWorker = createWorker('eng', 1, { logger: () => undefined }).catch((err) => {
+    // errorHandler: tesseract.js otherwise re-throws a failed job as an uncaught exception.
+    multiWorker = createWorker('eng', 1, { logger: () => undefined, errorHandler: () => undefined }).catch((err) => {
       multiWorker = null;
       throw err;
     });
@@ -91,6 +93,19 @@ export async function recognizeImageBestEffort(
 
   type Variant = { label: string; png: Buffer; prepWarnings: string[] };
   const variants: Variant[] = [];
+
+  const headerProblem = imageHeaderProblem(imageBuffer);
+  if (headerProblem) {
+    warnings.push(`OCR preprocess skipped: ${headerProblem}`);
+    const single = await localOcr.recognize(imageBuffer, mimeType.includes('jpeg') ? 'image/jpeg' : 'image/png');
+    warnings.push(...single.warnings);
+    return {
+      text: single.text,
+      warnings,
+      meanConfidence: single.meanConfidence ?? null,
+      orientationDegrees: single.orientationDegrees ?? null,
+    };
+  }
 
   // Variant A: table-band crop + ink clean + higher res (best for product names).
   try {

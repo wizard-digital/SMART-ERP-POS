@@ -163,7 +163,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await db?.drop();
-});
+}, 120000);
 
 describe('store issue post + reverse on real Postgres', () => {
   it('posts GI 201, blocks self-reverse, reverses GI 202, and the audit lists both', async () => {

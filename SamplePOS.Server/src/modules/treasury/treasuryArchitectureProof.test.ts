@@ -65,9 +65,11 @@ describe('Treasury architecture proof (Gate A)', () => {
     expect(reg).toMatch(/treasuryOn|isTreasuryDocumentEnabled/);
   });
 
-  it('banking transfer shims to TD when flag on', () => {
+  it('banking transfer shims to TD when flag on, and reverse delegates to the document', () => {
     const bank = readRepo('SamplePOS.Server/src/services/bankingService.ts');
     expect(bank).toMatch(/createAndPostTransferInTx|createTreasuryTransfer/);
+    expect(bank).toMatch(/reverseTreasuryDocument/);
+    expect(bank).not.toMatch(/Reverse it from Accounting → Liquidity Documents/);
   });
 });
 

@@ -297,6 +297,7 @@ export class JobQueueService {
             progress: job.progress(),
             attemptsMade: job.attemptsMade,
             failedReason: job.failedReason,
+            returnvalue: job.returnvalue,
             finishedOn: job.finishedOn,
             processedOn: job.processedOn,
             data: job.data,

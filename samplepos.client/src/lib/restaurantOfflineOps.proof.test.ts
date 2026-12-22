@@ -570,7 +570,10 @@ describe('Restaurant offline-first ops (behavioral proof)', () => {
 
     const { tickets } = fireRestaurantKotOffline(open);
     expect(tickets).toHaveLength(2);
-    const byStation = Object.fromEntries(tickets.map((t) => [t.station, t]));
+    // stationCode routes the printer; station is the printed display name.
+    const byStation = Object.fromEntries(tickets.map((t) => [t.stationCode, t]));
+    expect(byStation.KITCHEN?.station).toBe('Kitchen');
+    expect(byStation.BAR?.station).toBe('Bar');
     expect(byStation.KITCHEN?.printerName).toBe('KitchenPrinter');
     expect(byStation.BAR?.printerName).toBe('BarPrinter');
     expect(byStation.KITCHEN?.lines.some((l) => l.productName === 'Burger')).toBe(true);
@@ -655,7 +658,9 @@ describe('Restaurant offline-first ops (behavioral proof)', () => {
       { reason: 'Guest left', allowKitchenSent: true },
     );
     expect(voidTickets).toHaveLength(2);
-    const byStation = Object.fromEntries(voidTickets.map((t) => [t.station, t]));
+    const byStation = Object.fromEntries(voidTickets.map((t) => [t.stationCode, t]));
+    expect(byStation.KITCHEN?.station).toBe('Kitchen');
+    expect(byStation.BAR?.station).toBe('Bar');
     expect(byStation.KITCHEN?.printerName).toBe('KitchenPrinter');
     expect(byStation.BAR?.printerName).toBe('BarPrinter');
     expect(byStation.KITCHEN?.lines.some((l) => l.productName === 'Burger')).toBe(true);

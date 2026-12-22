@@ -27,14 +27,14 @@ describe('Money — Precision Edge Cases', () => {
         });
 
         it('should allocate 1 UGX across 3 with correct remainder', () => {
-            // 1 / 3 → each is 0 (rounded to 0dp) → remainder=1 goes to first
+            // 1 / 3 → 0.33 each at 2dp → remainder 0.01 goes to first
             const parts = Money.allocate(1, [1, 1, 1]);
             const sum = parts.reduce((s, p) => s.plus(p), new Decimal(0));
             expect(sum.equals(1)).toBe(true);
             // First item gets the remainder
-            expect(parts[0].toNumber()).toBe(1);
-            expect(parts[1].toNumber()).toBe(0);
-            expect(parts[2].toNumber()).toBe(0);
+            expect(parts[0].toNumber()).toBe(0.34);
+            expect(parts[1].toNumber()).toBe(0.33);
+            expect(parts[2].toNumber()).toBe(0.33);
         });
 
         it('should allocate weighted amounts with remainder', () => {
@@ -105,22 +105,23 @@ describe('Money — Precision Edge Cases', () => {
             expect(tax.toNumber()).toBe(1800);
         });
 
-        it('should round tax on odd base (18% of 9999)', () => {
-            // 9999 × 0.18 = 1799.82 → rounds to 1800 (0dp, ROUND_HALF_UP)
+        it('should keep tax on odd base at 2dp (18% of 9999)', () => {
+            // 9999 × 0.18 = 1799.82 — exact at 2dp, never forced to whole shillings
             const tax = Money.calculateTax(9999, 18);
-            expect(tax.toNumber()).toBe(1800);
+            expect(tax.toNumber()).toBe(1799.82);
         });
 
         it('should handle 18% of 1 UGX', () => {
-            // 1 × 0.18 = 0.18 → rounds to 0 (0dp)
+            // 1 × 0.18 = 0.18
             const tax = Money.calculateTax(1, 18);
-            expect(tax.toNumber()).toBe(0);
+            expect(tax.toNumber()).toBe(0.18);
         });
 
-        it('should handle 18% of 3 UGX', () => {
-            // 3 × 0.18 = 0.54 → rounds to 1 (0dp, ROUND_HALF_UP)
-            const tax = Money.calculateTax(3, 18);
-            expect(tax.toNumber()).toBe(1);
+        it('should handle 18% of 3 UGX and round half-up at the 3rd decimal', () => {
+            // 3 × 0.18 = 0.54; 3.0025 × 0.18 = 0.54045 → 0.54; 3.0278 × 0.18 = 0.545004 → 0.55
+            expect(Money.calculateTax(3, 18).toNumber()).toBe(0.54);
+            expect(Money.calculateTax(3.0025, 18).toNumber()).toBe(0.54);
+            expect(Money.calculateTax(3.0278, 18).toNumber()).toBe(0.55);
         });
 
         it('should handle zero tax rate', () => {

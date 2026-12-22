@@ -62,29 +62,30 @@ describe('applyProductImportDefaults', () => {
         it('should handle 2404.19 cost precisely (no floating-point drift)', () => {
             const row: Record<string, unknown> = { costPrice: 2404.19, sellingPrice: 0 };
             applyProductImportDefaults(row);
-            // 2404.19 × 1.6 = 3846.704 → rounds to 3847 (UGX has 0 decimal places)
-            expect(row.sellingPrice).toBe(3847);
+            // 2404.19 × 1.6 = 3846.704 → 3846.70 (Money SSOT: 2dp, half-up)
+            expect(row.sellingPrice).toBe(3846.7);
         });
 
-        it('should handle small fractional cost (UGX rounds to whole)', () => {
+        it('should handle small fractional cost (2dp, never below cost)', () => {
             const row: Record<string, unknown> = { costPrice: 0.01, sellingPrice: 0 };
             applyProductImportDefaults(row);
-            // 0.01 × 1.6 = 0.016 → rounds to 0 (UGX has 0 decimal places)
-            expect(row.sellingPrice).toBe(0);
+            // 0.01 × 1.6 = 0.016 → 0.02
+            expect(row.sellingPrice).toBe(0.02);
+            expect(row.sellingPrice as number).toBeGreaterThanOrEqual(0.01);
         });
 
         it('should handle 999999.99 cost (large value)', () => {
             const row: Record<string, unknown> = { costPrice: 999999.99, sellingPrice: 0 };
             applyProductImportDefaults(row);
-            // 999999.99 × 1.6 = 1599999.984 → rounds to 1600000 (UGX whole number)
-            expect(row.sellingPrice).toBe(1600000);
+            // 999999.99 × 1.6 = 1599999.984 → 1599999.98
+            expect(row.sellingPrice).toBe(1599999.98);
         });
 
-        it('should handle 1.005 cost (UGX rounds to whole)', () => {
+        it('should handle 1.005 cost (half-up at the 3rd decimal)', () => {
             const row: Record<string, unknown> = { costPrice: 1.005, sellingPrice: 0 };
             applyProductImportDefaults(row);
-            // 1.005 × 1.6 = 1.608 → rounds to 2 (UGX has 0 decimal places)
-            expect(row.sellingPrice).toBe(2);
+            // 1.005 × 1.6 = 1.608 → 1.61
+            expect(row.sellingPrice).toBe(1.61);
         });
 
         it('should handle integer cost with clean result', () => {

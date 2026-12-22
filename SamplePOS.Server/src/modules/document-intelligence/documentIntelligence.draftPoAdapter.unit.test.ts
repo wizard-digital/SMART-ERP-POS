@@ -12,6 +12,14 @@ const getPOById = jest.fn(async () => null);
 
 const updateDocumentMetadata = jest.fn(async () => undefined);
 const findById = jest.fn();
+// No other uploads of this file/invoice; linked GR not finalized.
+const noOtherUploads = {
+  findByContentHash: async () => [],
+  findSameDocumentNumber: async () => [],
+  findRetentionPolicyOverride: async () => null,
+  findBusinessDependencies: async () => [],
+  findGoodsReceiptStatus: async () => null,
+};
 const byId = jest.fn(async () => ({ id: 'prod-1', name: 'Widget' }));
 const logAction = jest.fn(async () => undefined);
 
@@ -30,6 +38,7 @@ jest.unstable_mockModule('../audit/auditService.js', () => ({
   logAction,
 }));
 jest.unstable_mockModule('../../utils/dateRange.js', () => ({
+  BUSINESS_TIMEZONE: 'Africa/Kampala',
   getBusinessDate: () => '2026-12-13',
   getBusinessYear: () => 2026,
   getBusinessMonth: () => 12,
@@ -128,7 +137,7 @@ describe('DocInt draft PO adapter', () => {
     const doc = makeDoc();
     findById.mockResolvedValue(doc as never);
     const svc = new DocumentIntelligenceService({} as never);
-    (svc as unknown as { repo: { findById: typeof findById } }).repo = { findById };
+    (svc as unknown as { repo: unknown }).repo = { findById, ...noOtherUploads };
 
     // First get after persist uses findById again
     findById
@@ -175,7 +184,7 @@ describe('DocInt draft PO adapter', () => {
     });
 
     const svc = new DocumentIntelligenceService({} as never);
-    (svc as unknown as { repo: { findById: typeof findById } }).repo = { findById };
+    (svc as unknown as { repo: unknown }).repo = { findById, ...noOtherUploads };
 
     const [a, b] = await Promise.all([
       svc.prepareDraftPurchaseOrder('doc-1', actor as never),
@@ -199,7 +208,7 @@ describe('DocInt draft PO adapter', () => {
     } as never);
 
     const svc = new DocumentIntelligenceService({} as never);
-    (svc as unknown as { repo: { findById: typeof findById } }).repo = { findById };
+    (svc as unknown as { repo: unknown }).repo = { findById, ...noOtherUploads };
 
     const result = await svc.prepareDraftPurchaseOrder('doc-1', actor as never);
     expect(createPO).not.toHaveBeenCalled();
@@ -218,7 +227,7 @@ describe('DocInt draft PO adapter', () => {
     });
     findById.mockResolvedValue(doc as never);
     const svc = new DocumentIntelligenceService({} as never);
-    (svc as unknown as { repo: { findById: typeof findById } }).repo = { findById };
+    (svc as unknown as { repo: unknown }).repo = { findById, ...noOtherUploads };
 
     const result = await svc.prepareDraftPurchaseOrder('doc-1', actor as never);
     expect(createPO).not.toHaveBeenCalled();
@@ -242,7 +251,7 @@ describe('DocInt draft PO adapter', () => {
     });
     findById.mockResolvedValue(doc as never);
     const svc = new DocumentIntelligenceService({} as never);
-    (svc as unknown as { repo: { findById: typeof findById } }).repo = { findById };
+    (svc as unknown as { repo: unknown }).repo = { findById, ...noOtherUploads };
 
     await expect(svc.markReadyForAdapter('doc-1', actor as never)).rejects.toMatchObject({
       statusCode: 409,

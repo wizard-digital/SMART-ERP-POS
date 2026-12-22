@@ -15,8 +15,12 @@ const BATCH_LABEL =
   /\b(?:batch(?:\s*(?:no\.?|number|#))?|bach|lot(?:\s*(?:no\.?|number|code|#))?|b\/n|manufacturing\s*batch)\b/i;
 const EXP_LABEL =
   /\b(?:expiry(?:\s*date)?|expiration(?:\s*date)?|expiy|expires|use\s*by|best\s*before|valid\s*until|exp(?=\s*[:.~]|\s+\d))/i;
-const MFG_LABEL =
-  /\b(?:manufactur(?:ed|ing)(?:\s*(?:on|date))?|production\s*date|date\s*of\s*manufacture|mfg(?:\s*dt\.?)?)\b/i;
+/** Regex source: OCR misreads of "Mfg Dt." ("Mig Dt.", "Mtg Dt.") — only with the "Dt" suffix. */
+export const OCR_MFG_DT_VARIANT = String.raw`m[it]g\s*dt\.?`;
+const MFG_LABEL = new RegExp(
+  String.raw`\b(?:manufactur(?:ed|ing)(?:\s*(?:on|date))?|production\s*date|date\s*of\s*manufacture|mfg(?:\s*dt\.?)?|${OCR_MFG_DT_VARIANT})\b`,
+  'i',
+);
 
 const UNREADABLE_TOKEN = /^(?:\?+|#+|\*+|x{2,}|illegible|unreadable|blur(?:red)?)$/i;
 
@@ -52,6 +56,19 @@ function valueAfterLabel(line: string, label: RegExp): string | null {
     .trim() || null;
 }
 
+const LEADING_DATE =
+  /^(?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/.\-\s][A-Za-z]{3,9}[/.\-\s]\d{2,4}|\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}|[A-Za-z]{3,9}[.\-\s/]+\d{2,4}|\d{1,2}[/.-]\d{4})\b/;
+
+/** Regex source: optional one- or two-character OCR artefact between a date label and its date. */
+export const OCR_DATE_LABEL_NOISE = String.raw`(?:\S{1,2}\s+)?`;
+
+/** OCR often reads the label colon as "©" or a stray digit ("Expiry © 31-Mar-2028"); keep only the date. */
+export function dropNoiseBeforeDate(value: string | null): string | null {
+  if (!value || LEADING_DATE.test(value)) return value;
+  const m = value.match(/^\S{1,2}\s+(.+)$/);
+  return m && LEADING_DATE.test(m[1]) ? m[1] : value;
+}
+
 function parseBatchToken(raw: string | null): { value: string | null; unreadable: boolean } {
   if (!raw) return { value: null, unreadable: false };
   const t = raw.replace(/^[:.\-#\s]+/, '').trim();
@@ -70,8 +87,8 @@ function parseBatchDetailRow(line: string): Partial<DocIntelligenceProposedLot> 
     valueAfterLabel(line, BATCH_LABEL) ||
     (BATCH_LABEL.test(line) ? null : line.match(/^([A-Z0-9][A-Z0-9._\-\/]*\d[A-Z0-9._\-\/]*)\b/)?.[1]);
   const batch = parseBatchToken(batchCap ?? null);
-  const expCap = valueAfterLabel(line, EXP_LABEL);
-  const mfgCap = valueAfterLabel(line, MFG_LABEL);
+  const expCap = dropNoiseBeforeDate(valueAfterLabel(line, EXP_LABEL));
+  const mfgCap = dropNoiseBeforeDate(valueAfterLabel(line, MFG_LABEL));
   const qtyM = line.match(/(?:qty|quantity)\s*[:.]?\s*(\d+(?:\.\d+)?)\s*([A-Za-z]{1,12})?/i) ||
     line.match(/\b(\d+(?:\.\d+)?)\s+(EA|PC|PKT|BOX|VIALS?|AMPS?|TAB|CAPS?)\b/i);
   const trailingDate = line.match(
@@ -117,6 +134,72 @@ export function materializeProposedLotDates(
         ? 'NEEDS_CONFIRMATION'
         : lot.reviewStatus,
   };
+}
+
+function matchTokens(text: string): string[] {
+  return text
+    .toLowerCase()
+    .replace(/(\d)([a-z])/g, '$1 $2')
+    .replace(/([a-z])(\d)/g, '$1 $2')
+    .split(/[^a-z0-9%]+/)
+    .filter(Boolean);
+}
+
+/** Fewest skipped row tokens with `want` in order (≤ maxGap skips between neighbours); null when absent. */
+function orderedTokenGap(have: string[], want: string[], maxGap: number): number | null {
+  let best: number | null = null;
+  for (let s = 0; s < have.length; s++) {
+    if (have[s] !== want[0]) continue;
+    let pos = s;
+    let total = 0;
+    let ok = true;
+    for (let k = 1; k < want.length && ok; k++) {
+      let j = pos + 1;
+      while (j < have.length && j - pos - 1 < maxGap && have[j] !== want[k]) j += 1;
+      if (j >= have.length || have[j] !== want[k]) ok = false;
+      else {
+        total += j - pos - 1;
+        pos = j;
+      }
+    }
+    if (ok && (best == null || total < best)) best = total;
+  }
+  return best;
+}
+
+const DESC_MATCH_TOKENS = 8;
+const DESC_MATCH_MAX_GAP = 2;
+
+/**
+ * Row index of a product description in OCR/document text. Exact prefix first; otherwise
+ * the description's tokens in order on one non-lot row (OCR spacing, stray punctuation and
+ * dropped dosage-form words), closest row wins; an exact tie matches nothing.
+ */
+function findDescriptionRow(rows: string[], desc: string): number {
+  const exact = desc.toLowerCase().slice(0, 24);
+  const direct = rows.findIndex((r) => r.toLowerCase().includes(exact));
+  if (direct >= 0) return direct;
+  const tokens = matchTokens(desc);
+  const anchor = tokens.findIndex((t) => t.length >= 3);
+  const want = anchor >= 0 ? tokens.slice(anchor, anchor + DESC_MATCH_TOKENS) : [];
+  if (want.length < 2) return -1;
+  let best = -1;
+  let bestGap = Infinity;
+  let tied = false;
+  rows.forEach((row, i) => {
+    if (BATCH_LABEL.test(row) || EXP_LABEL.test(row) || MFG_LABEL.test(row)) return;
+    const gap = orderedTokenGap(matchTokens(row), want, DESC_MATCH_MAX_GAP);
+    if (gap == null) return;
+    if (gap < bestGap) {
+      best = i;
+      bestGap = gap;
+      tied = false;
+    } else if (gap === bestGap) {
+      tied = true;
+    }
+  });
+  // Two rows fit equally well — never guess which product owns the lot.
+  return tied ? -1 : best;
 }
 
 function looksLikeProductHeader(line: string): boolean {
@@ -274,8 +357,7 @@ export function applyProposedLotsToLines(
     const desc = (line.description || '').trim();
     if (!desc) return line;
     const lots: DocIntelligenceProposedLot[] = [];
-    const descIdx = rows.findIndex((r) => r.toLowerCase().includes(desc.toLowerCase().slice(0, 24)));
-    const start = descIdx >= 0 ? descIdx : -1;
+    const start = findDescriptionRow(rows, desc);
 
     const consider = (row: string, page: number | null) => {
       const part = parseBatchDetailRow(row);
@@ -287,7 +369,8 @@ export function applyProposedLotsToLines(
               ...emptyProposedLot(),
               ...part,
               sourcePage: page,
-              quantity: part.quantity ?? line.quantity ?? null,
+              // Only a quantity printed on the batch row; the normalizer gives a sole lot the line qty.
+              quantity: part.quantity ?? null,
               uom: part.uom ?? line.uom ?? null,
             },
             preferDmy,

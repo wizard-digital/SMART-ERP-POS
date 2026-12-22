@@ -7,6 +7,7 @@ import { requirePermission } from '../../rbac/middleware.js';
 import { asyncHandler } from '../../middleware/errorHandler.js';
 import { EnterpriseListQueryFields } from '../../../../shared/zod/enterpriseListQuery.js';
 import * as supplierProductPriceRepository from '../suppliers/supplierProductPriceRepository.js';
+import { isZodError } from '../../utils/isZodError.js';
 
 /** Coerce empty/ISO date strings to YYYY-MM-DD or null for PO date fields. */
 const optionalDateOnly = () =>
@@ -163,7 +164,7 @@ export const purchaseOrderController = {
         message: `Purchase order ${result.po.poNumber} created successfully`,
       });
     } catch (error: unknown) {
-      if (error instanceof z.ZodError) {
+      if (isZodError(error)) {
         res.status(400).json({
           success: false,
           error: 'Validation failed',
@@ -260,7 +261,7 @@ export const purchaseOrderController = {
         message: `Purchase order status updated to ${status}`,
       });
     } catch (error: unknown) {
-      if (error instanceof z.ZodError) {
+      if (isZodError(error)) {
         res.status(400).json({
           success: false,
           error: 'Validation failed',

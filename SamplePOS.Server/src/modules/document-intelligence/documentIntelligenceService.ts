@@ -1,33 +1,57 @@
 import crypto from 'crypto';
 import fs from 'fs/promises';
+import { isDeepStrictEqual } from 'util';
 import { Pool } from 'pg';
 import {
   DOC_INTELLIGENCE_ENTITY_TYPE,
   DOC_INTELLIGENCE_METADATA_KEY,
   applyDocIntelligenceStatus,
   canReprocessDocIntelligence,
+  canTransitionDocIntelligenceStatus,
   createInitialDocIntelligenceState,
+  docIntDocumentInUse,
   isDocIntReviewBlockingWarning,
   isReadyForAdapter,
+  isTerminalDocIntelligenceStatus,
   normalizeBusinessDocKey,
   type DocIntelligenceClassification,
   type DocIntelligenceCorrection,
+  type DocIntelligenceReuseBlock,
   type DocIntelligenceState,
   type DocIntelligenceStatus,
 } from '../../../../shared/domain/documentIntelligenceSsot.js';
 import { businessDuplicateNote } from '../../../../shared/domain/documentIntelligenceBusinessDuplicate.js';
 import {
+  normalizeProposedLots,
+  normalizeStateProposedLots,
   pickDocumentExpiryWhenProductTracksExpiry,
+  proposedLotQuantityAllocation,
   proposedLotUsableOnDraftGr,
+  uniqueSourceLineNumbers,
 } from '../../../../shared/domain/documentIntelligenceLotSsot.js';
 import {
   resolveDocumentUnitCostForDraftGr,
   shouldSeedReceivedQuantityFromDocument,
 } from '../../../../shared/domain/documentIntelligenceCommercialSsot.js';
 import { assertDocIntelligenceAction } from '../../../../shared/domain/documentIntelligenceWorkflowSsot.js';
+import {
+  classifyDocIntDuplicate,
+  docIntActiveArchive,
+  docIntGovernanceGates,
+  docIntInvoiceIdentity,
+  docIntLifecycleStage,
+  docIntPurgeBlockers,
+  docIntRetentionStatus,
+  resolveDocIntRetentionPolicy,
+  type DocIntDuplicateMatch,
+  type DocIntLifecycleEvent,
+  type DocIntLifecycleFilter,
+  type DocIntLifecycleState,
+  type DocIntPurgeRecord,
+} from '../../../../shared/domain/documentIntelligenceLifecycleSsot.js';
 import { extractLabelBlocks } from '../../../../shared/domain/documentIntelligenceLotExtract.js';
 import { localOcr } from './extraction/ocr/localOcr.js';
-import { getBusinessDate } from '../../utils/dateRange.js';
+import { BUSINESS_TIMEZONE, getBusinessDate } from '../../utils/dateRange.js';
 import { purchaseOrderService } from '../purchase-orders/purchaseOrderService.js';
 import { purchaseOrderRepository } from '../purchase-orders/purchaseOrderRepository.js';
 import { goodsReceiptService } from '../goods-receipts/goodsReceiptService.js';
@@ -66,6 +90,11 @@ import {
   sanitizeExtractionProductLines,
 } from '../../../../shared/domain/documentIntelligenceSummarySsot.js';
 import { withDocumentLock } from './documentIntelligenceLocks.js';
+
+/** Compare as stored (JSONB drops undefined keys). */
+function jsonRoundTrip(value: unknown): unknown {
+  return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
+}
 
 function asObject(value: unknown): Record<string, unknown> {
   if (value && typeof value === 'object' && !Array.isArray(value)) {
@@ -136,6 +165,16 @@ function getPathValue(target: Record<string, unknown>, pathExpr: string): unknow
 export type DocIntelligenceActor = {
   userId: string;
   audit: AuditContext;
+};
+
+export type DocIntPurgeOutcome = {
+  documentId: string;
+  filename: string | null;
+  outcome: 'ELIGIBLE' | 'PURGED' | 'BLOCKED' | 'SKIPPED' | 'FAILED';
+  blockers: string[];
+  fileWouldBeRemoved?: boolean;
+  fileRemoved?: boolean;
+  fileSharedWith?: string[];
 };
 
 export class DocumentIntelligenceService {
@@ -343,7 +382,11 @@ export class DocumentIntelligenceService {
         kind: detected.kind,
       });
       // SSOT: financial summary / chrome never enter matching or inventory adapters.
-      const { extraction } = sanitizeExtractionProductLines(rawExtraction);
+      // Line numbers are made unique first — removal and matching are keyed by them.
+      const { extraction } = sanitizeExtractionProductLines({
+        ...rawExtraction,
+        lines: uniqueSourceLineNumbers(rawExtraction.lines ?? []).lines,
+      });
 
       const autoClass =
         extraction.header.documentTypeHint && extraction.header.documentTypeHint !== 'UNKNOWN'
@@ -468,17 +511,20 @@ export class DocumentIntelligenceService {
   async list(filters: {
     status?: DocIntelligenceStatus;
     classification?: DocIntelligenceClassification;
+    lifecycle?: DocIntLifecycleFilter;
     search?: string;
     page: number;
     limit: number;
   }) {
     const offset = (filters.page - 1) * filters.limit;
     const result = await this.repo.list({ ...filters, offset, limit: filters.limit });
+    const items = [];
+    for (const d of result.documents) {
+      const stored = readDocIntelligenceState(d);
+      items.push({ document: d, state: stored ? await this.ensureUsageCurrent(d, stored) : stored });
+    }
     return {
-      items: result.documents.map((d) => ({
-        document: d,
-        state: readDocIntelligenceState(d),
-      })),
+      items,
       total: result.total,
       page: filters.page,
       limit: filters.limit,
@@ -492,15 +538,640 @@ export class DocumentIntelligenceService {
       throw Object.assign(new Error('Document not found'), { statusCode: 404 });
     }
     let state = readDocIntelligenceState(document);
-    if (state?.extraction?.lines?.length) {
+    const evidenceOnly = Boolean(state && (docIntActiveArchive(state) || state.lifecycle?.purge));
+    if (state?.extraction?.lines?.length && !evidenceOnly) {
       // Product-region SSOT first — drop stale Subtotal/Balance Due false products.
       state = await this.ensureProductRegionCurrent(document, state);
       state = await this.ensureLotFieldsCurrent(document, state);
     }
+    if (state) {
+      state = await this.ensureUsageCurrent(document, state);
+    }
     if (state?.matching?.lines?.length) {
       state = await this.enrichMatchingTrackExpiry(state);
     }
+    const governance = state ? await this.governanceView(document, state) : null;
+    return { document, state, governance };
+  }
+
+  // -------------------------------------------------------------------------
+  // Lifecycle governance: archive / restore / legal hold / retention / override
+  // -------------------------------------------------------------------------
+
+  private async loadForGovernance(id: string) {
+    const document = await this.repo.findById(id);
+    if (!document) throw Object.assign(new Error('Document not found'), { statusCode: 404 });
+    const state = readDocIntelligenceState(document);
+    if (!state) throw Object.assign(new Error('Invalid staging document'), { statusCode: 400 });
     return { document, state };
+  }
+
+  private lifecycleEvent(
+    state: DocIntelligenceState,
+    next: DocIntelligenceState,
+    action: DocIntLifecycleEvent['action'],
+    by: string,
+    reason: string | null,
+    at: string,
+    detail?: Record<string, unknown>,
+  ): DocIntLifecycleEvent {
+    return {
+      at,
+      by,
+      action,
+      reason,
+      fromStage: docIntLifecycleStage(state),
+      toStage: docIntLifecycleStage(next),
+      ...(detail ? { detail } : {}),
+    };
+  }
+
+  /** Apply a lifecycle change + event, written only while no purge is claimed. */
+  private async commitGovernance(
+    document: Document,
+    state: DocIntelligenceState,
+    lifecycle: DocIntLifecycleState,
+    action: DocIntLifecycleEvent['action'],
+    actor: DocIntelligenceActor,
+    reason: string | null,
+    at: string,
+    extra: Partial<DocIntelligenceState> = {},
+    detail?: Record<string, unknown>,
+  ): Promise<DocIntelligenceState> {
+    const draft: DocIntelligenceState = { ...state, ...extra, lifecycle, updatedAt: at };
+    const event = this.lifecycleEvent(state, draft, action, actor.userId, reason, at, detail);
+    const next: DocIntelligenceState = {
+      ...draft,
+      lifecycle: { ...lifecycle, events: [...(lifecycle.events ?? []), event] },
+    };
+    const metadata = writeStateIntoMetadata(document, normalizeStateProposedLots(next).state);
+    if (!(await this.repo.updateMetadataUnlessPurging(document.id, metadata))) {
+      throw Object.assign(new Error('A retention purge has claimed or destroyed this document — no change made.'), {
+        statusCode: 409,
+      });
+    }
+    document.metadata = metadata;
+    await logAction(
+      this.pool,
+      {
+        entityType: 'SYSTEM',
+        entityId: document.id,
+        entityNumber: document.originalName,
+        action: action === 'ARCHIVE' ? 'ARCHIVE' : action === 'RESTORE' ? 'RESTORE' : action === 'CANCEL' ? 'CANCEL' : 'UPDATE',
+        category: 'SYSTEM',
+        severity: 'INFO',
+        oldValues: { stage: event.fromStage, status: state.status },
+        newValues: {
+          module: 'document-intelligence',
+          lifecycleAction: action,
+          stage: event.toStage,
+          status: next.status,
+          reason,
+          ...(detail ?? {}),
+        },
+      },
+      actor.audit,
+    );
+    return next;
+  }
+
+  async archive(id: string, actor: DocIntelligenceActor, reason: string) {
+    return withDocumentLock(id, async () => {
+      const { document, state } = await this.loadForGovernance(id);
+      const dependencies = await this.repo.findBusinessDependencies(id, state.linkedBusiness ?? {});
+      const gate = docIntGovernanceGates(state, dependencies).archive;
+      if (!gate.allowed) throw Object.assign(new Error(gate.reason), { statusCode: 409 });
+      const at = new Date().toISOString();
+      const lc = state.lifecycle ?? {};
+      await this.commitGovernance(
+        document,
+        state,
+        { ...lc, archive: { archivedAt: at, archivedBy: actor.userId, reason, previousStatus: state.status } },
+        'ARCHIVE',
+        actor,
+        reason,
+        at,
+      );
+      return this.get(id);
+    });
+  }
+
+  /** Restore returns the recorded previous status (Cancelled / Failed) — never Active. */
+  async restore(id: string, actor: DocIntelligenceActor, reason: string) {
+    return withDocumentLock(id, async () => {
+      const { document, state } = await this.loadForGovernance(id);
+      const gate = docIntGovernanceGates(state).restore;
+      if (!gate.allowed) throw Object.assign(new Error(gate.reason), { statusCode: 409 });
+      const lc = state.lifecycle ?? {};
+      const archive = docIntActiveArchive(state)!;
+      if (archive.previousStatus !== state.status) {
+        throw Object.assign(
+          new Error(`Archive record says ${archive.previousStatus} but the document is ${state.status} — not restored.`),
+          { statusCode: 409 },
+        );
+      }
+      const at = new Date().toISOString();
+      await this.commitGovernance(
+        document,
+        state,
+        {
+          ...lc,
+          archive: null,
+          archiveHistory: [
+            ...(lc.archiveHistory ?? []),
+            { ...archive, restoredAt: at, restoredBy: actor.userId, restoreReason: reason },
+          ],
+        },
+        'RESTORE',
+        actor,
+        reason,
+        at,
+        {},
+        { restoredTo: state.status },
+      );
+      return this.get(id);
+    });
+  }
+
+  async placeLegalHold(id: string, actor: DocIntelligenceActor, reason: string) {
+    return withDocumentLock(id, async () => {
+      const { document, state } = await this.loadForGovernance(id);
+      const gate = docIntGovernanceGates(state).placeHold;
+      if (!gate.allowed) throw Object.assign(new Error(gate.reason), { statusCode: 409 });
+      const at = new Date().toISOString();
+      const lc = state.lifecycle ?? {};
+      await this.commitGovernance(
+        document,
+        state,
+        { ...lc, legalHold: { placedAt: at, placedBy: actor.userId, reason } },
+        'LEGAL_HOLD_PLACED',
+        actor,
+        reason,
+        at,
+      );
+      return this.get(id);
+    });
+  }
+
+  async releaseLegalHold(id: string, actor: DocIntelligenceActor, reason: string) {
+    return withDocumentLock(id, async () => {
+      const { document, state } = await this.loadForGovernance(id);
+      const gate = docIntGovernanceGates(state).releaseHold;
+      if (!gate.allowed) throw Object.assign(new Error(gate.reason), { statusCode: 409 });
+      const at = new Date().toISOString();
+      const lc = state.lifecycle ?? {};
+      await this.commitGovernance(
+        document,
+        state,
+        {
+          ...lc,
+          legalHold: null,
+          legalHoldHistory: [
+            ...(lc.legalHoldHistory ?? []),
+            { ...lc.legalHold!, releasedAt: at, releasedBy: actor.userId, releaseReason: reason },
+          ],
+        },
+        'LEGAL_HOLD_RELEASED',
+        actor,
+        reason,
+        at,
+      );
+      return this.get(id);
+    });
+  }
+
+  /** Extensions only lengthen retention; a date at or before the current expiry is refused. */
+  async extendRetention(id: string, actor: DocIntelligenceActor, until: string, reason: string) {
+    return withDocumentLock(id, async () => {
+      const { document, state } = await this.loadForGovernance(id);
+      const gate = docIntGovernanceGates(state).extendRetention;
+      if (!gate.allowed) throw Object.assign(new Error(gate.reason), { statusCode: 409 });
+      const { retention } = await this.governanceView(document, state);
+      if (retention.expiresOn && until <= retention.expiresOn) {
+        throw Object.assign(
+          new Error(`Retention already runs until ${retention.expiresOn}; an extension must be later.`),
+          { statusCode: 409 },
+        );
+      }
+      const at = new Date().toISOString();
+      const lc = state.lifecycle ?? {};
+      await this.commitGovernance(
+        document,
+        state,
+        { ...lc, retentionExtensions: [...(lc.retentionExtensions ?? []), { until, at, by: actor.userId, reason }] },
+        'RETENTION_EXTENDED',
+        actor,
+        reason,
+        at,
+        {},
+        { until, previousExpiry: retention.expiresOn },
+      );
+      return this.get(id);
+    });
+  }
+
+  /**
+   * Administrator confirms this upload is a different invoice from a PROBABLE duplicate in use.
+   * Exact-file and confirmed-invoice duplicates can never be overridden.
+   */
+  async overrideProbableDuplicate(id: string, actor: DocIntelligenceActor, otherDocumentId: string, reason: string) {
+    return withDocumentLock(id, async () => {
+      const loaded = await this.loadForGovernance(id);
+      const state = await this.ensureUsageCurrent(loaded.document, loaded.state);
+      const block = state.reuseBlock;
+      if (!block || block.otherDocumentId !== otherDocumentId) {
+        throw Object.assign(new Error('That upload is not currently blocking this one.'), { statusCode: 409 });
+      }
+      if (block.match !== 'PROBABLE_INVOICE') {
+        throw Object.assign(
+          new Error('Exact-file and confirmed same-invoice duplicates cannot be overridden.'),
+          { statusCode: 409 },
+        );
+      }
+      const at = new Date().toISOString();
+      const next = await this.commitGovernance(
+        loaded.document,
+        state,
+        state.lifecycle ?? {},
+        'DUPLICATE_OVERRIDE',
+        actor,
+        reason,
+        at,
+        { duplicateOverride: { otherDocumentId, at, by: actor.userId, reason } },
+        { otherDocumentId, differences: block.differences ?? [] },
+      );
+      await this.ensureUsageCurrent(loaded.document, next);
+      return this.get(id);
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // Retention purge (Bull job; dry-run by default)
+  // -------------------------------------------------------------------------
+
+  async retentionPolicyView() {
+    return this.retentionPolicy();
+  }
+
+  /** Real (destructive) purge runs only in the Bull worker; refuses when the queue is unreachable. */
+  async enqueueRetentionPurge(actor: DocIntelligenceActor, limit: number, tenantPoolConfig?: TenantPoolConfig) {
+    const tenantKey = tenantPoolConfig?.tenantId ?? 'default';
+    try {
+      const job = await jobQueue.addJob(
+        'document_intelligence',
+        'retention-purge',
+        { kind: 'retention-purge', userId: actor.userId, limit, tenantPoolConfig },
+        { jobId: `docint-purge-${tenantKey}-${Date.now()}`, timeout: 600000, removeOnComplete: 50 },
+      );
+      return { jobId: String(job.id) };
+    } catch (err) {
+      throw Object.assign(
+        new Error(
+          `Background queue unavailable — purge not started (${err instanceof Error ? err.message : String(err)}).`,
+        ),
+        { statusCode: 503 },
+      );
+    }
+  }
+
+  async retentionPurgeJob(jobId: string, tenantPoolConfig?: TenantPoolConfig) {
+    const status = await jobQueue.getJobStatus('document_intelligence', jobId);
+    const payload = (status?.data as { payload?: { kind?: string; tenantPoolConfig?: TenantPoolConfig } } | undefined)
+      ?.payload;
+    if (
+      !status ||
+      payload?.kind !== 'retention-purge' ||
+      (payload.tenantPoolConfig?.tenantId ?? null) !== (tenantPoolConfig?.tenantId ?? null)
+    ) {
+      throw Object.assign(new Error('Purge job not found'), { statusCode: 404 });
+    }
+    return {
+      jobId,
+      state: status.state,
+      attemptsMade: status.attemptsMade,
+      failedReason: status.failedReason ?? null,
+      finishedOn: status.finishedOn ?? null,
+      report: status.returnvalue ?? null,
+    };
+  }
+
+  async runRetentionPurge(opts: { dryRun: boolean; limit: number; by: string; audit?: AuditContext | null }) {
+    const candidates = await this.repo.findArchivedNotPurged(opts.limit);
+    const items: DocIntPurgeOutcome[] = [];
+    for (const doc of candidates) {
+      try {
+        items.push(await withDocumentLock(doc.id, () => this.purgeOneLocked(doc.id, opts)));
+      } catch (err) {
+        logger.error('DocInt retention purge failed for document', {
+          documentId: doc.id,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        items.push({
+          documentId: doc.id,
+          filename: doc.originalName,
+          outcome: 'FAILED',
+          blockers: [err instanceof Error ? err.message : String(err)],
+        });
+      }
+    }
+    const count = (o: DocIntPurgeOutcome['outcome']) => items.filter((i) => i.outcome === o).length;
+    return {
+      dryRun: opts.dryRun,
+      examined: items.length,
+      eligible: count('ELIGIBLE'),
+      purged: count('PURGED'),
+      blocked: count('BLOCKED'),
+      skipped: count('SKIPPED'),
+      failed: count('FAILED'),
+      items,
+    };
+  }
+
+  private async purgeOneLocked(
+    id: string,
+    opts: { dryRun: boolean; by: string; audit?: AuditContext | null },
+  ): Promise<DocIntPurgeOutcome> {
+    const document = await this.repo.findById(id);
+    const state = document ? readDocIntelligenceState(document) : null;
+    if (!document || !state) {
+      return { documentId: id, filename: null, outcome: 'SKIPPED', blockers: ['Not a document of this tenant.'] };
+    }
+    const base = { documentId: id, filename: document.originalName };
+    if (state.lifecycle?.purge?.status === 'COMPLETED') return { ...base, outcome: 'SKIPPED', blockers: ['Already purged.'] };
+
+    const view = await this.governanceView(document, state);
+    const blockers = docIntPurgeBlockers(state, { retention: view.retention, dependencies: view.dependencies });
+    let filePath: string | null = null;
+    try {
+      filePath = resolveSafeDocumentPath(this.docs.getUploadDir(), document.path);
+    } catch {
+      blockers.push('Stored file path failed the storage jail check — not deleted.');
+    }
+    const sharedWith = await this.repo.findOtherFileReferences(document.path, id);
+    if (blockers.length) return { ...base, outcome: 'BLOCKED', blockers };
+    if (opts.dryRun) {
+      return { ...base, outcome: 'ELIGIBLE', blockers: [], fileWouldBeRemoved: sharedWith.length === 0, fileSharedWith: sharedWith };
+    }
+
+    const claimId =
+      state.lifecycle?.purge?.status === 'IN_PROGRESS' ? state.lifecycle.purge.claimId : crypto.randomUUID();
+    const startedAt = new Date().toISOString();
+    const evidence: DocIntPurgeRecord['evidence'] = {
+      contentHash: state.contentHash,
+      originalFilename: state.originalFilename,
+      mimeType: document.mimeType,
+      size: document.size,
+      classification: state.classification,
+      identity: docIntInvoiceIdentity(state),
+      retentionCategory: view.retention.category,
+      retentionExpiredOn: view.retention.expiresOn,
+    };
+    const claim: DocIntPurgeRecord = {
+      status: 'IN_PROGRESS',
+      claimId,
+      startedAt,
+      by: opts.by,
+      fileRemoved: false,
+      fileSharedWith: sharedWith,
+      evidence,
+    };
+    if (!(await this.repo.claimPurge(id, claim as unknown as Record<string, unknown>, claimId))) {
+      return { ...base, outcome: 'SKIPPED', blockers: ['State changed before purge (restored, held, or purged by another run).'] };
+    }
+
+    let fileRemoved = false;
+    if (sharedWith.length === 0 && filePath) {
+      try {
+        await fs.unlink(filePath);
+        fileRemoved = true;
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') throw err; // claim stays; retry resumes it
+        fileRemoved = true;
+      }
+    }
+
+    const completedAt = new Date().toISOString();
+    const lc = state.lifecycle ?? {};
+    const purge: DocIntPurgeRecord = { ...claim, status: 'COMPLETED', completedAt, fileRemoved };
+    const purgedState: DocIntelligenceState = {
+      ...state,
+      extraction: null,
+      originalExtraction: null,
+      matching: null,
+      corrections: [],
+      businessDuplicateHints: [],
+      duplicateMatches: [],
+      reuseBlock: null,
+      failureReason: null,
+      updatedAt: completedAt,
+      lifecycle: {
+        ...lc,
+        purge,
+        events: [
+          ...(lc.events ?? []),
+          {
+            at: completedAt,
+            by: opts.by,
+            action: 'PURGED',
+            reason: view.retention.explanation,
+            fromStage: 'ARCHIVED',
+            toStage: 'PURGED',
+            detail: { fileRemoved, fileSharedWith: sharedWith, retentionExpiredOn: view.retention.expiresOn },
+          },
+        ],
+      },
+    };
+    const meta = asObject(document.metadata);
+    const metadata = {
+      signatureKind: meta.signatureKind ?? null,
+      uploadTimestamp: meta.uploadTimestamp ?? null,
+      [DOC_INTELLIGENCE_METADATA_KEY]: purgedState,
+    };
+    if (!(await this.repo.completePurge(id, metadata, claimId))) {
+      throw new Error('Purge claim was lost before completion — evidence not written; retry will resume.');
+    }
+    await logAction(
+      this.pool,
+      {
+        entityType: 'SYSTEM',
+        entityId: id,
+        entityNumber: document.originalName,
+        action: 'DELETE',
+        category: 'SYSTEM',
+        severity: 'WARNING',
+        oldValues: { stage: 'ARCHIVED', status: state.status },
+        newValues: {
+          module: 'document-intelligence',
+          lifecycleAction: 'PURGED',
+          stage: 'PURGED',
+          fileRemoved,
+          fileSharedWith: sharedWith,
+          contentHash: evidence.contentHash,
+          retentionCategory: evidence.retentionCategory,
+          retentionExpiredOn: evidence.retentionExpiredOn,
+        },
+      },
+      opts.audit ?? { userId: opts.by },
+    );
+    return { ...base, outcome: 'PURGED', blockers: [], fileRemoved, fileSharedWith: sharedWith };
+  }
+
+  /**
+   * Received / reuse SSOT, recomputed from live rows (never trusted from storage):
+   * - linked GR finalized → this upload is COMMITTED (terminal, read-only);
+   * - another upload of the same file or same supplier invoice is in use → reuseBlock
+   *   (this upload can only be cancelled).
+   */
+  private async ensureUsageCurrent(
+    document: Document,
+    state: DocIntelligenceState,
+  ): Promise<DocIntelligenceState> {
+    // Archived / purged uploads are read-only evidence — never rewritten by heals.
+    if (docIntActiveArchive(state) || state.lifecycle?.purge) return state;
+    let next = await this.ensureReceivedCurrent(document, state);
+    const { reuseBlock, matches } = await this.evaluateDuplicates(document, next);
+    if (
+      !isDeepStrictEqual(jsonRoundTrip(reuseBlock), jsonRoundTrip(next.reuseBlock ?? null)) ||
+      !isDeepStrictEqual(jsonRoundTrip(matches), jsonRoundTrip(next.duplicateMatches ?? []))
+    ) {
+      next = { ...next, reuseBlock, duplicateMatches: matches };
+      await this.persistState(document, next);
+    }
+    return next;
+  }
+
+  /** Linked GR finalized → COMMITTED (persisted). Read from the live GR row. */
+  private async ensureReceivedCurrent(
+    document: Document,
+    state: DocIntelligenceState,
+  ): Promise<DocIntelligenceState> {
+    const grId = state.linkedBusiness?.goodsReceiptId;
+    if (!grId || isTerminalDocIntelligenceStatus(state.status) || docIntActiveArchive(state)) return state;
+    const gr = await this.repo.findGoodsReceiptStatus(grId);
+    if (gr?.status !== 'COMPLETED') return state;
+    if (!canTransitionDocIntelligenceStatus(state.status, 'COMMITTED')) {
+      logger.warn('DocInt linked GR is completed but status cannot move to COMMITTED', {
+        documentId: document.id,
+        status: state.status,
+        goodsReceiptId: grId,
+      });
+      return state;
+    }
+    const next = applyDocIntelligenceStatus(
+      {
+        ...state,
+        linkedBusiness: { ...state.linkedBusiness, goodsReceivedAt: new Date().toISOString() },
+      },
+      'COMMITTED',
+      { by: null, note: `goods-received:${gr.receiptNumber ?? grId}` },
+    );
+    await this.persistState(document, next);
+    return next;
+  }
+
+  /**
+   * Exact-file and invoice duplicates across every lifecycle stage (active, cancelled, archived,
+   * purged evidence), and the reuse block: an EXACT_FILE / CONFIRMED_INVOICE copy of an upload in
+   * use is never usable; a PROBABLE_INVOICE copy is blocked until an administrator overrides it.
+   */
+  private async evaluateDuplicates(
+    document: Document,
+    state: DocIntelligenceState,
+  ): Promise<{ reuseBlock: DocIntelligenceReuseBlock | null; matches: DocIntDuplicateMatch[] }> {
+    const self = { contentHash: state.contentHash, identity: docIntInvoiceIdentity(state) };
+    const others = new Map<string, Document>();
+    if (state.contentHash) {
+      for (const doc of await this.repo.findByContentHash(state.contentHash, document.id)) others.set(doc.id, doc);
+    }
+    if (self.identity.documentNumber) {
+      for (const doc of await this.repo.findSameDocumentNumber(self.identity.documentNumber, document.id)) {
+        others.set(doc.id, doc);
+      }
+    }
+
+    const matches: DocIntDuplicateMatch[] = [];
+    const blocks: DocIntelligenceReuseBlock[] = [];
+    for (const doc of others.values()) {
+      const stored = readDocIntelligenceState(doc);
+      if (!stored) continue;
+      const other = await this.ensureReceivedCurrent(doc, stored);
+      const cls = classifyDocIntDuplicate(self, {
+        contentHash: other.contentHash,
+        identity: docIntInvoiceIdentity(other),
+      });
+      if (!cls) continue;
+      const inUse = docIntDocumentInUse(other);
+      matches.push({
+        otherDocumentId: doc.id,
+        otherFilename: doc.originalName ?? null,
+        kind: cls.kind,
+        otherStage: docIntLifecycleStage(other),
+        otherInUse: inUse,
+        differences: cls.differences,
+      });
+      if (!inUse) continue;
+      if (cls.kind === 'PROBABLE_INVOICE' && state.duplicateOverride?.otherDocumentId === doc.id) continue;
+      blocks.push({
+        otherDocumentId: doc.id,
+        otherFilename: doc.originalName ?? null,
+        match: cls.kind === 'EXACT_FILE' ? 'SAME_FILE' : cls.kind === 'CONFIRMED_INVOICE' ? 'SAME_INVOICE' : 'PROBABLE_INVOICE',
+        otherReceived: other.status === 'COMMITTED',
+        purchaseOrderNumber: other.linkedBusiness?.purchaseOrderNumber ?? null,
+        goodsReceiptNumber: other.linkedBusiness?.goodsReceiptNumber ?? null,
+        ...(cls.kind === 'PROBABLE_INVOICE' ? { differences: cls.differences } : {}),
+      });
+    }
+
+    let reuseBlock: DocIntelligenceReuseBlock | null;
+    if (state.linkedBusiness?.purchaseOrderId || state.linkedBusiness?.goodsReceiptId) {
+      // The upload that owns the PO/GR is the one in use — never blocked by its copies.
+      reuseBlock = null;
+    } else if (isTerminalDocIntelligenceStatus(state.status)) {
+      reuseBlock = state.reuseBlock ?? null;
+    } else {
+      reuseBlock = blocks.find((b) => b.match !== 'PROBABLE_INVOICE') ?? blocks[0] ?? null;
+    }
+    return { reuseBlock, matches };
+  }
+
+  /** Governance view for the screen: stage, gates, retention, dependencies, purge blockers. */
+  private async governanceView(document: Document, state: DocIntelligenceState) {
+    const stage = docIntLifecycleStage(state);
+    const { policy, warnings, source } = await this.retentionPolicy();
+    const needsDeps = stage === 'CANCELLED' || stage === 'ARCHIVED' || state.status === 'FAILED';
+    const dependencies =
+      needsDeps && stage !== 'PURGED'
+        ? await this.repo.findBusinessDependencies(document.id, state.linkedBusiness ?? {})
+        : [];
+    const retention = docIntRetentionStatus(state, {
+      policy,
+      uploadedAt: document.uploadedAt,
+      identicalOriginalRetained: await this.identicalOriginalRetained(state),
+      today: getBusinessDate(BUSINESS_TIMEZONE),
+      timeZone: BUSINESS_TIMEZONE,
+    });
+    return {
+      stage,
+      gates: docIntGovernanceGates(state, dependencies),
+      dependencies,
+      retention,
+      purgeBlockers: stage === 'ARCHIVED' ? docIntPurgeBlockers(state, { retention, dependencies }) : null,
+      policy: { ...policy, source, warnings },
+    };
+  }
+
+  private async identicalOriginalRetained(state: DocIntelligenceState): Promise<boolean> {
+    const originalId = state.physicalDuplicateOfDocumentId;
+    if (!originalId) return false;
+    const original = await this.repo.findById(originalId);
+    const s = original ? readDocIntelligenceState(original) : null;
+    return Boolean(s && s.lifecycle?.purge?.status !== 'COMPLETED');
+  }
+
+  private async retentionPolicy() {
+    const override = await this.repo.findRetentionPolicyOverride();
+    const { policy, warnings } = resolveDocIntRetentionPolicy(override);
+    return { policy, warnings, source: override ? ('TENANT' as const) : ('JURISDICTION_DEFAULT' as const) };
   }
 
   /**
@@ -585,15 +1256,26 @@ export class DocumentIntelligenceService {
     }
   }
 
-  /** Single entry: tally codes + hybrid PDF heal, persist when healed. */
+  /**
+   * Single entry: tally codes + hybrid PDF heal + lot normalization.
+   * Persists whenever the healed lots differ from storage, so stale/duplicated lots
+   * written before the normalizer existed are repaired once, then reads are stable.
+   */
   private async ensureLotFieldsCurrent(
     document: Document,
     state: DocIntelligenceState,
   ): Promise<DocIntelligenceState> {
     let next = this.enrichExtractionExpiryFromTallyCodes(state);
     const lotFix = await this.enrichExtractionLotsFromStoredPdf(document, next);
-    next = lotFix.state;
-    if (lotFix.enriched) {
+    next = normalizeStateProposedLots(lotFix.state).state;
+    const linesChanged = !isDeepStrictEqual(
+      jsonRoundTrip(next.extraction?.lines),
+      jsonRoundTrip(state.extraction?.lines),
+    );
+    if (lotFix.enriched || linesChanged) {
+      if (linesChanged && !lotFix.enriched) {
+        logger.info('DocInt proposed lots healed on open', { documentId: document.id });
+      }
       await this.persistState(document, next);
     }
     return next;
@@ -644,6 +1326,11 @@ export class DocumentIntelligenceService {
       throw Object.assign(new Error('Forbidden'), { statusCode: 403 });
     }
     void actor;
+    if (readDocIntelligenceState(document)?.lifecycle?.purge?.status === 'COMPLETED') {
+      throw Object.assign(new Error('The original file was destroyed under the retention policy.'), {
+        statusCode: 410,
+      });
+    }
     return this.docs.getDocumentFile(id);
   }
 
@@ -711,6 +1398,27 @@ export class DocumentIntelligenceService {
       pathExpr.includes('proposedLots') ? 'editLots' : 'correctFields',
     );
 
+    const lotsPath = /^lines\.(\d+)\.proposedLots$/.exec(pathExpr);
+    if (lotsPath) {
+      const line = state.extraction.lines?.[Number(lotsPath[1])];
+      if (!line) {
+        throw Object.assign(new Error(`No extraction line at ${pathExpr}`), { statusCode: 400 });
+      }
+      if (!Array.isArray(newValue)) {
+        throw Object.assign(new Error('proposedLots must be an array'), { statusCode: 400 });
+      }
+      newValue = normalizeProposedLots(newValue, line);
+      // Same lots as stored → no correction row, no write (stops repeated auto-saves piling up).
+      if (
+        isDeepStrictEqual(
+          jsonRoundTrip(newValue),
+          jsonRoundTrip(normalizeProposedLots(line.proposedLots ?? [], line)),
+        )
+      ) {
+        return this.get(id);
+      }
+    }
+
     if (!state.originalExtraction) {
       state = { ...state, originalExtraction: structuredClone(state.extraction) };
     }
@@ -770,64 +1478,32 @@ export class DocumentIntelligenceService {
   }
 
   async cancel(id: string, actor: DocIntelligenceActor, reason?: string) {
+    return withDocumentLock(id, () => this.cancelLocked(id, actor, reason));
+  }
+
+  private async cancelLocked(id: string, actor: DocIntelligenceActor, reason?: string) {
     const document = await this.repo.findById(id);
     if (!document) throw Object.assign(new Error('Document not found'), { statusCode: 404 });
     let state = readDocIntelligenceState(document);
     if (!state) throw Object.assign(new Error('Invalid staging document'), { statusCode: 400 });
 
-    // Hard stop if goods were already received — cancel never reverses inventory.
-    const grId = state.linkedBusiness?.goodsReceiptId;
-    if (grId) {
-      const grRow = await this.pool.query<{ status: string; receipt_number: string | null }>(
-        `SELECT status, receipt_number FROM goods_receipts WHERE id = $1`,
-        [grId],
-      );
-      const grStatus = String(grRow.rows[0]?.status ?? '').toUpperCase();
-      const grNumber = grRow.rows[0]?.receipt_number ?? state.linkedBusiness?.goodsReceiptNumber ?? grId;
-      if (grStatus === 'COMPLETED') {
-        throw Object.assign(
-          new Error(
-            `Cannot cancel — goods already received on ${grNumber}. Use Goods Receipts to reverse if permitted.`,
-          ),
-          { statusCode: 409 },
-        );
-      }
-      throw Object.assign(
-        new Error(
-          `Cannot cancel — goods receipt ${grNumber} is already linked (${grStatus || 'DRAFT'}). Manage it on Goods Receipts.`,
-        ),
-        { statusCode: 409 },
-      );
-    }
-    if (state.linkedBusiness?.purchaseOrderId) {
-      throw Object.assign(
-        new Error(
-          `Cannot cancel — purchase order ${
-            state.linkedBusiness.purchaseOrderNumber ?? state.linkedBusiness.purchaseOrderId
-          } is already linked. Cancel does not undo that PO.`,
-        ),
-        { statusCode: 409 },
-      );
-    }
-
+    // Cancel never reverses a linked PO/GR — the workbench gate refuses any linked or closed document.
     assertDocIntelligenceAction(state, 'cancel');
-    state = applyDocIntelligenceStatus(state, 'CANCELLED', {
+    const cleanReason = reason?.trim() ? reason.trim() : null;
+    const cancelled = applyDocIntelligenceStatus(state, 'CANCELLED', {
       by: actor.userId,
-      note: reason ?? 'cancelled',
+      note: cleanReason ?? 'cancelled',
     });
-    await this.persistState(document, state);
-    await logAction(
-      this.pool,
-      {
-        entityType: 'SYSTEM',
-        entityId: id,
-        entityNumber: document.originalName,
-        action: 'CANCEL',
-        category: 'SYSTEM',
-        severity: 'INFO',
-        newValues: { module: 'document-intelligence', reason: reason ?? null },
-      },
-      actor.audit,
+    const at = cancelled.updatedAt;
+    await this.commitGovernance(
+      document,
+      state,
+      { ...(state.lifecycle ?? {}), cancellation: { at, by: actor.userId, reason: cleanReason } },
+      'CANCEL',
+      actor,
+      cleanReason,
+      at,
+      { status: cancelled.status, statusHistory: cancelled.statusHistory },
     );
     return this.get(id);
   }
@@ -1162,6 +1838,7 @@ export class DocumentIntelligenceService {
     if (!document) throw Object.assign(new Error('Document not found'), { statusCode: 404 });
     let state = readDocIntelligenceState(document);
     if (!state) throw Object.assign(new Error('Invalid staging document'), { statusCode: 400 });
+    state = await this.ensureUsageCurrent(document, state);
     assertDocIntelligenceAction(state, 'markReady');
     if (!isReadyForAdapter(state)) {
       throw Object.assign(
@@ -1197,7 +1874,24 @@ export class DocumentIntelligenceService {
    * Does not submit, send, receive, or post AP.
    */
   async prepareDraftPurchaseOrder(id: string, actor: DocIntelligenceActor) {
-    return withDocumentLock(id, () => this.prepareDraftPurchaseOrderLocked(id, actor));
+    return withDocumentLock(id, async () => {
+      // Serialize uploads of the same file / supplier invoice so two copies cannot both get a PO.
+      const document = await this.repo.findById(id);
+      const state = document ? readDocIntelligenceState(document) : null;
+      const supplierId = state?.matching?.supplier?.supplierId?.trim();
+      const docNo = state?.extraction?.header?.externalDocumentNumber?.trim().toLowerCase();
+      const keys = [
+        state?.contentHash ? `docint-file:${state.contentHash}` : null,
+        supplierId && docNo ? `docint-invoice:${supplierId}|${docNo}` : null,
+      ]
+        .filter((k): k is string => Boolean(k))
+        .sort();
+      const run = keys.reduceRight<() => Promise<unknown>>(
+        (inner, key) => () => withDocumentLock(key, inner),
+        () => this.prepareDraftPurchaseOrderLocked(id, actor),
+      );
+      return run() as ReturnType<DocumentIntelligenceService['prepareDraftPurchaseOrderLocked']>;
+    });
   }
 
   private async prepareDraftPurchaseOrderLocked(id: string, actor: DocIntelligenceActor) {
@@ -1214,6 +1908,7 @@ export class DocumentIntelligenceService {
     }
     // Product-region SSOT before adapter — never seed PO from summary-as-product rows.
     state = await this.ensureProductRegionCurrent(document, state);
+    state = await this.ensureUsageCurrent(document, state);
     assertDocIntelligenceAction(state, 'draftPo');
 
     if (state.status !== 'READY_FOR_ADAPTER') {
@@ -1359,7 +2054,7 @@ export class DocumentIntelligenceService {
       },
       updatedAt: new Date().toISOString(),
     };
-    // Stay READY_FOR_ADAPTER — COMMITTED reserved for authoritative business commit (Inc 5+).
+    // Stay READY_FOR_ADAPTER — COMMITTED is set only once the linked GR is finalized.
     await this.persistState(document, state);
 
     // Soft-link original file metadata only (still DOC_INTELLIGENCE staging owner).
@@ -1408,6 +2103,7 @@ export class DocumentIntelligenceService {
     // Product-region SSOT then lot heal — never leave stale summary-as-product or BR-INV-011 gaps.
     state = await this.ensureProductRegionCurrent(document, state);
     state = await this.ensureLotFieldsCurrent(document, state);
+    state = await this.ensureUsageCurrent(document, state);
 
     if (state.linkedBusiness?.goodsReceiptId) {
       return {
@@ -1540,6 +2236,7 @@ export class DocumentIntelligenceService {
 
     const usedExtracted = new Set<number>();
     const trackExpiryCache = new Map<string, boolean>();
+    const lotQtyBlockers: string[] = [];
     for (const poi of poBundle.items) {
       const ordered = Number(poi.quantity);
       const matched = (state.matching?.lines ?? []).filter(
@@ -1564,9 +2261,23 @@ export class DocumentIntelligenceService {
         trackExpiry = trackExpiryCache.get(poi.productId) === true;
       }
 
-      const lots = extractLines.flatMap((l) => {
+      type DraftLot = {
+        quantity: number;
+        batchNumber: string | null;
+        expiryDate: string | null;
+        unitCost: number;
+      };
+      const rawLots: DraftLot[] = extractLines.flatMap((l): DraftLot[] => {
         usedExtracted.add(l.sourceLineNumber);
         const proposed = l.proposedLots ?? [];
+        const allocation = proposedLotQuantityAllocation(l.quantity, proposed);
+        if (seedReceived && !allocation.balanced) {
+          lotQtyBlockers.push(
+            `${l.description || poi.productName || poi.productId} (line ${l.sourceLineNumber}: lots ${
+              allocation.lotTotal ?? 'without quantity'
+            } vs line ${allocation.lineQuantity ?? '?'})`,
+          );
+        }
         const autoExpiry = pickDocumentExpiryWhenProductTracksExpiry(l, trackExpiry);
         const lineCost = resolveDocumentUnitCostForDraftGr({
           documentUnitPrice: l.unitPrice,
@@ -1585,7 +2296,8 @@ export class DocumentIntelligenceService {
         return proposed.map((lot) => {
           const usable = proposedLotUsableOnDraftGr(lot);
           return {
-            quantity: Number(lot.quantity ?? l.quantity) || 0,
+            // Several lots never inherit the whole line quantity each (that over-receives).
+            quantity: Number(proposed.length === 1 ? (lot.quantity ?? l.quantity) : lot.quantity) || 0,
             batchNumber: usable.batchNumber,
             // When product tracks expiry, prefer document DAY expiry so GR does not ask the user again.
             expiryDate: usable.expiryDate ?? (trackExpiry ? autoExpiry : null),
@@ -1593,6 +2305,18 @@ export class DocumentIntelligenceService {
           };
         });
       });
+      // One GR item per distinct lot identity — identical lots from several lines are summed.
+      const lots: DraftLot[] = [];
+      for (const lot of rawLots) {
+        const same = lots.find(
+          (x) =>
+            (x.batchNumber ?? '').trim().toLowerCase() === (lot.batchNumber ?? '').trim().toLowerCase() &&
+            (x.expiryDate ?? '') === (lot.expiryDate ?? '') &&
+            x.unitCost === lot.unitCost,
+        );
+        if (same) same.quantity = Math.round((same.quantity + lot.quantity) * 1_000_000) / 1_000_000;
+        else lots.push({ ...lot });
+      }
 
       const fallbackDocCost = resolveDocumentUnitCostForDraftGr({
         documentUnitPrice: docUnitByProduct.get(poi.productId),
@@ -1632,6 +2356,17 @@ export class DocumentIntelligenceService {
           expiryDate: lot.expiryDate,
         });
       }
+    }
+
+    if (lotQtyBlockers.length) {
+      throw Object.assign(
+        new Error(
+          `Batch quantities do not add up to the document line quantity for: ${lotQtyBlockers.join(
+            '; ',
+          )}. Enter the quantity for each batch in review (they must sum to the line), then prepare draft GR again.`,
+        ),
+        { statusCode: 409, code: 'DOCINT_LOT_QTY_UNCONFIRMED' },
+      );
     }
 
     if (!items.length) {
@@ -1834,7 +2569,9 @@ export class DocumentIntelligenceService {
   }
 
   private async persistState(doc: Document, state: DocIntelligenceState): Promise<void> {
-    const metadata = writeStateIntoMetadata(doc, state);
+    // Single write chokepoint: stored proposed lots are always normalized (no duplicate rows,
+    // no inflated quantities), whichever path produced them.
+    const metadata = writeStateIntoMetadata(doc, normalizeStateProposedLots(state).state);
     doc.metadata = metadata;
     await this.docs.updateDocumentMetadata(doc.id, metadata);
   }

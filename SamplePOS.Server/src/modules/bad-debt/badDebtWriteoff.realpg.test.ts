@@ -245,7 +245,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await db?.drop();
-});
+}, 120000);
 
 describe('bad debt write-off E2E on real Postgres', () => {
   it('flag-off blocks posting; flag-on posts/reverses with GL=invoice=customer=aging=workqueue=P&L', async () => {

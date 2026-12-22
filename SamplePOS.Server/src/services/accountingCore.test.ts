@@ -159,6 +159,13 @@ describe('accountingCore', () => {
                     return { rows: [accountMap[accountCode]], rowCount: accountMap[accountCode] ? 1 : 0 };
                 }
 
+                if (sql.includes('FROM ledger_transactions lt') && sql.includes('JOIN ledger_entries le')) {
+                    return {
+                        rows: [{ hdr_dr: '100.00', hdr_cr: '100.00', ent_dr: '100.00', ent_cr: '100.00', bad_amt: '0' }],
+                        rowCount: 1,
+                    };
+                }
+
                 if (
                     sql.includes('INSERT INTO ledger_entries') ||
                     sql.includes('UPDATE accounts') ||
@@ -194,6 +201,32 @@ describe('accountingCore', () => {
             expect(advisoryLockQueryIndex).toBeGreaterThanOrEqual(0);
             expect(transactionNumberQueryIndex).toBeGreaterThanOrEqual(0);
             expect(advisoryLockQueryIndex).toBeLessThan(transactionNumberQueryIndex);
+        });
+    });
+
+    describe('assertWrittenJournalMatchesHeader (fail-closed read-back)', () => {
+        const client = mockClient as unknown as Parameters<typeof accountingCore.AccountingCore.assertWrittenJournalMatchesHeader>[0];
+        const readBack = (row: Record<string, string> | null) =>
+            mockQuery.mockResolvedValueOnce({ rows: row ? [row] : [], rowCount: row ? 1 : 0 });
+
+        it('accepts a journal whose header equals its entries', async () => {
+            readBack({ hdr_dr: '100.00', hdr_cr: '100.00', ent_dr: '100.00', ent_cr: '100.00', bad_amt: '0' });
+            await expect(accountingCore.AccountingCore.assertWrittenJournalMatchesHeader(client, 't1')).resolves.toBeUndefined();
+        });
+
+        it('rejects a journal with no entries, a header/entry mismatch, or a bad Amount column', async () => {
+            readBack(null);
+            await expect(accountingCore.AccountingCore.assertWrittenJournalMatchesHeader(client, 't1')).rejects.toThrow(
+                'Posted journal has no entries',
+            );
+            readBack({ hdr_dr: '100.00', hdr_cr: '100.00', ent_dr: '90.00', ent_cr: '100.00', bad_amt: '0' });
+            await expect(accountingCore.AccountingCore.assertWrittenJournalMatchesHeader(client, 't1')).rejects.toThrow(
+                /header\/Amount does not match/,
+            );
+            readBack({ hdr_dr: '100.00', hdr_cr: '100.00', ent_dr: '100.00', ent_cr: '100.00', bad_amt: '1' });
+            await expect(accountingCore.AccountingCore.assertWrittenJournalMatchesHeader(client, 't1')).rejects.toThrow(
+                /amount-column mismatches 1/,
+            );
         });
     });
 

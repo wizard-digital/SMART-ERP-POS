@@ -33,7 +33,9 @@ describe('DocInt Increment 1–4 evidence', () => {
   it('does not call AccountingCore or create journals', () => {
     expect(joined).not.toMatch(/createJournalEntry/);
     expect(joined).not.toMatch(/AccountingCore/);
-    expect(joined).not.toMatch(/ledger_transactions/);
+    // Read-only dependency checks may SELECT journals; nothing here may write them.
+    expect(joined).not.toMatch(/(INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+"?ledger_(transactions|entries)/i);
+    expect(joined).not.toMatch(/ledger_entries/);
   });
 
   it('does not finalize GR, bill from GRN, or send PO', () => {
@@ -66,9 +68,16 @@ describe('DocInt Increment 1–4 evidence', () => {
     expect(ssot).toMatch(/createGR/);
     expect(ssot).toMatch(/READY_FOR_ADAPTER/);
     expect(ssot).toMatch(/COMMITTED is reserved/i);
-    // Draft adapters must not assign COMMITTED status
+    // Draft adapters must not assign COMMITTED status; only the finalized-GR heal does.
     expect(serviceText).not.toMatch(/status:\s*'COMMITTED'/);
-    expect(serviceText).not.toMatch(/applyDocIntelligenceStatus\([^,]+,\s*'COMMITTED'/);
+    const commits = serviceText.match(/'COMMITTED',\s*\n\s*\{ by: null, note: `goods-received:/g) ?? [];
+    expect(commits).toHaveLength(1);
+    const healStart = serviceText.indexOf('private async ensureUsageCurrent(');
+    const healEnd = serviceText.indexOf('private async findReuseBlock(');
+    const heal = serviceText.slice(healStart, healEnd);
+    expect(heal).toMatch(/if \(gr\?\.status !== 'COMPLETED'\) return state;/);
+    expect(heal).toMatch(/'COMMITTED'/);
+    expect(serviceText.slice(0, healStart) + serviceText.slice(healEnd)).not.toMatch(/'COMMITTED',\s*\n?\s*\{/);
   });
 
   it('does not write partner mapping tables or call matchImportLine', () => {

@@ -8,6 +8,7 @@ import { requirePermission, requireAnyPermission, getRbacService } from '../../r
 import { normalizeResponse, normalizePaginatedResponse } from '../../utils/caseConverter.js';
 import { POSSaleSchema, POSSaleLineItemSchema } from '../../../../shared/zod/pos-sale.js';
 import { asyncHandler } from '../../middleware/errorHandler.js';
+import { isZodError } from '../../utils/isZodError.js';
 import {
   shouldRestrictSalesToOwnUser,
   canProcessRefundType,
@@ -338,7 +339,7 @@ export const salesController = {
         warnings: result.warnings,
       });
     } catch (error: unknown) {
-      if (error instanceof z.ZodError) {
+      if (isZodError(error)) {
         res.status(400).json({
           success: false,
           error: 'Validation failed',

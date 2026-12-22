@@ -1,0 +1,2 @@
+ops/**/*.sh text eol=lf
+ops/**/*.mjs text eol=lf

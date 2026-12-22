@@ -23,6 +23,15 @@ describe('invoiceRepository.listInvoices payment filters', () => {
     expect(countSql).not.toMatch(/i\.status = '\$1'/);
   });
 
+  test('customer list includes DIST_INVOICE (delivery AR)', async () => {
+    await invoiceRepository.listInvoices(mockPool, 1, 20, { customerId: 'cust-1' });
+
+    const countSql = String((mockPool.query as jest.Mock).mock.calls[0][0]);
+    expect(countSql).toContain('DIST_INVOICE');
+    expect(countSql).toContain('OPENING_BALANCE');
+    expect(countSql).toContain('i.customer_id = $1');
+  });
+
   test('UNPAID passes exact status match', async () => {
     await invoiceRepository.listInvoices(mockPool, 1, 20, { status: 'UNPAID' });
 

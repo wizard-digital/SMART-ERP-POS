@@ -342,6 +342,58 @@ describe('goodsReceiptService', () => {
         });
     });
 
+    describe('finalizeGR duplicate lot rows', () => {
+        const item = (over: Record<string, unknown> = {}) => ({
+            id: `gri-${Math.random()}`,
+            productId: 'p-oracure',
+            productName: 'Oracure Gel 15gm',
+            poItemId: 'poi-1',
+            orderedQuantity: 3,
+            receivedQuantity: 3,
+            unitCost: 1000,
+            batchNumber: null,
+            expiryDate: '2027-07-02',
+            isBonus: false,
+            ...over,
+        });
+
+        it('refuses to finalize when one PO line carries the same batch/expiry twice', async () => {
+            mockGRRepo.getGRById.mockResolvedValue({
+                gr: { id: 'gr-dup', status: 'DRAFT', purchaseOrderId: null },
+                items: [item(), item(), item()],
+            });
+            await expect(goodsReceiptService.finalizeGR(mockPool, 'gr-dup')).rejects.toThrow(
+                /same batch\/expiry appears on more than one line/,
+            );
+            expect(mockGRRepo.finalizeGR).not.toHaveBeenCalled();
+        });
+
+        it('treats batch case/whitespace as the same lot', async () => {
+            mockGRRepo.getGRById.mockResolvedValue({
+                gr: { id: 'gr-dup2', status: 'DRAFT', purchaseOrderId: null },
+                items: [item({ batchNumber: 'B1' }), item({ batchNumber: ' b1 ' })],
+            });
+            await expect(goodsReceiptService.finalizeGR(mockPool, 'gr-dup2')).rejects.toThrow(
+                /same batch\/expiry appears on more than one line/,
+            );
+        });
+
+        it('distinct batches on one PO line (or a bonus row) are not duplicates', async () => {
+            mockGRRepo.getGRById.mockResolvedValue({
+                gr: { id: 'gr-ok', status: 'DRAFT', purchaseOrderId: null },
+                items: [
+                    item({ batchNumber: 'A', receivedQuantity: 1 }),
+                    item({ batchNumber: 'B', receivedQuantity: 2 }),
+                    item({ batchNumber: 'A', receivedQuantity: 1, isBonus: true }),
+                ],
+            });
+            const outcome = await goodsReceiptService
+                .finalizeGR(mockPool, 'gr-ok')
+                .then(() => 'ok', (e: Error) => e.message);
+            expect(outcome).not.toMatch(/same batch\/expiry appears on more than one line/);
+        });
+    });
+
     describe('listGRs', () => {
         it('should return paginated goods receipts', async () => {
             mockGRRepo.listGRs.mockResolvedValue({

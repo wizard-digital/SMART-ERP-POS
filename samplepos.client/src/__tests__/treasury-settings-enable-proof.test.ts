@@ -13,25 +13,34 @@ function readSrc(relativePath: string): string {
 }
 
 describe('Treasury Settings → Tax enable toggle — static proof', () => {
-  it('Tax tab includes treasuryDocumentEnabled and saves it immediately (not via Save Tax Settings)', () => {
+  it('Tax tab includes the Treasury documents toggle and saves it immediately (not via Save Tax Settings)', () => {
     const src = readSrc('pages/settings/tabs/SystemSettingsTab.tsx');
     expect(src).toContain('function TaxSettings');
-    expect(src).toContain('id="treasuryDocumentEnabled"');
-    expect(src).toContain('Enable Treasury Documents');
     expect(src).toContain('treasuryDocumentEnabled?: boolean');
-    expect(src).toContain('onSave({ treasuryDocumentEnabled: e.target.checked })');
 
+    // The catalog-driven modules panel renders after the tax form closes, so its toggles
+    // save on change and are never bundled into Save Tax Settings.
     const taxStart = src.indexOf('function TaxSettings');
     const saveTax = src.indexOf('Save Tax Settings', taxStart);
-    const checkbox = src.indexOf('id="treasuryDocumentEnabled"', taxStart);
-    expect(checkbox).toBeGreaterThan(saveTax);
+    const formEnd = src.indexOf('</form>', saveTax);
+    const panelAt = src.indexOf('<TenantCapabilitiesSettingsPanel', taxStart);
     expect(src.slice(taxStart, saveTax)).toContain('data-tax-settings-form');
-    expect(src.slice(taxStart, saveTax)).not.toContain('id="treasuryDocumentEnabled"');
+    expect(panelAt).toBeGreaterThan(formEnd);
+    expect(panelAt).toBeLessThan(src.indexOf('function AlertSettings'));
+
+    const catalog = readSrc('../../shared/capabilities/tenantCapabilityCatalog.ts');
+    const treasury = catalog.slice(catalog.indexOf("id: 'treasury_documents'"));
+    expect(treasury).toContain("label: 'Treasury documents'");
+    expect(treasury).toContain("settingsKey: 'treasuryDocumentEnabled'");
+
+    const panel = readSrc('components/settings/TenantCapabilitiesSettingsPanel.tsx');
+    expect(panel).toContain('const inputId = def.settingsKey');
+    expect(panel).toContain('onSave(patch)');
   });
 
   it('Disabled notice points operators to Settings → Tax', () => {
     const notice = readSrc('components/treasury/TreasuryFeatureDisabledNotice.tsx');
-    expect(notice).toContain('Settings → Tax → Enable Treasury Documents');
+    expect(notice).toContain('Settings → Tax → Modules &amp; engines → Treasury documents');
     expect(notice).not.toContain('treasury_document_enabled');
     expect(notice).not.toContain('POST /api/treasury/documents');
 

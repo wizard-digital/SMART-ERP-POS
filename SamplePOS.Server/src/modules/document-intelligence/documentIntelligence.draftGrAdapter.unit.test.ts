@@ -12,6 +12,14 @@ const getPOById = jest.fn();
 const findDraftGRByPurchaseOrderId = jest.fn(async () => null);
 const updateDocumentMetadata = jest.fn(async () => undefined);
 const findById = jest.fn();
+// No other uploads of this file/invoice; linked GR not finalized.
+const noOtherUploads = {
+  findByContentHash: async () => [],
+  findSameDocumentNumber: async () => [],
+  findRetentionPolicyOverride: async () => null,
+  findBusinessDependencies: async () => [],
+  findGoodsReceiptStatus: async () => null,
+};
 const logAction = jest.fn(async () => undefined);
 
 jest.unstable_mockModule('../purchase-orders/purchaseOrderService.js', () => ({
@@ -33,6 +41,7 @@ jest.unstable_mockModule('../documents/documentService.js', () => ({
 }));
 jest.unstable_mockModule('../audit/auditService.js', () => ({ logAction }));
 jest.unstable_mockModule('../../utils/dateRange.js', () => ({
+  BUSINESS_TIMEZONE: 'Africa/Kampala',
   getBusinessDate: () => '2026-12-13',
   getBusinessYear: () => 2026,
   getBusinessMonth: () => 12,
@@ -187,7 +196,7 @@ describe('DocInt draft GR adapter', () => {
     });
 
     const svc = new DocumentIntelligenceService({} as never);
-    (svc as unknown as { repo: { findById: typeof findById } }).repo = { findById };
+    (svc as unknown as { repo: unknown }).repo = { findById, ...noOtherUploads };
 
     const result = await svc.prepareDraftGoodsReceipt('doc-1', actor as never);
     expect(submitPO).toHaveBeenCalledWith(expect.anything(), 'po-1', actor.userId);
@@ -227,7 +236,7 @@ describe('DocInt draft GR adapter', () => {
     findById.mockResolvedValue(doc as never);
 
     const svc = new DocumentIntelligenceService({} as never);
-    (svc as unknown as { repo: { findById: typeof findById } }).repo = { findById };
+    (svc as unknown as { repo: unknown }).repo = { findById, ...noOtherUploads };
 
     const result = await svc.prepareDraftGoodsReceipt('doc-1', actor as never);
     expect(createGR).not.toHaveBeenCalled();
@@ -239,7 +248,7 @@ describe('DocInt draft GR adapter', () => {
     const doc = makeDoc({ linkedBusiness: null });
     findById.mockResolvedValue(doc as never);
     const svc = new DocumentIntelligenceService({} as never);
-    (svc as unknown as { repo: { findById: typeof findById } }).repo = { findById };
+    (svc as unknown as { repo: unknown }).repo = { findById, ...noOtherUploads };
     await expect(svc.prepareDraftGoodsReceipt('doc-1', actor as never)).rejects.toMatchObject({
       statusCode: 409,
     });
@@ -297,7 +306,7 @@ describe('DocInt draft GR adapter', () => {
     findById.mockResolvedValue(doc as never);
 
     const svc = new DocumentIntelligenceService({} as never);
-    (svc as unknown as { repo: { findById: typeof findById } }).repo = { findById };
+    (svc as unknown as { repo: unknown }).repo = { findById, ...noOtherUploads };
     await expect(svc.prepareDraftGoodsReceipt('doc-1', actor as never)).rejects.toMatchObject({
       statusCode: 409,
       code: 'BR-INV-011',
@@ -361,7 +370,7 @@ describe('DocInt draft GR adapter', () => {
     });
 
     const svc = new DocumentIntelligenceService({} as never);
-    (svc as unknown as { repo: { findById: typeof findById } }).repo = { findById };
+    (svc as unknown as { repo: unknown }).repo = { findById, ...noOtherUploads };
     await svc.prepareDraftGoodsReceipt('doc-1', actor as never);
     expect(createGR.mock.calls[0]?.[1]).toMatchObject({
       items: [
@@ -373,5 +382,119 @@ describe('DocInt draft GR adapter', () => {
         }),
       ],
     });
+  });
+
+  const oracureLot = (over: Record<string, unknown> = {}) => ({
+    batchNumber: null,
+    manufacturingDate: null,
+    expiryDate: '2027-07-02',
+    expiryPrecision: 'DAY',
+    originalExpiryText: '2027-07-02',
+    originalMfgText: null,
+    quantity: 3,
+    uom: 'PCS',
+    sourcePage: 1,
+    fieldConfidence: 0.8,
+    reviewStatus: 'EXTRACTED',
+    flags: [],
+    ...over,
+  });
+  const oracureDoc = (lots: unknown[]) =>
+    makeDoc({
+      classification: 'SUPPLIER_TAX_INVOICE',
+      extraction: {
+        providerId: 't',
+        extractedAt: new Date().toISOString(),
+        warnings: [],
+        header: { externalDocumentNumber: 'INV-ORACURE' },
+        lines: [
+          {
+            sourceLineNumber: 1,
+            description: 'Oracure Gel 15gm',
+            supplierProductCode: '241786',
+            quantity: 3,
+            unitPrice: 5000,
+            proposedLots: lots,
+          },
+        ],
+      },
+    });
+  const oracurePo = {
+    po: { id: 'po-1', status: 'PENDING', poNumber: 'PO-1' },
+    items: [
+      { id: 'poi-1', productId: 'prod-1', productName: 'Oracure Gel 15gm', quantity: 3, unitCost: 1, uomId: null },
+    ],
+  };
+  const latestDoc = (doc: ReturnType<typeof makeDoc>) =>
+    findById.mockResolvedValueOnce(doc as never).mockImplementation(async () => {
+      const latestMeta = updateDocumentMetadata.mock.calls.at(-1)?.[1] as
+        | { docIntelligence?: unknown }
+        | undefined;
+      return { ...doc, metadata: latestMeta ?? doc.metadata } as never;
+    });
+
+  it('stored doc with repeated lot rows (production repeat) heals and seeds ONE GR item of qty 3', async () => {
+    const doc = oracureDoc([oracureLot(), oracureLot(), oracureLot(), oracureLot()]);
+    getPOById.mockResolvedValue(oracurePo as never);
+    latestDoc(doc);
+    const svc = new DocumentIntelligenceService({} as never);
+    (svc as unknown as { repo: unknown }).repo = { findById, ...noOtherUploads };
+    await svc.prepareDraftGoodsReceipt('doc-1', actor as never);
+
+    const items = (createGR.mock.calls[0]?.[1] as { items: Array<{ receivedQuantity: number }> }).items;
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ receivedQuantity: 3, expiryDate: '2027-07-02', batchNumber: '241786' });
+    // Healed lots were persisted (stale duplicates do not survive in storage).
+    const firstWrite = updateDocumentMetadata.mock.calls[0]?.[1] as {
+      docIntelligence: { extraction: { lines: Array<{ proposedLots: unknown[] }> } };
+    };
+    expect(firstWrite.docIntelligence.extraction.lines[0].proposedLots).toHaveLength(1);
+  });
+
+  it('refuses draft GR (409 DOCINT_LOT_QTY_UNCONFIRMED) when several batches do not add up to the line', async () => {
+    const doc = oracureDoc([
+      oracureLot({ batchNumber: 'A', quantity: 3 }),
+      oracureLot({ batchNumber: 'B', quantity: 3 }),
+    ]);
+    getPOById.mockResolvedValue(oracurePo as never);
+    latestDoc(doc);
+    const svc = new DocumentIntelligenceService({} as never);
+    (svc as unknown as { repo: unknown }).repo = { findById, ...noOtherUploads };
+    await expect(svc.prepareDraftGoodsReceipt('doc-1', actor as never)).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'DOCINT_LOT_QTY_UNCONFIRMED',
+    });
+    expect(createGR).not.toHaveBeenCalled();
+  });
+
+  it('balanced batches seed one GR item per batch with their own quantities (sum = line)', async () => {
+    const doc = oracureDoc([
+      oracureLot({ batchNumber: 'A', quantity: 1 }),
+      oracureLot({ batchNumber: 'B', quantity: 2, expiryDate: '2028-01-31', originalExpiryText: '2028-01-31' }),
+    ]);
+    getPOById.mockResolvedValue(oracurePo as never);
+    latestDoc(doc);
+    const svc = new DocumentIntelligenceService({} as never);
+    (svc as unknown as { repo: unknown }).repo = { findById, ...noOtherUploads };
+    await svc.prepareDraftGoodsReceipt('doc-1', actor as never);
+    const items = (createGR.mock.calls[0]?.[1] as {
+      items: Array<{ receivedQuantity: number; batchNumber: string }>;
+    }).items;
+    expect(items.map((i) => [i.batchNumber, i.receivedQuantity])).toEqual([
+      ['A', 1],
+      ['B', 2],
+    ]);
+  });
+
+  it('lot correction equal to stored lots writes nothing (no correction pile-up from auto-save)', async () => {
+    const doc = oracureDoc([oracureLot()]);
+    findById.mockResolvedValue(doc as never);
+    const svc = new DocumentIntelligenceService({} as never);
+    (svc as unknown as { repo: unknown }).repo = { findById, ...noOtherUploads };
+    await svc.correct('doc-1', 'lines.0.proposedLots', [oracureLot(), oracureLot()], actor as never, 'lot-review');
+    const writes = updateDocumentMetadata.mock.calls.map(
+      (c) => (c[1] as { docIntelligence: { corrections: unknown[] } }).docIntelligence.corrections.length,
+    );
+    expect(writes.every((n) => n === 0)).toBe(true);
   });
 });

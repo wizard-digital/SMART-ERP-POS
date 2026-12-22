@@ -5,6 +5,7 @@ import type { Request, Response, NextFunction } from 'express';
 import { ZodError } from 'zod';
 import logger from '../utils/logger.js';
 import { BusinessRuleException } from '../errors/BusinessRuleException.js';
+import { isZodError } from '../utils/isZodError.js';
 
 // Custom error class for application errors
 export class AppError extends Error {
@@ -107,7 +108,7 @@ export function errorHandler(
       user: req.user?.id,
       requestId: req.requestId,
     });
-  } else if (error instanceof ZodError) {
+  } else if (isZodError(error)) {
     logger.debug('Zod validation error', {
       errors: error.errors,
       path: req.path,
@@ -124,7 +125,7 @@ export function errorHandler(
   }
 
   // Handle Zod validation errors
-  if (error instanceof ZodError) {
+  if (isZodError(error)) {
     const formattedErrors = error.errors.map((err) => ({
       path: err.path.join('.'),
       message: err.message,

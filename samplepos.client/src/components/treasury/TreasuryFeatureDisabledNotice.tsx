@@ -12,7 +12,7 @@ export function TreasuryFeatureDisabledNotice({
       <p className="font-medium">{featureLabel} is not enabled for this company.</p>
       <p className="mt-1 text-amber-800/90">
         An admin can turn it on under{' '}
-        <span className="font-medium">Settings → Tax → Enable Treasury Documents</span>. Until then,
+        <span className="font-medium">Settings → Tax → Modules &amp; engines → Treasury documents</span>. Until then,
         existing cash register and banking workflows stay the same.
       </p>
     </div>

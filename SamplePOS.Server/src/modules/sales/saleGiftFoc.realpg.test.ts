@@ -36,7 +36,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await db?.drop();
-});
+}, 120000);
 
 const maybe = (name: string, fn: () => Promise<void>) =>
   it(name, async () => {

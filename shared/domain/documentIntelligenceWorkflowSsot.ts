@@ -4,10 +4,12 @@
  */
 import {
   canReprocessDocIntelligence,
+  docIntReuseBlockMessage,
   isReadyForAdapter,
   isTerminalDocIntelligenceStatus,
   type DocIntelligenceState,
 } from './documentIntelligenceSsot.js';
+import { docIntLifecycleReadOnlyReason } from './documentIntelligenceLifecycleSsot.js';
 
 export type DocIntWorkbenchAction =
   | 'retry'
@@ -55,10 +57,13 @@ export function docIntelligenceWorkbench(state: DocIntelligenceState): {
   const status = state.status;
   const po = Boolean(state.linkedBusiness?.purchaseOrderId);
   const gr = Boolean(state.linkedBusiness?.goodsReceiptId);
-  const closed = isTerminalDocIntelligenceStatus(status);
+  const readOnly = docIntLifecycleReadOnlyReason(state);
+  const closed = isTerminalDocIntelligenceStatus(status) || readOnly != null;
   const reviewable =
     status === 'EXTRACTED' || status === 'NEEDS_REVIEW' || status === 'READY_FOR_ADAPTER';
   const ready = reviewable && isReadyForAdapter(state);
+  // Another upload of the same file/invoice is already used — this one may only be cancelled.
+  const reuse = !po && !gr && state.reuseBlock ? docIntReuseBlockMessage(state.reuseBlock) : null;
 
   let phase: DocIntWorkbenchPhase = 'intake';
   if (closed) phase = 'closed';
@@ -102,15 +107,17 @@ export function docIntelligenceWorkbench(state: DocIntelligenceState): {
         : 'Prepare one draft goods receipt',
   );
   // Cancel never undoes a PO/GR. Once goods are prepared or received, cancel is closed.
+  const grRef = state.linkedBusiness?.goodsReceiptNumber ?? state.linkedBusiness?.goodsReceiptId;
+  const poRef = state.linkedBusiness?.purchaseOrderNumber ?? state.linkedBusiness?.purchaseOrderId;
   set(
     'cancel',
     !closed && !po && !gr,
     closed
       ? 'Already closed'
       : gr
-        ? 'Cannot cancel — a goods receipt is already linked. Reverse or cancel that receipt on Goods Receipts if needed.'
+        ? `Cannot cancel — goods receipt ${grRef} is already linked. Reverse or cancel that receipt on Goods Receipts if needed.`
         : po
-          ? 'Cannot cancel — a purchase order is already linked. Cancel or close that PO separately if needed.'
+          ? `Cannot cancel — purchase order ${poRef} is already linked. Cancel or close that PO separately if needed.`
           : 'Cancel this staging document',
   );
   set(
@@ -138,6 +145,24 @@ export function docIntelligenceWorkbench(state: DocIntelligenceState): {
     reviewable && !po,
     po ? 'Header corrections are locked after the draft purchase order' : 'Correct extracted fields during review',
   );
+
+  if (reuse) {
+    for (const action of ALL) {
+      if (action !== 'cancel') actions[action] = gate(false, reuse);
+    }
+  }
+  if (closed && !readOnly) {
+    const why =
+      status === 'CANCELLED'
+        ? 'Cancelled — the document is read-only.'
+        : 'Goods received — the document is read-only.';
+    for (const action of ALL) {
+      if (!actions[action].allowed) actions[action] = gate(false, why);
+    }
+  }
+  if (readOnly) {
+    for (const action of ALL) actions[action] = gate(false, readOnly);
+  }
 
   for (const action of ALL) {
     if (!actions[action]) actions[action] = gate(false, 'Not available');

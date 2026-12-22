@@ -30,17 +30,28 @@ describe('cashierLockdown', () => {
     expect(isCashierAllowedPath('/inventory/store-transfers')).toBe(false);
   });
 
+  const PLAN = ['pos', 'sales', 'customers', 'inventory', 'restaurant'];
+
   it('includes orders queue and inventory in cashier navigation', () => {
     expect(CASHIER_NAV_ITEMS.some((item) => item.path === '/orders-queue')).toBe(true);
     expect(CASHIER_NAV_ITEMS.some((item) => item.path.includes('/inventory'))).toBe(true);
-    expect(resolveCashierNavItems(true).some((item) => item.path.includes('/inventory'))).toBe(
-      true,
-    );
+    expect(
+      resolveCashierNavItems(true, null, PLAN).some((item) => item.path.includes('/inventory')),
+    ).toBe(true);
+  });
+
+  it('nav is fail-closed: no plan features means no plan-gated items', () => {
+    expect(resolveCashierNavItems(true)).toEqual([]);
+    expect(resolveCashierNavItems(false, null, ['pos']).map((i) => i.path)).toEqual([
+      '/pos',
+      '/orders-queue',
+    ]);
   });
 
   it('restaurant mode: cashier uses Restaurant FOH instead of retail POS', () => {
     expect(resolveCashierHomePath(true)).toBe('/restaurant');
-    expect(resolveCashierNavItems(true)[0]?.path).toBe('/restaurant');
+    expect(resolveCashierNavItems(true, null, PLAN)[0]?.path).toBe('/restaurant');
+    expect(resolveCashierNavItems(true, null, PLAN).some((i) => i.path === '/pos')).toBe(false);
     expect(isCashierAllowedPath('/pos', { restaurantEnabled: true })).toBe(false);
     expect(isCashierAllowedPath('/restaurant', { restaurantEnabled: true })).toBe(true);
   });

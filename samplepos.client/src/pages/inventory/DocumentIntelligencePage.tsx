@@ -7,9 +7,11 @@ import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
 import {
   DOC_INTELLIGENCE_CLASSIFICATIONS,
+  docIntReuseBlockMessage,
   isDocIntReviewBlockingWarning,
   type DocIntelligenceClassification,
   type DocIntelligenceProposedLot,
+  type DocIntelligenceReuseBlock,
   type DocIntelligenceState,
   type DocIntelligenceStatus,
 } from '@shared/domain/documentIntelligenceSsot';
@@ -21,14 +23,31 @@ import {
 } from '@shared/domain/documentIntelligenceWorkflowSsot';
 import {
   detectedLotSignals,
+  docIntLotReviewDraft,
   docIntLotReviewVisibility,
   pickDocumentExpiryWhenProductTracksExpiry,
+  proposedLotQuantityAllocation,
 } from '@shared/domain/documentIntelligenceLotSsot';
 import {
   documentLineCommercialSnapshot,
   productCreatePrefillFromDocumentLine,
 } from '@shared/domain/documentIntelligenceCommercialSsot';
-import documentIntelligenceApi from '../../api/documentIntelligence';
+import {
+  docIntLifecycleStage,
+  docIntLifecycleStageLabel,
+  type DocIntDuplicateMatch,
+  type DocIntLifecycleFilter,
+  type DocIntLifecycleState,
+} from '@shared/domain/documentIntelligenceLifecycleSsot';
+import documentIntelligenceApi, { type DocIntGovernanceView } from '../../api/documentIntelligence';
+import {
+  DocIntGovernancePanel,
+  DocIntLifecycleFilterBar,
+  DocIntReasonDialog,
+  LIFECYCLE_FILTER_LABEL,
+  STAGE_CLASS,
+  type ReasonDialogRequest,
+} from './DocumentIntelligenceGovernance';
 import { toastApiError } from '../../utils/errorHandler';
 import { useCanAccess } from '../../components/auth/ProtectedRoute';
 import { useSuppliers } from '../../hooks/useSuppliers';
@@ -129,7 +148,11 @@ type DocRow = {
       preparedBy?: string | null;
       grPreparedAt?: string | null;
       grPreparedBy?: string | null;
+      goodsReceivedAt?: string | null;
     } | null;
+    reuseBlock?: DocIntelligenceReuseBlock | null;
+    duplicateMatches?: DocIntDuplicateMatch[];
+    lifecycle?: DocIntLifecycleState | null;
     corrections?: Array<{
       path: string;
       previousValue: unknown;
@@ -147,6 +170,34 @@ type DocRow = {
     }>;
     failureReason?: string | null;
   } | null;
+  /** Present on single-document reads (not on list rows). */
+  governance?: DocIntGovernanceView | null;
+};
+
+function rowStage(row: DocRow) {
+  return row.state ? docIntLifecycleStage(row.state) : 'ACTIVE';
+}
+
+/** Archive / purge overlay next to the status (status itself is unchanged by archive). */
+function StageChip({ row }: { row: DocRow }) {
+  const stage = rowStage(row);
+  if (stage !== 'ARCHIVED' && stage !== 'PURGED') return null;
+  return (
+    <span
+      className={cn('ml-1 inline-flex rounded-full px-2 py-0.5 text-xs font-medium', STAGE_CLASS[stage])}
+      data-docint-row-stage={stage}
+    >
+      {docIntLifecycleStageLabel(stage)}
+    </span>
+  );
+}
+
+const EMPTY_LIST_TEXT: Record<DocIntLifecycleFilter, string> = {
+  active: 'No documents in progress. Import a supplier file to begin.',
+  completed: 'No documents with goods received yet.',
+  cancelled: 'No cancelled documents.',
+  archived: 'No archived documents.',
+  all: 'No documents yet. Import a supplier file to begin.',
 };
 
 type DraftBuffer = {
@@ -195,8 +246,8 @@ const STATUS_META: Record<
   EXTRACTED: { label: 'Extracted', className: 'bg-emerald-50 text-emerald-800' },
   NEEDS_REVIEW: { label: 'Needs review', className: 'bg-amber-100 text-amber-900' },
   READY_FOR_ADAPTER: { label: 'Ready', className: 'bg-emerald-100 text-emerald-900' },
-  // Reserved — draft PO/GR do not set COMMITTED; authoritative commit only (Inc 5+).
-  COMMITTED: { label: 'Committed', className: 'bg-green-100 text-green-900' },
+  // Set only when the linked goods receipt is finalized; draft PO/GR never set it.
+  COMMITTED: { label: 'Goods received', className: 'bg-green-100 text-green-900' },
   FAILED: { label: 'Failed', className: 'bg-red-100 text-red-800' },
   CANCELLED: { label: 'Cancelled', className: 'bg-gray-100 text-gray-600' },
 };
@@ -249,7 +300,7 @@ function activeStep(status?: string | null): number {
     case 'READY_FOR_ADAPTER':
       return 3;
     case 'COMMITTED':
-      return 4; // past Prepare — reserved for post-commit
+      return 4; // goods received on the linked GR
     default:
       return 0;
   }
@@ -261,6 +312,9 @@ export default function DocumentIntelligencePage() {
   const canPrepareGr = canCreatePo && canApprovePo;
   const canCreateProduct = useCanAccess([], ['inventory.create']);
   const canCreateSupplier = useCanAccess([], ['suppliers.create']);
+  const canGovern = useCanAccess([], ['admin.update']);
+  const [lifecycleFilter, setLifecycleFilter] = useState<DocIntLifecycleFilter>('active');
+  const [reasonRequest, setReasonRequest] = useState<ReasonDialogRequest | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const draftBuffers = useRef<Map<string, DraftBuffer>>(new Map());
   const [items, setItems] = useState<DocRow[]>([]);
@@ -294,6 +348,7 @@ export default function DocumentIntelligencePage() {
     try {
       const data = await documentIntelligenceApi.list({
         status: statusFilter || undefined,
+        lifecycle: lifecycleFilter,
         search: search.trim() || undefined,
         limit: 50,
       });
@@ -303,7 +358,7 @@ export default function DocumentIntelligencePage() {
     } finally {
       setLoading(false);
     }
-  }, [statusFilter, search]);
+  }, [statusFilter, lifecycleFilter, search]);
 
   useEffect(() => {
     void refresh();
@@ -475,6 +530,33 @@ export default function DocumentIntelligencePage() {
     });
   };
 
+  /** Reason-required lifecycle action; the server re-checks every gate and permission. */
+  const askReason = (req: Omit<ReasonDialogRequest, 'run'> & {
+    call: (id: string, input: { reason: string; date: string }) => Promise<DocRow>;
+    done: string;
+  }) => {
+    if (!selected) return;
+    const id = selected.document.id;
+    setReasonRequest({
+      ...req,
+      run: async (input) => {
+        setBusyAction(req.key);
+        try {
+          const data = await req.call(id, input);
+          setReasonRequest(null);
+          await applySelected(data);
+          toast.success(req.done);
+        } catch (err) {
+          toastApiError(err, 'Could not update this document');
+        } finally {
+          setBusyAction(null);
+        }
+      },
+    });
+  };
+
+  const governance = selected?.governance ?? null;
+
   const matching = selected?.state?.matching;
   // Defence-in-depth: never show financial summary chrome as product-match rows (SSOT).
   const lineMatches = (matching?.lines ?? []).filter((l) => {
@@ -484,10 +566,10 @@ export default function DocumentIntelligencePage() {
     const desc = String(ext?.description ?? (l as { description?: string }).description ?? '');
     return !isFinancialSummaryProductCandidate({
       description: desc,
-      quantity: ext?.quantity ?? null,
-      uom: ext?.uom ?? null,
-      unitPrice: ext?.unitPrice ?? null,
-      lineTotal: ext?.lineTotal ?? null,
+      quantity: (ext?.quantity as number | null | undefined) ?? null,
+      uom: (ext?.uom as string | null | undefined) ?? null,
+      unitPrice: (ext?.unitPrice as number | null | undefined) ?? null,
+      lineTotal: (ext?.lineTotal as number | null | undefined) ?? null,
     });
   });
   const workbench = selected?.state
@@ -540,7 +622,7 @@ export default function DocumentIntelligencePage() {
                 <AdaptiveSearch
                   value={search}
                   onChange={setSearch}
-                  placeholder="Search file name…"
+                  placeholder="Search file, invoice no. or supplier…"
                   label="Search documents"
                   presentationOverride="compact"
                 />
@@ -713,15 +795,18 @@ export default function DocumentIntelligencePage() {
             data-docint-list="true"
           >
             <div className="border-b border-stone-100 px-3 py-2 flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-stone-900">Documents</h2>
+              <h2 className="text-sm font-semibold text-stone-900">
+                Documents · {LIFECYCLE_FILTER_LABEL[lifecycleFilter]}
+              </h2>
               {loading ? <span className="text-xs text-stone-500">Loading…</span> : null}
             </div>
+            <DocIntLifecycleFilterBar value={lifecycleFilter} onChange={setLifecycleFilter} />
 
             {/* Mobile cards */}
             <div className="md:hidden divide-y divide-stone-100">
               {!items.length && !loading ? (
                 <p className="px-4 py-10 text-center text-sm text-stone-500">
-                  No documents yet. Import a supplier file to begin.
+                  {EMPTY_LIST_TEXT[lifecycleFilter]}
                 </p>
               ) : (
                 items.map((row) => (
@@ -748,6 +833,7 @@ export default function DocumentIntelligencePage() {
                         >
                           {statusLabel(row.state?.status)}
                         </span>
+                        <StageChip row={row} />
                       </div>
                     </button>
                   </MobileListCard>
@@ -788,6 +874,7 @@ export default function DocumentIntelligencePage() {
                           >
                             {statusLabel(row.state?.status)}
                           </span>
+                          <StageChip row={row} />
                         </td>
                         <td className="px-3 py-2 text-stone-600 truncate max-w-[8rem]">
                           {formatClass(row.state?.classification)}
@@ -797,7 +884,7 @@ export default function DocumentIntelligencePage() {
                     {!items.length && !loading ? (
                       <tr>
                         <td colSpan={3} className="px-3 py-10 text-center text-stone-500">
-                          No documents yet. Import a supplier file to begin.
+                          {EMPTY_LIST_TEXT[lifecycleFilter]}
                         </td>
                       </tr>
                     ) : null}
@@ -857,8 +944,17 @@ export default function DocumentIntelligencePage() {
                   </Alert>
                 ) : null}
 
-                {!!selected.state?.businessDuplicateHints?.length ||
-                selected.state?.physicalDuplicateOfDocumentId ? (
+                {selected.state?.reuseBlock &&
+                !selected.state.linkedBusiness?.purchaseOrderId &&
+                !selected.state.linkedBusiness?.goodsReceiptId ? (
+                  <Alert variant="destructive" data-docint-reuse-blocked>
+                    <AlertDescription>
+                      {docIntReuseBlockMessage(selected.state.reuseBlock)}
+                    </AlertDescription>
+                  </Alert>
+                ) : !selected.state?.duplicateMatches?.length &&
+                  (!!selected.state?.businessDuplicateHints?.length ||
+                    selected.state?.physicalDuplicateOfDocumentId) ? (
                   <Alert>
                     <AlertDescription>
                       {selected.state.physicalDuplicateOfDocumentId
@@ -885,7 +981,20 @@ export default function DocumentIntelligencePage() {
                           </Link>
                         </div>
                       ) : null}
-                      {selected.state.linkedBusiness.goodsReceiptId ? (
+                      {selected.state.linkedBusiness.goodsReceiptId &&
+                      selected.state.status === 'COMMITTED' ? (
+                        <div data-docint-goods-received>
+                          Goods received on{' '}
+                          <Link
+                            className="font-semibold underline"
+                            to="/inventory/goods-receipts"
+                          >
+                            {selected.state.linkedBusiness.goodsReceiptNumber ??
+                              selected.state.linkedBusiness.goodsReceiptId}
+                          </Link>{' '}
+                          — this document is closed and cannot be used again.
+                        </div>
+                      ) : selected.state.linkedBusiness.goodsReceiptId ? (
                         <div>
                           Draft goods receipt{' '}
                           <Link
@@ -907,6 +1016,81 @@ export default function DocumentIntelligencePage() {
                     Multi-page document ({selected.state?.extraction?.pageCount} pages). Field
                     page tags appear under extracted fields when available.
                   </p>
+                ) : null}
+
+                {governance && selected.state ? (
+                  <DocIntGovernancePanel
+                    governance={governance}
+                    lifecycle={selected.state.lifecycle}
+                    duplicateMatches={selected.state.duplicateMatches ?? []}
+                    reuseBlock={selected.state.reuseBlock}
+                    canGovern={canGovern}
+                    busy={busyAction !== null}
+                    onOpenDocument={(id) => void openDetail(id)}
+                    onArchive={() =>
+                      askReason({
+                        key: 'archive',
+                        title: 'Archive document',
+                        description:
+                          'Removes it from the daily lists. The file, extracted data and history are kept and it can be restored.',
+                        confirmLabel: 'Archive',
+                        call: (id, { reason }) => documentIntelligenceApi.archive(id, reason),
+                        done: 'Archived',
+                      })
+                    }
+                    onRestore={() =>
+                      askReason({
+                        key: 'restore',
+                        title: 'Restore document',
+                        description: `${governance.gates.restore.reason} It stays read-only for processing.`,
+                        confirmLabel: 'Restore',
+                        call: (id, { reason }) => documentIntelligenceApi.restore(id, reason),
+                        done: 'Restored',
+                      })
+                    }
+                    onPlaceHold={() =>
+                      askReason({
+                        key: 'hold',
+                        title: 'Place legal hold',
+                        description: 'The document cannot be purged while the hold is in place.',
+                        confirmLabel: 'Place hold',
+                        call: (id, { reason }) => documentIntelligenceApi.placeLegalHold(id, reason),
+                        done: 'Legal hold placed',
+                      })
+                    }
+                    onReleaseHold={() =>
+                      askReason({
+                        key: 'release-hold',
+                        title: 'Release legal hold',
+                        description: 'Normal retention applies again after release.',
+                        confirmLabel: 'Release hold',
+                        call: (id, { reason }) => documentIntelligenceApi.releaseLegalHold(id, reason),
+                        done: 'Legal hold released',
+                      })
+                    }
+                    onExtend={() =>
+                      askReason({
+                        key: 'extend',
+                        title: 'Extend retention',
+                        description: 'Retention can only be lengthened, never shortened.',
+                        confirmLabel: 'Extend',
+                        withDate: { label: 'Keep until', min: governance.retention.expiresOn },
+                        call: (id, { reason, date }) => documentIntelligenceApi.extendRetention(id, date, reason),
+                        done: 'Retention extended',
+                      })
+                    }
+                    onOverrideDuplicate={(otherId) =>
+                      askReason({
+                        key: 'duplicate-override',
+                        title: 'Confirm this is a different invoice',
+                        description:
+                          'Only for a probable match you have checked against the other upload. Exact copies and confirmed same invoices cannot be overridden.',
+                        confirmLabel: 'Confirm different invoice',
+                        call: (id, { reason }) => documentIntelligenceApi.overrideDuplicate(id, otherId, reason),
+                        done: 'Recorded — this upload can be used',
+                      })
+                    }
+                  />
                 ) : null}
 
                 {/* Actions follow documentIntelligenceWorkbench — one primary next step */}
@@ -1038,11 +1222,17 @@ export default function DocumentIntelligencePage() {
                       size="sm"
                       className="text-red-700 border-red-200"
                       disabled={busyAction !== null}
+                      data-docint-cancel
                       onClick={() =>
-                        void runAction('cancel', async () => {
-                          const data = await documentIntelligenceApi.cancel(selected.document.id);
-                          await applySelected(data);
-                          toast.success('Cancelled');
+                        askReason({
+                          key: 'cancel',
+                          title: 'Cancel document',
+                          description:
+                            'Cancellation is final — the document cannot be edited or reopened. The file and history are kept.',
+                          confirmLabel: 'Cancel document',
+                          destructive: true,
+                          call: (id, { reason }) => documentIntelligenceApi.cancel(id, reason),
+                          done: 'Cancelled',
                         })
                       }
                     >
@@ -1126,6 +1316,7 @@ export default function DocumentIntelligencePage() {
                       );
                     })()}
 
+                    {allow('correctFields') ? (
                     <Button
                       type="button"
                       size="sm"
@@ -1134,6 +1325,7 @@ export default function DocumentIntelligencePage() {
                     >
                       {showAdvanced ? 'Hide corrections' : 'Correct type or a field'}
                     </Button>
+                    ) : null}
                     {showAdvanced && allow('correctFields') ? (
                     <div className="space-y-3">
                     {/* Classification */}
@@ -1249,7 +1441,7 @@ export default function DocumentIntelligencePage() {
                                 type="button"
                                 size="sm"
                                 variant="outline"
-                                disabled={!isUuid(c.supplierId)}
+                                disabled={!isUuid(c.supplierId) || !allow('editSupplier')}
                                 onClick={() => {
                                   if (!isUuid(c.supplierId)) {
                                     toast.error('Choose a supplier from the list');
@@ -1273,9 +1465,9 @@ export default function DocumentIntelligencePage() {
                         disabled={busyAction !== null}
                       />
                       ) : (
-                        <p className="text-xs text-stone-500">Supplier is fixed on the linked purchase order.</p>
+                        <p className="text-xs text-stone-500">{workbench?.actions.editSupplier.reason}</p>
                       )}
-                      {!matching?.supplier?.supplierId ? (
+                      {!matching?.supplier?.supplierId && allow('editSupplier') ? (
                         <div className="space-y-1.5">
                           <p className="text-xs font-medium text-amber-900">
                             Supplier not found in your supplier records.
@@ -1469,6 +1661,8 @@ export default function DocumentIntelligencePage() {
                               supplierProductCode={
                                 (ext?.supplierProductCode as string | null | undefined) ?? null
                               }
+                              lineQuantity={(ext?.quantity as number | null | undefined) ?? null}
+                              lineUom={(ext?.uom as string | null | undefined) ?? null}
                               productTracksExpiry={Boolean(
                                 (line.localProductId
                                   ? line.candidates.find((c) => c.productId === line.localProductId)
@@ -1730,6 +1924,23 @@ export default function DocumentIntelligencePage() {
                   </TabsContent>
 
                   <TabsContent value="history" className="mt-3 space-y-3">
+                    {selected.state?.lifecycle?.events?.length ? (
+                      <div data-docint-lifecycle-events>
+                        <h3 className="text-sm font-semibold text-stone-900 mb-1.5">Lifecycle</h3>
+                        <ul className="space-y-1.5 text-xs">
+                          {[...selected.state.lifecycle.events].reverse().map((e, i) => (
+                            <li key={`${e.at}-${e.action}-${i}`} className="rounded-md border border-stone-100 px-2 py-1.5">
+                              <span className="font-medium text-stone-900">
+                                {e.action.replace(/_/g, ' ').toLowerCase()} ·{' '}
+                                {docIntLifecycleStageLabel(e.fromStage)} → {docIntLifecycleStageLabel(e.toStage)}
+                              </span>
+                              {e.reason ? <span className="text-stone-500"> · {e.reason}</span> : null}
+                              <div className="text-stone-400 mt-0.5">{e.at}</div>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ) : null}
                     <div>
                       <h3 className="text-sm font-semibold text-stone-900 mb-1.5">Status timeline</h3>
                       {!selected.state?.statusHistory?.length ? (
@@ -1782,6 +1993,11 @@ export default function DocumentIntelligencePage() {
           </div>
         </div>
       </AdaptivePage>
+      <DocIntReasonDialog
+        request={reasonRequest}
+        busy={busyAction !== null}
+        onClose={() => setReasonRequest(null)}
+      />
       {showAddSupplier ? (
         <QuickCreateSupplierModal
           suggestedName={
@@ -1830,11 +2046,17 @@ export default function DocumentIntelligencePage() {
 
 type ReviewLot = Partial<DocIntelligenceProposedLot>;
 
+/** QUANTITY_UNCONFIRMED has its own sentence above the rows. */
+const lotFlagShownInline = (f: string) =>
+  f !== 'MISSING_BATCH' && f !== 'MISSING_EXPIRY' && f !== 'QUANTITY_UNCONFIRMED';
+
 function LotReviewBlock({
   lots,
   disabled,
   locked,
   supplierProductCode,
+  lineQuantity,
+  lineUom,
   productTracksExpiry,
   documentExpiryAuto,
   onSaveLots,
@@ -1845,6 +2067,8 @@ function LotReviewBlock({
   disabled: boolean;
   locked?: boolean;
   supplierProductCode?: string | null;
+  lineQuantity?: number | null;
+  lineUom?: string | null;
   /** Matched catalogue product has trackExpiry — system picks document expiry when usable. */
   productTracksExpiry?: boolean;
   documentExpiryAuto?: string | null;
@@ -1854,94 +2078,36 @@ function LotReviewBlock({
   if (locked) return null;
   const [manualEntry, setManualEntry] = useState(false);
   const [draft, setDraft] = useState<ReviewLot[]>(lots);
-  const [autoSavedKey, setAutoSavedKey] = useState<string | null>(null);
+  const lastAutoSaved = useRef<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  // Keyed on content: a parent re-render with equal lots must not reset what the operator typed.
+  const lotsKey = JSON.stringify(lots ?? []);
+  const review = useMemo(
+    () =>
+      docIntLotReviewDraft({
+        lots: JSON.parse(lotsKey) as ReviewLot[],
+        lineQuantity,
+        lineUom,
+        supplierProductCode,
+        productTracksExpiry,
+        documentExpiryAuto,
+      }),
+    [lotsKey, lineQuantity, lineUom, supplierProductCode, productTracksExpiry, documentExpiryAuto],
+  );
   useEffect(() => {
-    const code = (supplierProductCode || '').trim();
-    const vis0 = docIntLotReviewVisibility(lots);
-    let nextLots = vis0.visibleLots.length ? (vis0.visibleLots as ReviewLot[]) : [...lots];
-    // Strip SKU-echo "batch" only when there is no document expiry/MFG evidence.
-    // Pharmacy Tally invoices often print the same token as Batch and as ": CODE" — keep it.
-    nextLots = nextLots.map((lot) => {
-      const batchIsCode = code && String(lot.batchNumber || '').trim() === code;
-      const hasLotEvidence = Boolean(
-        lot.expiryDate || lot.originalExpiryText || lot.manufacturingDate || lot.originalMfgText,
-      );
-      if (batchIsCode && !hasLotEvidence) {
-        return { ...lot, batchNumber: null };
-      }
-      return lot;
-    });
-    // Auto-fill expiry from document when product tracks expiry — not a user input.
-    // Never strip a document batch just because it matches supplierProductCode.
-    if (productTracksExpiry && documentExpiryAuto) {
-      if (!nextLots.length) {
-        nextLots = [
-          {
-            batchNumber: null,
-            expiryDate: documentExpiryAuto,
-            expiryPrecision: 'DAY',
-            originalExpiryText: documentExpiryAuto,
-            quantity: null,
-            reviewStatus: 'EXTRACTED',
-            flags: [],
-          },
-        ];
-      } else {
-        nextLots = nextLots.map((lot) => ({
-          ...lot,
-          expiryDate: lot.expiryDate || documentExpiryAuto,
-          expiryPrecision: 'DAY',
-          originalExpiryText: lot.originalExpiryText || documentExpiryAuto,
-        }));
-      }
-    } else if (productTracksExpiry && !nextLots.length) {
-      nextLots = [
-        {
-          batchNumber: null,
-          expiryDate: '',
-          expiryPrecision: 'UNKNOWN',
-          originalExpiryText: null,
-          quantity: null,
-          reviewStatus: 'MISSING',
-          flags: ['MISSING_EXPIRY'],
-        },
-      ];
-    }
-    setDraft(nextLots);
-    const hasDocExpiry = nextLots.some(
-      (l) =>
-        Boolean(documentExpiryAuto) ||
-        (Boolean(l.expiryDate) && l.expiryPrecision === 'DAY') ||
-        Boolean(l.originalExpiryText && l.expiryDate),
-    );
-    if (vis0.visibleLots.length || productTracksExpiry) {
-      // Manual entry only when the document truly has no usable expiry.
-      setManualEntry(Boolean(productTracksExpiry && !hasDocExpiry && !vis0.visibleLots.length));
-    }
-  }, [lots, productTracksExpiry, documentExpiryAuto, supplierProductCode]);
+    setDraft(review.draft);
+    if (review.manualEntry != null) setManualEntry(review.manualEntry);
+  }, [review]);
 
-  // Persist document-sourced expiry once so draft GR receives it without a manual Save.
+  // Persist document-sourced expiry so draft GR receives it without a manual Save — only when
+  // it differs from what the server already holds, and at most once per proposal.
   useEffect(() => {
-    if (!productTracksExpiry || disabled) return;
-    const fromDoc =
-      documentExpiryAuto ||
-      draft.find((l) => l.expiryDate && l.expiryPrecision === 'DAY')?.expiryDate ||
-      null;
-    if (!fromDoc) return;
-    const key = `${fromDoc}|${draft.map((l) => `${l.batchNumber || ''}:${l.expiryDate || ''}`).join(',')}`;
-    if (autoSavedKey === key) return;
-    const ready = draft.some((l) => String(l.expiryDate || '').slice(0, 10) === String(fromDoc).slice(0, 10));
-    if (!ready) return;
-    setAutoSavedKey(key);
-    onSaveLots(
-      draft.map((l) => ({
-        ...l,
-        expiryDate: l.expiryDate || fromDoc,
-        expiryPrecision: 'DAY' as const,
-      })),
-    );
-  }, [productTracksExpiry, documentExpiryAuto, draft, disabled, autoSavedKey, onSaveLots]);
+    if (disabled || manualEntry || !review.autoSaveLots) return;
+    const key = JSON.stringify(review.autoSaveLots);
+    if (lastAutoSaved.current === key) return;
+    lastAutoSaved.current = key;
+    onSaveLots(review.autoSaveLots);
+  }, [review, disabled, manualEntry, onSaveLots]);
 
   const draftHasDocumentExpiry = draft.some(
     (l) =>
@@ -1954,6 +2120,9 @@ function LotReviewBlock({
     userRequestedManualEntry: manualEntry || Boolean(productTracksExpiry && !expiryResolved),
   });
   const showAutoExpiry = Boolean(productTracksExpiry && expiryResolved);
+  const lotsWithSignal = draft.filter((l) => detectedLotSignals(l).detected);
+  const qtyAllocation =
+    lotsWithSignal.length > 1 ? proposedLotQuantityAllocation(lineQuantity, lotsWithSignal) : null;
   const requireExpiryEntry = Boolean(productTracksExpiry && !expiryResolved);
   const rows =
     vis.showManualEntry || vis.showDetectedLots || showAutoExpiry || requireExpiryEntry
@@ -2020,9 +2189,16 @@ function LotReviewBlock({
         </p>
       ) : null}
       {vis.warning ? <p className="text-[11px] text-amber-800">{vis.warning}</p> : null}
+      {qtyAllocation && !qtyAllocation.balanced ? (
+        <p className="text-[11px] text-amber-900" data-docint-lot-qty-unbalanced="1">
+          Enter the quantity for each batch — they must add up to the line quantity
+          {qtyAllocation.lineQuantity != null ? ` (${qtyAllocation.lineQuantity})` : ''}
+          {qtyAllocation.lotTotal != null ? `; currently ${qtyAllocation.lotTotal}` : ''}. Draft GR
+          will not receive these batches until they do.
+        </p>
+      ) : null}
       {rows.map((lot, i) => {
         const sig = detectedLotSignals(lot);
-        const code = (supplierProductCode || '').trim();
         const batchValue = String(lot.batchNumber ?? '');
         const showBatch = Boolean(batchValue) || vis.showManualEntry || sig.unreadable;
         const showExpiry = true;
@@ -2139,12 +2315,9 @@ function LotReviewBlock({
                 }}
               />
             ) : null}
-            {sig.uncertain ||
-            (lot.flags ?? []).filter((f) => f !== 'MISSING_BATCH' && f !== 'MISSING_EXPIRY').length ? (
+            {sig.uncertain || (lot.flags ?? []).filter(lotFlagShownInline).length ? (
               <p className="col-span-2 text-[10px] text-amber-800">
-                {(lot.flags ?? [])
-                  .filter((f) => f !== 'MISSING_BATCH' && f !== 'MISSING_EXPIRY')
-                  .join(' · ')}
+                {(lot.flags ?? []).filter(lotFlagShownInline).join(' · ')}
                 {lot.sourcePage != null ? ` · page ${lot.sourcePage}` : ''}
               </p>
             ) : lot.sourcePage != null ? (

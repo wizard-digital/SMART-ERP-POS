@@ -29,6 +29,17 @@ describe('customerInvoiceListFilters', () => {
     ).toBe(false);
   });
 
+  it('lists distribution delivery invoices', () => {
+    expect(
+      isListableCustomerInvoice({
+        invoiceNumber: 'DIN-2026-0001',
+        documentType: 'DIST_INVOICE',
+        status: 'UNPAID',
+        balance: 4200,
+      }),
+    ).toBe(true);
+  });
+
   it('lists opening balances', () => {
     expect(
       isListableCustomerInvoice({

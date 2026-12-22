@@ -38,9 +38,9 @@ describe('EVIDENCE — Phase 7 VAT boxes × sale_items', () => {
     expect(src).toMatch(/FROM output_tax ot/);
   });
 
-  it('compliance summary notes mention sale_items', () => {
+  it('compliance summary notes tell operators POS sales tax is included', () => {
     const src = readRel('src/modules/withholding-tax/whtReportService.ts');
-    expect(src).toMatch(/sale_items/);
+    expect(src).toMatch(/tax already recorded on documents \(invoices, credit notes, supplier credits, and POS sales\)/);
   });
 
   it('does not rewrite GL sale VAT posting', () => {

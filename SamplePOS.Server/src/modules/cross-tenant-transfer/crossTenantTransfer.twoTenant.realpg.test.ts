@@ -164,7 +164,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await A?.drop();
   await B?.drop();
-});
+}, 120000);
 
 describe('cross-tenant transfer — two real tenant databases', () => {
   it('A dispatches, B imports/verifies/posts, A receives the acknowledgement', async () => {

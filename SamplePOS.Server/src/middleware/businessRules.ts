@@ -689,6 +689,50 @@ export class PurchaseOrderBusinessRules {
   }
 
   /**
+   * Billable/bonus split for every item of ONE goods receipt.
+   * Items sharing a PO line consume that line's open quantity in order, so N rows for the same
+   * PO line can never bill more than the line's open quantity (excess becomes bonus).
+   * Items without a PO line are split independently. Output index = input index.
+   */
+  static allocateGRReceiptSplits(
+    items: ReadonlyArray<{
+      poItemId: string | null | undefined;
+      orderedQuantity: number;
+      alreadyReceivedOnPo: number;
+      receivedQuantity: number;
+      isFullLineBonus: boolean;
+    }>
+  ): Array<{ billableQty: number; bonusQty: number; openQty: number }> {
+    const consumed = new Map<string, Decimal>();
+    return items.map((it) => {
+      if (it.receivedQuantity < 0) {
+        throw new BusinessRuleViolation(
+          'BR-PO-006',
+          'Received quantity cannot be negative',
+          'NEGATIVE_RECEIVED_QTY'
+        );
+      }
+      const key = it.poItemId ? String(it.poItemId) : null;
+      const already = new Decimal(it.alreadyReceivedOnPo || 0).plus(
+        key ? consumed.get(key) ?? 0 : 0
+      );
+      const remaining = new Decimal(it.orderedQuantity || 0).minus(already);
+      const openQty = remaining.lessThan(0) ? new Decimal(0) : remaining;
+      const received = new Decimal(it.receivedQuantity || 0);
+      if (it.isFullLineBonus) {
+        return { billableQty: 0, bonusQty: received.toNumber(), openQty: openQty.toNumber() };
+      }
+      const billable = received.lessThan(openQty) ? received : openQty;
+      if (key) consumed.set(key, (consumed.get(key) ?? new Decimal(0)).plus(billable));
+      return {
+        billableQty: billable.toNumber(),
+        bonusQty: received.minus(billable).toNumber(),
+        openQty: openQty.toNumber(),
+      };
+    });
+  }
+
+  /**
    * BR-PO-006 (modern): validate PO-linked GR qty; never blocks bonus excess.
    */
   static validateGRReceiptAgainstPO(

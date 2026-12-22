@@ -181,11 +181,12 @@ describe('PROOF: PG domain enum integrity (enterprise SSOT)', () => {
       src.indexOf('getPOSupplierChangeBlocker'),
       src.indexOf('updatePOHeader'),
     );
+    // The blocker decides "already received" from net received quantity, so it binds no
+    // goods_receipt_status label at all — and must never bind FINALIZED.
     gate(
       'PO_BLOCKER_COMPLETED_ONLY',
-      slice.includes("status = 'COMPLETED'") &&
-        !/status\s+IN\s*\([^)]*FINALIZED/.test(slice),
-      'COMPLETED only in blocker',
+      slice.includes('poItemNetReceivedQuantitySql') && !/FINALIZED/.test(slice),
+      'net received quantity; no FINALIZED in blocker',
     );
   });
 
@@ -231,10 +232,12 @@ describe('PROOF: PG domain enum integrity (enterprise SSOT)', () => {
       path.join(serverRoot, 'src/services/agedBalanceService.ts'),
       'utf8',
     );
+    // Aging now reads the AR SSOT and no longer filters on payment_method; if it ever does again,
+    // the enum must be cast to text before any comparison or COALESCE.
     gate(
       'AGING_PM_VIA_TEXT',
-      /payment_method::text/.test(aging),
-      'aged receivables casts payment_method to text before filter',
+      !/payment_method/.test(aging) || /payment_method::text/.test(aging),
+      'aged receivables never filters payment_method without a text cast',
     );
   });
 });

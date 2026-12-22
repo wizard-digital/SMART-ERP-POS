@@ -52,6 +52,10 @@ describe('GURU — Sales Targets integrity + consistency', () => {
     'samplepos.client/src/pages/settings/tabs/SystemSettingsTab.tsx',
   );
   const sysTypes = read('shared/types/systemSettings.ts');
+  const capabilitiesPanel = read(
+    'samplepos.client/src/components/settings/TenantCapabilitiesSettingsPanel.tsx',
+  );
+  const capabilityCatalog = read('shared/capabilities/tenantCapabilityCatalog.ts');
 
   it('schema + flag SSOT (opt-in default off)', () => {
     const mig633 = read('shared/sql/633_sales_targets_general_team.sql');
@@ -86,7 +90,8 @@ describe('GURU — Sales Targets integrity + consistency', () => {
     );
     gate(
       'SETTINGS_UI',
-      settingsTab.includes('id="salesTargetsEnabled"') &&
+      capabilitiesPanel.includes("data-sales-targets-enabled-toggle") &&
+        capabilityCatalog.includes("settingsKey: 'salesTargetsEnabled'") &&
         settingsTab.includes("['sales-targets', 'enabled']"),
       'Settings toggle + query invalidate',
     );

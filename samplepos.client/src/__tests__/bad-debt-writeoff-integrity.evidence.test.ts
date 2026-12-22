@@ -23,6 +23,10 @@ function read(rel: string): string {
 
 describe('EVIDENCE — Bad debt write-off flag + surfaces', () => {
   const settingsTab = read('samplepos.client/src/pages/settings/tabs/SystemSettingsTab.tsx');
+  const capabilitiesPanel = read(
+    'samplepos.client/src/components/settings/TenantCapabilitiesSettingsPanel.tsx',
+  );
+  const capabilityCatalog = read('shared/capabilities/tenantCapabilityCatalog.ts');
   const page = read('samplepos.client/src/pages/accounting/BadDebtWriteoffPage.tsx');
   const repo = read('SamplePOS.Server/src/modules/system-settings/systemSettingsRepository.ts');
   const types = read('shared/types/systemSettings.ts');
@@ -50,11 +54,13 @@ describe('EVIDENCE — Bad debt write-off flag + surfaces', () => {
     );
     gate(
       'TOGGLE_INSTANT_SAVE',
-      settingsTab.includes('id="badDebtWriteoffEnabled"') &&
-        settingsTab.includes('data-bad-debt-writeoff-enabled-toggle') &&
-        settingsTab.includes('onSave({ badDebtWriteoffEnabled: e.target.checked })') &&
-        settingsTab.includes('data-settings-optional-modules'),
-      'checkbox saves immediately, not via tax form',
+      settingsTab.includes('TenantCapabilitiesSettingsPanel') &&
+        capabilitiesPanel.includes('data-settings-optional-modules') &&
+        capabilitiesPanel.includes("def.id === 'bad_debt_writeoff'") &&
+        capabilitiesPanel.includes('data-bad-debt-writeoff-enabled-toggle') &&
+        capabilityCatalog.includes("settingsKey: 'badDebtWriteoffEnabled'") &&
+        capabilitiesPanel.includes('buildCapabilityTogglePatch'),
+      'checkbox via capability catalog SSOT saves immediately, not via tax form',
     );
     gate(
       'NOT_INSIDE_TAX_SAVE',

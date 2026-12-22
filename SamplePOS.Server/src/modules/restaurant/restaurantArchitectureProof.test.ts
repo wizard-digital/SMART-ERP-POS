@@ -426,7 +426,7 @@ describe('Restaurant architecture proof (Phase 1)', () => {
 
   it('EVIDENCE gate: service parent never quantity-checked (planSaleStockDeduction skip)', () => {
     const rules = readRepo('shared/utils/productTypeRules.ts');
-    expect(rules).toMatch(/type === 'service' && !hasRecipeLines/);
+    expect(rules).toMatch(/type === 'service' && !recipeExplodesAtSale\) return \{ kind: 'skip' \}/);
     expect(rules).toMatch(/kind: 'skip'/);
 
     const sales = readRepo('SamplePOS.Server/src/modules/sales/salesService.ts');
@@ -583,9 +583,11 @@ describe('Restaurant architecture proof (Phase 1)', () => {
     expect(pos).toMatch(/handleMoveSelected|handleVoidSelected/);
     expect(pos).toMatch(/border-amber-500 bg-amber-100|Selected/);
     expect(pos).toMatch(/ticketTabs/);
-    expect(pos).toMatch(/ticketTabAccent|TICKET_TAB_ACCENTS/);
-    expect(pos).toMatch(/Active ·/);
-    expect(pos).toMatch(/Tickets on table/);
+    // Distinct colour per party-list ticket (Samba multi-ticket identity).
+    expect(pos).toMatch(/PARTY_TICKET_COLORS/);
+    expect(pos).toMatch(/partyTicketColor\(/);
+    expect(pos).toMatch(/aria-label="Open tickets on this table"/);
+    expect(pos).toMatch(/const active = s\.id === order\?\.id \|\| s\.id === activeOrderId;[\s\S]{0,1200}aria-selected=\{active\}/);
     expect(pos).toMatch(/activateSibling/);
     expect(pos).toMatch(/Instant ticket switch|placeholderData/);
     expect(pos).toMatch(/prefetchQuery/);
@@ -779,8 +781,11 @@ describe('Restaurant architecture proof (Phase 1)', () => {
     expect(service).toMatch(/same table/);
     // Client recovers from closed check on add (retry once without orderId).
     expect(pos).toMatch(/isRestaurantCheckClosedError/);
-    expect(pos).toMatch(/resolveClosedCheckAddRetry|closedCheckAddRetryFromError/);
-    expect(pos).toMatch(/openOrderIdsFromDetails/);
+    // Retry without orderId only when the table has no other open check (siblings → refresh, no 3rd check).
+    expect(pos).toMatch(
+      /isRestaurantCheckClosedError\(firstErr\)\) throw firstErr;[\s\S]{0,900}openIds\.length > 0\) throw firstErr;\s*return postItems\(undefined\);/,
+    );
+    expect(pos).toMatch(/const openIds = details\?\.openOrderIds;/);
     // Party list + Ticket opens a new check; menu add never force-news from the list.
     expect(pos).not.toMatch(/samba-open-ticket-first/);
     expect(service).toMatch(/forceNewCheck/);
@@ -849,7 +854,8 @@ describe('Restaurant architecture proof (Phase 1)', () => {
     const pos = readRepo('samplepos.client/src/pages/restaurant/RestaurantPosPage.tsx');
     expect(pos).toMatch(/payRestaurantCheckOffline/);
     expect(pos).toMatch(/OfflineSyncStatusPanel/);
-    expect(pos).toMatch(/printReceipt/);
+    // Offline cash pay prints the settlement receipt right after the journal sale.
+    expect(pos).toMatch(/payRestaurantCheckOffline\(derived\)[\s\S]{0,1200}printRestaurantSettlementReceipt\(/);
   });
 
   it('Phase 5.x offline-first requires behavioral proof (not structure-only)', () => {
@@ -943,9 +949,13 @@ describe('Restaurant architecture proof (Phase 1)', () => {
     const pos = readRepo('samplepos.client/src/pages/restaurant/RestaurantPosPage.tsx');
     expect(pos).toMatch(/toServerRestaurantOrderId/);
     expect(pos).toMatch(/isTempRestaurantId\(order\.id\)/);
-    expect(pos).toMatch(/Never seed optimistic tmp_ord_/);
+    // Never seed optimistic tmp_ord_* as the active ticket (would GET ?orderId=tmp_* → 22P02).
+    expect(pos).toMatch(
+      /if \(!selectedTableId \|\| activeOrderId \|\| !order\?\.id\) return;\s*if \(isTempRestaurantId\(order\.id\)\) return;/,
+    );
     expect(pos).toMatch(/scrubRestaurantTicketTabs/);
-    expect(pos).toMatch(/Ghost optimistic tickets are not activatable/);
+    // Ghost optimistic tickets are not activatable.
+    expect(pos).toMatch(/const activateSibling = \([\s\S]{0,600}if \(isTempRestaurantId\(orderId\)\) return;/);
     expect(pos).toMatch(/preferLocalRestaurantWrites/);
     expect(pos).toMatch(/paintJournalCheck/);
     expect(pos).toMatch(/settleCheckOnFloor/);

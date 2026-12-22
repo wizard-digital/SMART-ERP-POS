@@ -755,7 +755,7 @@ async function startServer() {
         import('./modules/document-intelligence/documentIntelligenceWorker.js')
           .then(({ processDocumentIntelligenceJob }) => {
             jobQueue.processQueue('document_intelligence', async (job) => {
-              await processDocumentIntelligenceJob(
+              return processDocumentIntelligenceJob(
                 job.data.payload as Parameters<typeof processDocumentIntelligenceJob>[0],
                 pool,
               );

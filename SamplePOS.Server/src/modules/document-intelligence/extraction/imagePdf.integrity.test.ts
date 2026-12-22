@@ -48,14 +48,12 @@ Total 354,000.00
     );
   });
 
-  it(
+  const livePath = existsSync(fixture) ? fixture : altFixture;
+  // Missing fixture is reported as skipped, never as a pass.
+  (existsSync(livePath) ? it : it.skip)(
     'live extract of image to PDF.pdf runs page OCR (does not refuse image-only PDF)',
     async () => {
-      const path = existsSync(fixture) ? fixture : altFixture;
-      if (!existsSync(path)) {
-        console.warn('image to PDF.pdf missing — skip live OCR');
-        return;
-      }
+      const path = livePath;
       const buffer = readFileSync(path);
       const result = await pdfEmbeddedTextProvider.extract({
         buffer,

@@ -24,7 +24,7 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   await db?.drop();
-});
+}, 120000);
 
 type Line = { paymentMethod: string; amount: number };
 const created: Record<string, string> = {};

@@ -19,7 +19,9 @@ describe('Banking Add Transaction — quiet owner capital', () => {
     expect(sql).toContain('Owner Capital');
     expect(sql).toContain('Owner Drawings');
     expect(sql).toContain('SELECT 624');
-    expect(read('src/constants/schemaVersion.ts')).toMatch(/CURRENT_SCHEMA_VERSION = 636/);
+    const version = Number(/CURRENT_SCHEMA_VERSION = (\d+)/.exec(read('src/constants/schemaVersion.ts'))?.[1]);
+    // 624 heal and 636 ownership-equity SSOT must both be inside the shipped schema.
+    expect(version).toBeGreaterThanOrEqual(636);
   });
 
   it('manual BANK_TXN refuses sales, AR, and cash↔cash', () => {

@@ -94,14 +94,15 @@ describe('MUoM effectiveUnitPrice — FIX 1 (salesService commit 45e18c2)', () =
     expect(computeEffectiveUnitPrice(2_500, 1)).toBe(2_500);
   });
 
-  it('rounding: UGX has 0 decimal places — fractional result rounds to nearest integer', () => {
-    // UGX (Ugandan Shilling) has decimalPlaces: 0, so Money.toNumber always yields an integer.
+  it('rounding: 2 decimal places, half-up (Money SSOT stores UGX at 2dp)', () => {
     // 750 × 3 = 2250 (exact, no rounding needed here)
     expect(computeEffectiveUnitPrice(750, 3)).toBe(2_250);
-    // 1333.5 × 1 → 1334 (rounds up from .5)
-    expect(computeEffectiveUnitPrice(1333.5, 1)).toBe(1_334);
-    // 1333.4 × 1 → 1333 (rounds down)
-    expect(computeEffectiveUnitPrice(1333.4, 1)).toBe(1_333);
+    // 2dp values are kept as-is — never silently rounded to whole shillings
+    expect(computeEffectiveUnitPrice(1333.5, 1)).toBe(1_333.5);
+    // 444.445 × 3 = 1333.335 → 1333.34 (half-up at the 3rd decimal)
+    expect(computeEffectiveUnitPrice(444.445, 3)).toBe(1_333.34);
+    // 1333.334 → 1333.33 (rounds down)
+    expect(computeEffectiveUnitPrice(1333.334, 1)).toBe(1_333.33);
   });
 
   it('result is a JS number, not a Decimal or string', () => {

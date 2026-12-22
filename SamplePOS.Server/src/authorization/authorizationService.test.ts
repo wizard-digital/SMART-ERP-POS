@@ -30,6 +30,8 @@ describe('shared authorization — legacyRoleFallback', () => {
     expect(legacyRoleGrantsPermission('ADMIN', 'restaurant.pay')).toBe(true);
     expect(legacyRoleGrantsPermission('CASHIER', 'restaurant.pay')).toBe(true);
     expect(legacyRoleGrantsPermission('MANAGER', 'restaurant.pay')).toBe(false);
+    expect(legacyRoleGrantsPermission('MANAGER', 'sales.gift')).toBe(false);
+    expect(legacyRoleGrantsPermission('ADMIN', 'sales.gift')).toBe(true);
     expect(legacyRoleGrantsPermission('MANAGER', 'restaurant.order')).toBe(true);
     expect(legacyRoleGrantsPermission('STAFF', 'restaurant.pay')).toBe(false);
     expect(legacyRoleGrantsPermission('STAFF', 'restaurant.order')).toBe(true);

@@ -379,33 +379,517 @@ export function docIntLotReviewVisibility(
   };
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Proposed-lot identity + quantity SSOT (server extraction, persistence, review UI)
+//
+// Invariants (idempotent — normalize(normalize(x)) === normalize(x)):
+//  • A line never carries two lots with the same identity.
+//      - Batched lot identity: batch number (case-insensitive) + compatible dates.
+//      - Batch-less lot identity: expiry + manufacturing date.
+//      - A batch-less lot whose dates are already carried by a batched lot is redundant.
+//  • A batch read from the document is kept as-is (Tally ": CODE" is the document batch).
+//  • Lots with no batch, date, or unreadable signal are dropped (nothing invented).
+//  • One lot on a line → its quantity is the line quantity.
+//  • Several lots → quantities must be explicit and sum to the line quantity,
+//    otherwise every lot is flagged QUANTITY_UNCONFIRMED (draft GR refuses to seed).
+// ─────────────────────────────────────────────────────────────────────────────
+
+const QTY_SCALE = 1_000_000;
+
+function roundLotQty(n: number): number {
+  return Math.round(n * QTY_SCALE) / QTY_SCALE;
+}
+
+function positiveQty(v: unknown): number | null {
+  const n = typeof v === 'number' ? v : v == null || v === '' ? NaN : Number(v);
+  return Number.isFinite(n) && n > 0 ? roundLotQty(n) : null;
+}
+
+function cleanText(v: unknown): string {
+  return v == null ? '' : String(v).trim();
+}
+
+function lotExpiryKey(lot: Partial<DocIntelligenceProposedLot>): string {
+  return (normalizeLotDate(lot.expiryDate ?? null) || cleanText(lot.originalExpiryText)).toLowerCase();
+}
+
+function lotMfgKey(lot: Partial<DocIntelligenceProposedLot>): string {
+  return (normalizeLotDate(lot.manufacturingDate ?? null) || cleanText(lot.originalMfgText)).toLowerCase();
+}
+
+export function proposedLotHasDateEvidence(lot: Partial<DocIntelligenceProposedLot> | null | undefined): boolean {
+  return Boolean(
+    cleanText(lot?.expiryDate) ||
+      cleanText(lot?.originalExpiryText) ||
+      cleanText(lot?.manufacturingDate) ||
+      cleanText(lot?.originalMfgText),
+  );
+}
+
+const REVIEW_STATUS_PRIORITY: DocLotReviewStatus[] = [
+  'CONFIRMED',
+  'NEEDS_CONFIRMATION',
+  'EXTRACTED',
+  'UNREADABLE',
+  'MISSING',
+];
+
+function strongerReviewStatus(a: DocLotReviewStatus, b: DocLotReviewStatus): DocLotReviewStatus {
+  for (const s of REVIEW_STATUS_PRIORITY) {
+    if (a === s || b === s) return s;
+  }
+  return a;
+}
+
+const OCR_CONFUSABLE: Record<string, string> = { o: '0', i: '1', l: '1', '|': '1', s: '5', z: '2', b: '8', e: 'c', g: '9' };
+
+/** Batch text folded over characters OCR commonly swaps (Gcdh0061 / Gedh0061, Wtl5013 / Wt15013). */
+function ocrBatchFold(batch: string): string {
+  return [...batch.toLowerCase()].map((ch) => OCR_CONFUSABLE[ch] ?? ch).join('');
+}
+
+function datesCompatible(a: DocIntelligenceProposedLot, b: DocIntelligenceProposedLot): boolean {
+  const ae = lotExpiryKey(a);
+  const be = lotExpiryKey(b);
+  const am = lotMfgKey(a);
+  const bm = lotMfgKey(b);
+  return (!ae || !be || ae === be) && (!am || !bm || am === bm);
+}
+
+function mergeSameLot(a: DocIntelligenceProposedLot, b: DocIntelligenceProposedLot): DocIntelligenceProposedLot {
+  const aExpPrecision = a.expiryPrecision ?? 'UNKNOWN';
+  return {
+    ...a,
+    batchNumber: cleanText(a.batchNumber) ? a.batchNumber : b.batchNumber ?? null,
+    expiryDate: a.expiryDate || b.expiryDate || null,
+    originalExpiryText: a.originalExpiryText || b.originalExpiryText || null,
+    expiryPrecision: aExpPrecision !== 'UNKNOWN' ? aExpPrecision : b.expiryPrecision ?? 'UNKNOWN',
+    manufacturingDate: a.manufacturingDate || b.manufacturingDate || null,
+    originalMfgText: a.originalMfgText || b.originalMfgText || null,
+    quantity: positiveQty(a.quantity) ?? positiveQty(b.quantity),
+    uom: a.uom ?? b.uom ?? null,
+    sourcePage: a.sourcePage ?? b.sourcePage ?? null,
+    fieldConfidence: Math.max(a.fieldConfidence ?? 0, b.fieldConfidence ?? 0),
+    reviewStatus: strongerReviewStatus(a.reviewStatus ?? 'MISSING', b.reviewStatus ?? 'MISSING'),
+    flags: [...new Set([...(a.flags ?? []), ...(b.flags ?? [])])],
+    ...(a.labelAssociationNeedsConfirm || b.labelAssociationNeedsConfirm
+      ? { labelAssociationNeedsConfirm: true }
+      : {}),
+  };
+}
+
+function completeLot(lot: Partial<DocIntelligenceProposedLot>): DocIntelligenceProposedLot {
+  return emptyProposedLot({
+    ...lot,
+    batchNumber: cleanText(lot.batchNumber) ? cleanText(lot.batchNumber) : null,
+    flags: [...(lot.flags ?? [])],
+  });
+}
+
+export interface ProposedLotQuantityAllocation {
+  /** True when receiving these lots would receive exactly the line quantity. */
+  balanced: boolean;
+  lineQuantity: number | null;
+  lotTotal: number | null;
+  reason: 'SINGLE_OR_NONE' | 'BALANCED' | 'MISSING_LOT_QUANTITY' | 'SUM_MISMATCH';
+}
+
+/** SSOT: whether a line's lots can be received as-is without over/under receiving. */
+export function proposedLotQuantityAllocation(
+  lineQuantity: unknown,
+  lots: ReadonlyArray<Partial<DocIntelligenceProposedLot>> | null | undefined,
+): ProposedLotQuantityAllocation {
+  const lineQty = positiveQty(lineQuantity);
+  const list = lots ?? [];
+  if (list.length <= 1) {
+    return { balanced: true, lineQuantity: lineQty, lotTotal: lineQty, reason: 'SINGLE_OR_NONE' };
+  }
+  let total = 0;
+  for (const lot of list) {
+    const q = positiveQty(lot.quantity);
+    if (q == null) {
+      return { balanced: false, lineQuantity: lineQty, lotTotal: null, reason: 'MISSING_LOT_QUANTITY' };
+    }
+    total = roundLotQty(total + q);
+  }
+  if (lineQty != null && Math.abs(total - lineQty) > 1 / QTY_SCALE) {
+    return { balanced: false, lineQuantity: lineQty, lotTotal: total, reason: 'SUM_MISMATCH' };
+  }
+  return { balanced: true, lineQuantity: lineQty, lotTotal: total, reason: 'BALANCED' };
+}
+
+const CONFIRMATION_FLAGS: DocLotFlag[] = [
+  'AMBIGUOUS_DATE',
+  'MONTH_PRECISION',
+  'EXPIRED',
+  'MFG_AFTER_EXPIRY',
+  'CONFLICTING',
+  'ASSOCIATION_AMBIGUOUS',
+  'UNREADABLE',
+];
+
+function applyQuantityFlag(
+  lot: DocIntelligenceProposedLot,
+  unconfirmed: boolean,
+): DocIntelligenceProposedLot {
+  const had = lot.flags.includes('QUANTITY_UNCONFIRMED');
+  if (unconfirmed) {
+    if (had && lot.reviewStatus === 'NEEDS_CONFIRMATION') return lot;
+    return {
+      ...lot,
+      flags: had ? lot.flags : [...lot.flags, 'QUANTITY_UNCONFIRMED'],
+      reviewStatus:
+        lot.reviewStatus === 'UNREADABLE' || lot.reviewStatus === 'CONFIRMED'
+          ? lot.reviewStatus
+          : 'NEEDS_CONFIRMATION',
+    };
+  }
+  if (!had) return lot;
+  const flags = lot.flags.filter((f) => f !== 'QUANTITY_UNCONFIRMED');
+  // Only undo the confirmation this rule caused — never clear other review reasons.
+  const otherReason =
+    flags.some((f) => CONFIRMATION_FLAGS.includes(f)) ||
+    Boolean(lot.labelAssociationNeedsConfirm) ||
+    (lot.fieldConfidence ?? 0) < 0.45;
+  const reviewStatus =
+    lot.reviewStatus === 'NEEDS_CONFIRMATION' && !otherReason
+      ? cleanText(lot.batchNumber) || proposedLotHasDateEvidence(lot)
+        ? 'EXTRACTED'
+        : 'MISSING'
+      : lot.reviewStatus;
+  return { ...lot, flags, reviewStatus };
+}
+
+/**
+ * SSOT normalizer for one line's proposed lots. Pure + idempotent.
+ * Used by every extraction/merge path, on every persist, and by the review UI.
+ */
+export function normalizeProposedLots(
+  lots: ReadonlyArray<Partial<DocIntelligenceProposedLot>> | null | undefined,
+  line: { quantity?: unknown; uom?: string | null; supplierProductCode?: string | null },
+): DocIntelligenceProposedLot[] {
+  const candidates = (lots ?? [])
+    .map((l) => completeLot(l))
+    .filter((l) => detectedLotSignals(l).detected);
+
+  // 1. Batched lots — same batch merges when dates are compatible; incompatible = conflict.
+  const batched: DocIntelligenceProposedLot[] = [];
+  const conflictBatches = new Set<string>();
+  for (const lot of candidates) {
+    const batch = cleanText(lot.batchNumber).toLowerCase();
+    if (!batch) continue;
+    const idx = batched.findIndex(
+      (b) => cleanText(b.batchNumber).toLowerCase() === batch && datesCompatible(b, lot),
+    );
+    if (idx >= 0) {
+      batched[idx] = mergeSameLot(batched[idx], lot);
+      continue;
+    }
+    // Same lot read twice, one copy with an OCR character swap: merge only when one copy is
+    // batch-only (nothing to contradict) and the dates agree. The line's own code text wins.
+    const fold = ocrBatchFold(batch);
+    const misread = batched.findIndex(
+      (b) =>
+        cleanText(b.batchNumber).toLowerCase() !== batch &&
+        ocrBatchFold(cleanText(b.batchNumber)) === fold &&
+        (!proposedLotHasDateEvidence(b) || !proposedLotHasDateEvidence(lot)) &&
+        datesCompatible(b, lot),
+    );
+    if (misread >= 0) {
+      const merged = mergeSameLot(batched[misread], lot);
+      const code = cleanText(line.supplierProductCode).toLowerCase();
+      if (code && code === batch && cleanText(batched[misread].batchNumber).toLowerCase() !== code) {
+        merged.batchNumber = cleanText(lot.batchNumber);
+      }
+      batched[misread] = merged;
+      continue;
+    }
+    if (batched.some((b) => cleanText(b.batchNumber).toLowerCase() === batch)) {
+      conflictBatches.add(batch);
+    }
+    batched.push(lot);
+  }
+
+  // 2. Batch-less lots — dedupe by dates; absorb into the single compatible batched lot.
+  const batchless: DocIntelligenceProposedLot[] = [];
+  for (const lot of candidates) {
+    if (cleanText(lot.batchNumber)) continue;
+    const hasDates = proposedLotHasDateEvidence(lot);
+    if (hasDates) {
+      // A batched lot with no dates yet is compatible too (e.g. Tally batch + OCR expiry).
+      const compatible = batched.map((b, i) => ({ b, i })).filter(({ b }) => datesCompatible(b, lot));
+      if (compatible.length === 1) {
+        batched[compatible[0].i] = mergeSameLot(batched[compatible[0].i], lot);
+        continue;
+      }
+      if (compatible.length > 1) {
+        const addsNothing = compatible.every(
+          ({ b }) =>
+            (!lotExpiryKey(lot) || lotExpiryKey(lot) === lotExpiryKey(b)) &&
+            (!lotMfgKey(lot) || lotMfgKey(lot) === lotMfgKey(b)),
+        );
+        if (addsNothing) continue;
+      }
+    } else if (batched.length) {
+      // Unreadable-only placeholder adds nothing next to a readable batch.
+      continue;
+    }
+    const key = `${lotExpiryKey(lot)}|${lotMfgKey(lot)}`;
+    const idx = batchless.findIndex((b) => `${lotExpiryKey(b)}|${lotMfgKey(b)}` === key);
+    if (idx >= 0) {
+      batchless[idx] = mergeSameLot(batchless[idx], lot);
+    } else {
+      batchless.push(lot);
+    }
+  }
+
+  let out = [...batched, ...batchless].map((lot) => {
+    const batch = cleanText(lot.batchNumber).toLowerCase();
+    if (!batch || !conflictBatches.has(batch)) return lot;
+    return {
+      ...lot,
+      flags: lot.flags.includes('CONFLICTING') ? lot.flags : [...lot.flags, 'CONFLICTING' as const],
+      reviewStatus: lot.reviewStatus === 'UNREADABLE' ? lot.reviewStatus : ('NEEDS_CONFIRMATION' as const),
+    };
+  });
+
+  // 3. Quantity — line quantity is authoritative.
+  const lineQty = positiveQty(line.quantity);
+  if (out.length === 1) {
+    const only = out[0];
+    out = [
+      applyQuantityFlag(
+        {
+          ...only,
+          quantity: lineQty ?? positiveQty(only.quantity),
+          uom: only.uom ?? line.uom ?? null,
+        },
+        false,
+      ),
+    ];
+  } else if (out.length > 1) {
+    out = out.map((l) => ({ ...l, quantity: positiveQty(l.quantity), uom: l.uom ?? line.uom ?? null }));
+    const allocation = proposedLotQuantityAllocation(lineQty, out);
+    out = out.map((l) => applyQuantityFlag(l, !allocation.balanced));
+  }
+  return out;
+}
+
+/** Line-level wrapper — preserves `proposedLots` shape (undefined stays undefined). */
+export function normalizeLineProposedLots<T extends DocIntelligenceExtractedLine>(line: T): T {
+  if (line.proposedLots == null) return line;
+  return { ...line, proposedLots: normalizeProposedLots(line.proposedLots, line) };
+}
+
+function stableJson(value: unknown): string {
+  return JSON.stringify(value, (_k, v) =>
+    v && typeof v === 'object' && !Array.isArray(v)
+      ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, (v as Record<string, unknown>)[k]]))
+      : v,
+  );
+}
+
+/** Order-insensitive equality of two lot lists after normalization against the same line. */
+export function proposedLotsEquivalent(
+  a: ReadonlyArray<Partial<DocIntelligenceProposedLot>> | null | undefined,
+  b: ReadonlyArray<Partial<DocIntelligenceProposedLot>> | null | undefined,
+  line: { quantity?: unknown; uom?: string | null; supplierProductCode?: string | null },
+): boolean {
+  return stableJson(normalizeProposedLots(a, line)) === stableJson(normalizeProposedLots(b, line));
+}
+
+export interface DocIntLotReviewDraftInput {
+  /** Lots as stored on the server for this line. */
+  lots: ReadonlyArray<Partial<DocIntelligenceProposedLot>> | null | undefined;
+  lineQuantity?: number | null;
+  lineUom?: string | null;
+  supplierProductCode?: string | null;
+  productTracksExpiry?: boolean;
+  documentExpiryAuto?: string | null;
+}
+
+export interface DocIntLotReviewDraft {
+  /** Rows the review UI shows (may include one empty placeholder row for required expiry). */
+  draft: Array<Partial<DocIntelligenceProposedLot>>;
+  /** Open manual entry fields; null = leave the operator's current choice unchanged. */
+  manualEntry: boolean | null;
+  /**
+   * Lots to persist automatically (document expiry carried onto the lots), or null when the
+   * server already holds exactly these lots. Never non-null twice for the same server state.
+   */
+  autoSaveLots: DocIntelligenceProposedLot[] | null;
+}
+
+/**
+ * Review UI state for one line, derived only from server lots (pure).
+ * The auto-save proposal is the normalized draft and is suppressed when it equals what the
+ * server holds, so open → save → re-open cannot loop or add rows.
+ */
+export function docIntLotReviewDraft(input: DocIntLotReviewDraftInput): DocIntLotReviewDraft {
+  const line = {
+    quantity: input.lineQuantity ?? null,
+    uom: input.lineUom ?? null,
+    supplierProductCode: input.supplierProductCode ?? null,
+  };
+  const base = normalizeProposedLots(input.lots, line);
+  const hasDetected = base.length > 0;
+  const docExpiry = input.documentExpiryAuto || null;
+  let draft: Array<Partial<DocIntelligenceProposedLot>> = base;
+
+  if (input.productTracksExpiry && docExpiry) {
+    draft = base.length
+      ? base.map((lot) =>
+          // A lot that already has its own expiry keeps it and its precision (never upgraded to DAY).
+          lot.expiryDate
+            ? lot
+            : {
+                ...lot,
+                expiryDate: docExpiry,
+                expiryPrecision: 'DAY' as const,
+                originalExpiryText: lot.originalExpiryText || docExpiry,
+              },
+        )
+      : [
+          emptyProposedLot({
+            expiryDate: docExpiry,
+            expiryPrecision: 'DAY',
+            originalExpiryText: docExpiry,
+            reviewStatus: 'EXTRACTED',
+          }),
+        ];
+  } else if (input.productTracksExpiry && !base.length) {
+    draft = [
+      {
+        batchNumber: null,
+        expiryDate: '',
+        expiryPrecision: 'UNKNOWN',
+        originalExpiryText: null,
+        quantity: null,
+        reviewStatus: 'MISSING',
+        flags: ['MISSING_EXPIRY'],
+      },
+    ];
+  }
+
+  const hasDocExpiry =
+    Boolean(docExpiry) ||
+    draft.some(
+      (l) =>
+        (Boolean(l.expiryDate) && l.expiryPrecision === 'DAY') ||
+        Boolean(l.originalExpiryText && l.expiryDate),
+    );
+  const manualEntry =
+    hasDetected || input.productTracksExpiry
+      ? Boolean(input.productTracksExpiry && !hasDocExpiry && !hasDetected)
+      : null;
+
+  let autoSaveLots: DocIntelligenceProposedLot[] | null = null;
+  // Only the unambiguous document expiry is carried (conflicting / ambiguous lots: nothing).
+  if (input.productTracksExpiry && docExpiry) {
+    const candidate = normalizeProposedLots(draft, line);
+    if (candidate.length && stableJson(candidate) !== stableJson(base)) {
+      autoSaveLots = candidate;
+    }
+  }
+
+  return { draft, manualEntry, autoSaveLots };
+}
+
+/**
+ * Line identity: `sourceLineNumber` is the key matching, skip, draft PO/GR and integrity checks
+ * use, so it must be a unique positive integer. The first holder of a number keeps it; each later
+ * duplicate (or invalid number) takes the next unused number. `renumber(from, occurrence)` maps a
+ * paired row (e.g. a matching line) the same way. Pure and idempotent.
+ */
+export function uniqueSourceLineNumbers<T extends { sourceLineNumber: number }>(
+  lines: readonly T[],
+): { lines: T[]; changed: boolean; renumber: (from: number, occurrence: number) => number } {
+  const valid = (n: unknown): n is number => Number.isInteger(n) && (n as number) > 0;
+  let next = lines.reduce((max, l) => (valid(l.sourceLineNumber) ? Math.max(max, l.sourceLineNumber) : max), 0) + 1;
+  const seen = new Map<number, number>();
+  const moves = new Map<string, number>();
+  const out = lines.map((line) => {
+    const n = line.sourceLineNumber;
+    const occurrence = seen.get(n) ?? 0;
+    seen.set(n, occurrence + 1);
+    if (valid(n) && occurrence === 0) return line;
+    const to = next++;
+    moves.set(`${n}#${occurrence}`, to);
+    return { ...line, sourceLineNumber: to };
+  });
+  return {
+    lines: out,
+    changed: moves.size > 0,
+    renumber: (from, occurrence) => moves.get(`${from}#${occurrence}`) ?? from,
+  };
+}
+
+/**
+ * Persist chokepoint for a staging state: unique extraction line numbers (matching rows follow
+ * their extraction line by occurrence order) and normalized proposed lots on every line.
+ */
+export function normalizeStateProposedLots<
+  S extends {
+    extraction?: { lines?: DocIntelligenceExtractedLine[] } | null;
+    matching?: { lines?: Array<{ sourceLineNumber: number }> } | null;
+  },
+>(state: S): { state: S } {
+  const lines = state.extraction?.lines;
+  if (!lines?.length) return { state };
+  const unique = uniqueSourceLineNumbers(lines);
+  let matching = state.matching;
+  if (unique.changed && matching?.lines?.length) {
+    const seen = new Map<number, number>();
+    matching = {
+      ...matching,
+      lines: matching.lines.map((ml) => {
+        const occurrence = seen.get(ml.sourceLineNumber) ?? 0;
+        seen.set(ml.sourceLineNumber, occurrence + 1);
+        const to = unique.renumber(ml.sourceLineNumber, occurrence);
+        return to === ml.sourceLineNumber ? ml : { ...ml, sourceLineNumber: to };
+      }),
+    };
+  }
+  return {
+    state: {
+      ...state,
+      ...(matching !== state.matching ? { matching } : {}),
+      extraction: { ...state.extraction, lines: unique.lines.map((l) => normalizeLineProposedLots(l)) },
+    },
+  };
+}
+
 export function splitLinesByProposedLots(
   lines: DocIntelligenceExtractedLine[],
 ): DocIntelligenceExtractedLine[] {
   const out: DocIntelligenceExtractedLine[] = [];
   let n = 1;
-  for (const line of lines) {
+  for (const raw of lines) {
+    const line = normalizeLineProposedLots(raw);
     const lots = line.proposedLots ?? [];
-    if (lots.length <= 1) {
+    // Split only when every lot carries an explicit quantity that sums to the line.
+    if (lots.length <= 1 || !proposedLotQuantityAllocation(line.quantity, lots).balanced) {
       out.push({
         ...line,
         sourceLineNumber: n,
-        quantity: lots[0]?.quantity ?? line.quantity,
-        uom: lots[0]?.uom ?? line.uom,
-        proposedLots: lots.length === 1 ? lots : lots,
+        quantity: lots.length === 1 ? (lots[0]?.quantity ?? line.quantity) : line.quantity,
+        uom: lots.length === 1 ? (lots[0]?.uom ?? line.uom) : line.uom,
+        proposedLots: line.proposedLots,
       });
       n += 1;
       continue;
     }
     for (const lot of lots) {
-      out.push({
-        ...line,
-        sourceLineNumber: n,
-        quantity: lot.quantity ?? line.quantity,
-        uom: lot.uom ?? line.uom,
-        proposedLots: [lot],
-        raw: { ...(line.raw ?? {}), lotSplitOf: line.sourceLineNumber },
-      });
+      out.push(
+        normalizeLineProposedLots({
+          ...line,
+          sourceLineNumber: n,
+          quantity: lot.quantity,
+          uom: lot.uom ?? line.uom,
+          proposedLots: [lot],
+          raw: { ...(line.raw ?? {}), lotSplitOf: line.sourceLineNumber },
+        }),
+      );
       n += 1;
     }
   }

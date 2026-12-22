@@ -7,6 +7,7 @@ import { authenticate } from '../../middleware/auth.js';
 import { requirePermission } from '../../rbac/middleware.js';
 import { InventoryBusinessRules } from '../../middleware/businessRules.js';
 import logger from '../../utils/logger.js';
+import { isZodError } from '../../utils/isZodError.js';
 
 // Stock movement types
 export type MovementType =
@@ -398,7 +399,7 @@ export const stockMovementController = {
         message: 'Stock movement recorded successfully',
       });
     } catch (error: unknown) {
-      if (error instanceof z.ZodError) {
+      if (isZodError(error)) {
         res.status(400).json({
           success: false,
           error: 'Validation failed',
@@ -501,7 +502,7 @@ export const stockMovementController = {
         },
       });
     } catch (error: unknown) {
-      if (error instanceof z.ZodError) {
+      if (isZodError(error)) {
         res.status(400).json({
           success: false,
           error: 'Invalid query parameters',

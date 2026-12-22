@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { resolveLayoutShellTokens, resolveLayoutTier } from '../lib/layoutTiers';
 import {
+  GRID_CARD_MULTI_COL_MIN_PX,
+  GRID_TABLE_MIN_PX,
+  resolveCardColumnCount,
   resolveGridPresentation,
   selectCardColumns,
   selectDetailColumns,
@@ -35,6 +38,18 @@ describe('adaptive data grid column policy (Phase 1)', () => {
     expect(resolveGridPresentation('wide')).toBe('full');
   });
 
+  it('content pane width overrides shell tier (smart fill)', () => {
+    expect(
+      resolveGridPresentation('mobile', { contentWidthPx: 900 }),
+    ).toBe('reduced');
+    expect(
+      resolveGridPresentation('mobile', { contentWidthPx: 1280 }),
+    ).toBe('full');
+    expect(
+      resolveGridPresentation('desktop', { contentWidthPx: 360 }),
+    ).toBe('cards');
+  });
+
   it('hides detail columns in reduced table, keeps primary+secondary', () => {
     const reduced = selectTableColumns(columns, 'reduced').map((c) => c.id);
     expect(reduced).toEqual(['invoice', 'status', 'balance', 'date', 'payments']);
@@ -46,5 +61,12 @@ describe('adaptive data grid column policy (Phase 1)', () => {
     const cardIds = selectCardColumns(columns).map((c) => c.id);
     expect(cardIds).toEqual(['invoice', 'status', 'balance', 'date', 'payments', 'due']);
     expect(selectDetailColumns(columns).map((c) => c.id)).toEqual(['ref', 'due']);
+  });
+
+  it('2-up cards when content pane has spare width (before table breakpoint)', () => {
+    expect(resolveCardColumnCount(400)).toBe(1);
+    expect(resolveCardColumnCount(GRID_CARD_MULTI_COL_MIN_PX)).toBe(2);
+    expect(GRID_TABLE_MIN_PX).toBe(768);
+    expect(GRID_CARD_MULTI_COL_MIN_PX).toBeLessThan(GRID_TABLE_MIN_PX);
   });
 });

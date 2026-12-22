@@ -67,25 +67,37 @@ function baseDbRow(overrides: Partial<SystemSettingsDbRow> = {}): SystemSettings
 }
 
 describe('Treasury Settings admin enablement proof', () => {
-  it('Settings → Tax UI exposes Enable Treasury Documents checkbox', () => {
+  it('Settings → Tax UI exposes the Treasury documents toggle (catalog-driven modules panel)', () => {
     const tab = readRepo('samplepos.client/src/pages/settings/tabs/SystemSettingsTab.tsx');
-    expect(tab).toMatch(/id="treasuryDocumentEnabled"/);
-    expect(tab).toMatch(/Enable Treasury Documents/);
-    expect(tab).toMatch(/treasuryDocumentEnabled:\s*settings\.treasuryDocumentEnabled/);
-    expect(tab).toMatch(/onSave\(formData\)/);
     // Lives under TaxSettings (tax enable tab), not a separate orphan page
     expect(tab).toMatch(/function TaxSettings/);
     const taxFnStart = tab.indexOf('function TaxSettings');
-    const flagId = tab.indexOf('id="treasuryDocumentEnabled"');
+    const alertFnStart = tab.indexOf('function AlertSettings');
+    const panelAt = tab.indexOf('<TenantCapabilitiesSettingsPanel');
     expect(taxFnStart).toBeGreaterThan(-1);
-    expect(flagId).toBeGreaterThan(taxFnStart);
+    expect(panelAt).toBeGreaterThan(taxFnStart);
+    expect(panelAt).toBeLessThan(alertFnStart);
+    expect(tab).toMatch(/<TenantCapabilitiesSettingsPanel[\s\S]{0,120}onSave=\{onSave\}/);
+
+    const catalog = readRepo('shared/capabilities/tenantCapabilityCatalog.ts');
+    const treasury = catalog.slice(catalog.indexOf("id: 'treasury_documents'"));
+    expect(treasury).toMatch(/label: 'Treasury documents'/);
+    expect(treasury).toMatch(/settingsKey: 'treasuryDocumentEnabled'/);
+    expect(treasury).toMatch(/settingsPanel: 'optional_modules'/);
+
+    const panel = readRepo('samplepos.client/src/components/settings/TenantCapabilitiesSettingsPanel.tsx');
+    expect(panel).toMatch(/Modules &amp; engines/);
+    expect(panel).toMatch(/id=\{inputId\}/);
+    expect(panel).toMatch(/const inputId = def\.settingsKey/);
+    expect(panel).toMatch(/onSave\(patch\)/);
   });
 
   it('Treasury disabled notice directs admins to Settings → Tax (no raw column / API copy)', () => {
     const notice = readRepo(
       'samplepos.client/src/components/treasury/TreasuryFeatureDisabledNotice.tsx',
     );
-    expect(notice).toMatch(/Settings → Tax → Enable Treasury Documents/);
+    // Path and label match what the admin actually sees on the Tax tab.
+    expect(notice).toMatch(/Settings → Tax → Modules &amp; engines → Treasury documents/);
     expect(notice).not.toMatch(/treasury_document_enabled/);
     expect(notice).not.toMatch(/POST \/api\/treasury\/documents/);
 

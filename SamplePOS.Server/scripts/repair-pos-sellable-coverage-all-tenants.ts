@@ -13,7 +13,7 @@ import { findPosSellableCoverageGaps } from '../src/modules/inventory/warehouse/
 const execute = process.argv.includes('--execute');
 const host =
   process.env.PROD_PG_BASE ||
-  'postgresql://postgres:55b9bed51c599b26e7115ab126a974e8@209.38.203.138:5432';
+  `postgresql://postgres:${process.env.PROD_PG_PASSWORD ?? process.env.DB_PASSWORD}@${process.env.PROD_PG_HOST ?? '127.0.0.1'}:${process.env.PROD_PG_PORT ?? '15432'}`;
 
 async function listTenantDbs(admin: pg.Pool): Promise<string[]> {
   if (process.env.TARGET_DB) return [process.env.TARGET_DB];

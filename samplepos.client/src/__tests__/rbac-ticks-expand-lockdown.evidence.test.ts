@@ -43,11 +43,11 @@ describe('EVIDENCE — RBAC ticks expand lockdown', () => {
         permissions: SYSTEM_CASHIER_PERMISSION_KEYS,
       }),
     ).toBe(true);
-    expect(
-      resolveCashierNavItems(false, SYSTEM_CASHIER_PERMISSION_KEYS).some(
-        (i) => i.path === '/expenses',
-      ),
-    ).toBe(true);
+    const navPaths = (plan: string[]) =>
+      resolveCashierNavItems(false, SYSTEM_CASHIER_PERMISSION_KEYS, plan).map((i) => i.path);
+    expect(navPaths(['pos', 'expenses', 'reports'])).toContain('/expenses');
+    // Nav is plan-gated (fail-closed): no expenses module → no Expenses item.
+    expect(navPaths(['pos', 'reports'])).not.toContain('/expenses');
   });
 
   it('waiter profile escapes when kitchen (or any non-default) key is ticked', () => {

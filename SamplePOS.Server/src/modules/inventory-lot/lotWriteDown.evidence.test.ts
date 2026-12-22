@@ -73,7 +73,14 @@ describe('PROOF lot write-down NRV', () => {
   it('POS floor still allocated batch cost_price (carrying after write-down)', () => {
     const fefo = readRel('SamplePOS.Server/src/modules/pricing/atCostIssuePrice.ts');
     const guard = readRel('SamplePOS.Server/src/modules/sales/saleBelowCostGuard.ts');
-    gate('FEFO_COST_PRICE', fefo.includes('cost_price') && fefo.includes('inventory_batches'), 'FEFO reads batch cost_price');
+    const selector = readRel('SamplePOS.Server/src/modules/inventory-lot/postgresLotSelector.ts');
+    gate(
+      'FEFO_COST_PRICE',
+      fefo.includes('loadGlobalSelectableLots') &&
+        fefo.includes('cost_price') &&
+        /SELECT id, batch_number, product_id, remaining_quantity, cost_price,[\s\S]{0,200}FROM inventory_batches/.test(selector),
+      'FEFO reads batch cost_price'
+    );
     gate('BELOW_COST_HARD', guard.includes('BELOW_ALLOCATED_COST') && !guard.includes('LOT_WRITE_DOWN'), 'till has no write-down bypass');
   });
 

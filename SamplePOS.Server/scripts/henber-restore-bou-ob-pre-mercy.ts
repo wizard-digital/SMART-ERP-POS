@@ -14,7 +14,7 @@ const DRY_RUN = process.env.DRY_RUN !== '0';
 
 const pool = new pg.Pool({
   connectionString:
-    'postgresql://postgres:55b9bed51c599b26e7115ab126a974e8@209.38.203.138:5432/pos_tenant_henber_pharmacy',
+    `postgresql://postgres:${process.env.PROD_PG_PASSWORD ?? process.env.DB_PASSWORD}@${process.env.PROD_PG_HOST ?? '127.0.0.1'}:${process.env.PROD_PG_PORT ?? '15432'}/pos_tenant_henber_pharmacy`,
   statement_timeout: 180_000,
 });
 

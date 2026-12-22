@@ -236,6 +236,13 @@ describe('PROOF: consumer consistency matrix', () => {
       'mobile falls through to real P&L sections (no KPI-only cards prop)',
     );
     gate(
+      'BP_CASH_BRIDGE',
+      src.includes('data-bp-cash-bridge="true"') &&
+        src.includes('Cash position (liquidity) — not profit') &&
+        src.includes('/reports/liquidity-movements'),
+      'SAP cash bridge on Mgmt P&L; detail via existing Liquidity Movements',
+    );
+    gate(
       'BP_HAS_MONEY_IN',
       src.includes("showSection('MONEY_IN')") && src.includes('Section 1 — Money In'),
       'Money In section present in body',

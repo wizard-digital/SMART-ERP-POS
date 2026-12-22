@@ -72,6 +72,21 @@ describe('systemRoleGrants SSOT', () => {
     ).toBe(false);
   });
 
+  it('sales.gift is Administrator only — not Manager, Cashier, Accountant, or Waiter', () => {
+    expect(
+      isSystemManagerPermission({ key: 'sales.gift', module: 'sales' }),
+    ).toBe(false);
+    expect(
+      isSystemAccountantPermission({ key: 'sales.gift', module: 'sales' }),
+    ).toBe(false);
+    expect(
+      isSystemCashierPermission({ key: 'sales.gift', module: 'sales' }),
+    ).toBe(false);
+    expect(
+      isSystemWaiterPermission({ key: 'sales.gift', module: 'sales' }),
+    ).toBe(false);
+  });
+
   it('restaurant.pay is accountant/cashier/admin — not Manager', () => {
     expect(SYSTEM_ACCOUNTANT_EXTRA_KEYS).toContain('restaurant.pay');
     expect(

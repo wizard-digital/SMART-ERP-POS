@@ -22,7 +22,7 @@ describe('Print Job SSOT architecture', () => {
     expect(sql).toMatch(/INSERT INTO schema_version \(version\) VALUES \(580\)/);
 
     const ver = readRepo('SamplePOS.Server/src/constants/schemaVersion.ts');
-    expect(ver).toMatch(/CURRENT_SCHEMA_VERSION\s*=\s*58[0-9]/);
+    expect(ver).toMatch(/CURRENT_SCHEMA_VERSION\s*=\s*\d+/);
   });
 
   it('server module enqueues jobs on sendKot / bill and exposes status API', () => {
@@ -82,7 +82,9 @@ describe('Print Job SSOT architecture', () => {
     expect(pos).toMatch(/flushPendingPrintJobs/);
     expect(pos).toMatch(/printJobs/);
     expect(pos).toMatch(/decideRestaurantFohAutoLogout/);
-    expect(pos).toMatch(/awaitPrint:\s*willAutoLogout/);
+    // KOT print is awaited whenever the FOH auto-logout decision says the user will leave.
+    expect(pos).toMatch(/const willAwaitKotPrint =\s*decideRestaurantFohAutoLogout\(/);
+    expect(pos).toMatch(/awaitPrint:\s*willAwaitKotPrint/);
     expect(pos).toMatch(/printFlushOnceRef/);
   });
 

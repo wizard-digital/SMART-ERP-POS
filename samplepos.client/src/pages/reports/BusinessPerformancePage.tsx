@@ -148,7 +148,7 @@ interface BusinessSummary {
   glNetCogs?: number;
 }
 
-/** SAP-style liquidity bridge — not Net Profit. Optional for older API payloads. */
+/** Liquidity bridge — not Net Profit. Optional for older API payloads. */
 interface LiquidityCashBridge {
   openingCash: number;
   periodCashIn: number;
@@ -529,7 +529,7 @@ const BusinessPerformancePage: React.FC = () => {
             }
             table={
               <div className="space-y-4 sm:space-y-6" data-bp-detail="sections">
-            {/* ── Cash position bridge (SAP cash desk) — not Net Profit ── */}
+            {/* ── Cash position bridge (cash desk) — not Net Profit ── */}
             {report.cashBridge && (
               <div
                 className="bg-slate-50 rounded-lg border border-slate-200 shadow-sm"
@@ -545,7 +545,7 @@ const BusinessPerformancePage: React.FC = () => {
                         </h2>
                       </div>
                       <p className="text-sm text-gray-500 mt-1">
-                        SAP-style cash desk: Opening includes prior months&apos; cash. Period Net
+                        Cash desk view: Opening includes prior months&apos; cash. Period Net
                         Profit above is separate and is not rewritten by this bridge. Detail
                         register stays on Liquidity Movements (no duplicate grid).
                       </p>

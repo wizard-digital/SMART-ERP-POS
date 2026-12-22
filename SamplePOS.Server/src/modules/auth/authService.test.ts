@@ -20,6 +20,7 @@ const mockCheckAccountLockout = jest.fn<MockFn>();
 const mockRecordFailedLoginAttempt = jest.fn<MockFn>();
 const mockResetFailedLoginAttempts = jest.fn<MockFn>();
 const mockGetPasswordExpiryStatus = jest.fn<MockFn>();
+const mockMustChangePassword = jest.fn<MockFn>();
 const mockValidatePassword = jest.fn<SyncMockFn>();
 
 jest.unstable_mockModule('./authRepository.js', () => ({
@@ -45,6 +46,7 @@ jest.unstable_mockModule('./passwordPolicyService.js', () => ({
     recordFailedLoginAttempt: mockRecordFailedLoginAttempt,
     resetFailedLoginAttempts: mockResetFailedLoginAttempts,
     getPasswordExpiryStatus: mockGetPasswordExpiryStatus,
+    mustChangePassword: mockMustChangePassword,
     isPasswordInHistory: jest.fn<MockFn>().mockResolvedValue(false),
     addPasswordToHistory: jest.fn<MockFn>().mockResolvedValue(undefined),
     updatePasswordWithPolicy: jest.fn<MockFn>(),
@@ -72,6 +74,7 @@ describe('authService', () => {
             daysUntilExpiry: null,
             warningDays: 30,
         });
+        mockMustChangePassword.mockResolvedValue({ mustChange: false, reason: null });
         mockValidatePassword.mockReturnValue({ valid: true, errors: [], strength: 'strong', score: 5 });
     });
 
@@ -95,8 +98,29 @@ describe('authService', () => {
 
             expect(result.token).toBe('jwt-token-123');
             expect(result.user.email).toBe('a@b.com');
+            expect(result.mustChangePassword).toEqual({ mustChange: false, reason: null });
+            expect(result.user).not.toHaveProperty('passwordHash');
             expect(mockFindUserByEmail).toHaveBeenCalledWith(mockPool, 'a@b.com');
             expect(mockCheckAccountLockout).toHaveBeenCalledWith('u1', mockPool);
+            expect(mockMustChangePassword).toHaveBeenCalledWith('u1', mockPool);
+        });
+
+        it('reports a forced password change from the tenant policy', async () => {
+            mockFindUserByEmail.mockResolvedValue({
+                id: 'u2',
+                email: 'c@d.com',
+                passwordHash: 'hashed',
+                role: 'CASHIER',
+                isActive: true,
+            });
+            mockBcryptCompare.mockResolvedValue(true);
+            mockGenerateToken.mockReturnValue('jwt-token-456');
+            mockMustChangePassword.mockResolvedValue({ mustChange: true, reason: 'first_login' });
+
+            const result = await authenticateUser(mockPool, { email: 'c@d.com', password: 'pass123' });
+
+            expect(result.mustChangePassword).toEqual({ mustChange: true, reason: 'first_login' });
+            expect(mockMustChangePassword).toHaveBeenCalledWith('u2', mockPool);
         });
 
         it('should throw for unknown email', async () => {

@@ -81,7 +81,7 @@ describe('Customer Balance — Single Source of Truth', () => {
       LEFT JOIN (
         SELECT customer_id, SUM(amount_due) AS computed_balance
         FROM invoices
-        WHERE COALESCE(document_type, 'INVOICE') IN ('INVOICE', 'OPENING_BALANCE')
+        WHERE COALESCE(document_type, 'INVOICE') IN ('INVOICE', 'OPENING_BALANCE', 'DIST_INVOICE')
           AND status NOT IN ('CANCELLED', 'VOIDED', 'DRAFT')
         GROUP BY customer_id
       ) inv ON inv.customer_id = c.id

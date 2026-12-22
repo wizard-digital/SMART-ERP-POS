@@ -87,6 +87,13 @@ describe('PROOF: product category name SSOT', () => {
         combo.includes('data-category-combobox="true"'),
       'Categories page + combobox block duplicate names',
     );
+    gate(
+      'UI_CREATE_ONLY_WHEN_NO_HITS',
+      combo.includes('categories.length === 0') &&
+        combo.includes('showCreateOption') &&
+        /showCreateOption[\s\S]*categories\.length === 0/.test(combo),
+      'Combobox Create option only when search returns zero categories (not when MEDICINE* partial hits exist)',
+    );
   });
 });
 

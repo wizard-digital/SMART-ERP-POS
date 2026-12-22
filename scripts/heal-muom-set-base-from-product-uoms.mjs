@@ -39,7 +39,7 @@ function loadDatabaseUrl() {
     return process.env.DATABASE_URL.replace(/\/([^/?]+)(\?.*)?$/, `/${tenantDb}$2`);
   }
   const tenantDb = tenant ? (TENANT_DB[tenant.toLowerCase()] || tenant) : 'pos_tenant_henber_pharmacy';
-  return `postgresql://postgres:55b9bed51c599b26e7115ab126a974e8@postgres:5432/${tenantDb}`;
+  return `postgresql://postgres:${process.env.PROD_PG_PASSWORD ?? process.env.DB_PASSWORD}@postgres:5432/${tenantDb}`;
 }
 
 const FIND_SQL = `

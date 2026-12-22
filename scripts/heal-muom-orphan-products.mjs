@@ -60,7 +60,7 @@ function loadDatabaseUrl() {
     return `postgresql://postgres:password@localhost:5432/${TENANT_DB[tenantKey]}`;
   }
   // Docker production (smarterp-backend container)
-  return 'postgresql://postgres:55b9bed51c599b26e7115ab126a974e8@postgres:5432/pos_tenant_henber_pharmacy';
+  return `postgresql://postgres:${process.env.PROD_PG_PASSWORD ?? process.env.DB_PASSWORD}@postgres:5432/pos_tenant_henber_pharmacy`;
 }
 
 const FIND_SQL = `

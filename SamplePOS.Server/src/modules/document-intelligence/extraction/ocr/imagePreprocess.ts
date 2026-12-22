@@ -3,6 +3,12 @@
  * Never mutates the uploaded source file — callers pass rendered/copied buffers only.
  */
 import { createCanvas, loadImage } from '@napi-rs/canvas';
+import { assertDecodableImageHeader } from './imageHeaderGuard.js';
+
+function loadCheckedImage(buf: Buffer): ReturnType<typeof loadImage> {
+  assertDecodableImageHeader(buf);
+  return loadImage(buf);
+}
 
 export interface PreprocessOptions {
   /** Upscale factor after load (default 1.35 for phone photos). */
@@ -74,7 +80,7 @@ export function estimateCardinalRotationDegrees(
 
 async function rotatePngBuffer(png: Buffer, degrees: number): Promise<Buffer> {
   if (degrees === 0) return png;
-  const img = await loadImage(png);
+  const img = await loadCheckedImage(png);
   const swap = degrees === 90 || degrees === 270;
   const w = swap ? img.height : img.width;
   const h = swap ? img.width : img.height;
@@ -97,7 +103,7 @@ export async function preprocessImageForOcr(
   opts?: PreprocessOptions,
 ): Promise<PreprocessResult> {
   const warnings: string[] = [];
-  const img = await loadImage(imageBuffer);
+  const img = await loadCheckedImage(imageBuffer);
   const upscale = opts?.upscale ?? 1.35;
   const maxWidth = opts?.maxWidth ?? 2200;
   const eraseInk = opts?.eraseInkMarks !== false;
@@ -242,7 +248,7 @@ export async function cropGoodsTableBand(
   opts?: { topFrac?: number; bottomFrac?: number; leftFrac?: number; rightFrac?: number },
 ): Promise<PreprocessResult> {
   const warnings: string[] = [];
-  const img = await loadImage(imageBuffer);
+  const img = await loadCheckedImage(imageBuffer);
   const topFrac = opts?.topFrac ?? 0.16;
   const bottomFrac = opts?.bottomFrac ?? 0.08;
   const leftFrac = opts?.leftFrac ?? 0.02;

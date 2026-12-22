@@ -7,6 +7,7 @@ import { requirePermission } from '../../rbac/middleware.js';
 import { asyncHandler, ValidationError } from '../../middleware/errorHandler.js';
 import { EnterpriseListQueryFields } from '../../../../shared/zod/enterpriseListQuery.js';
 import logger from '../../utils/logger.js';
+import { isZodError } from '../../utils/isZodError.js';
 
 // Validation schemas
 const GRItemSchema = z.object({
@@ -177,7 +178,7 @@ export const goodsReceiptController = {
         message: responseMessage,
       });
     } catch (error: unknown) {
-      if (error instanceof z.ZodError) {
+      if (isZodError(error)) {
         logger.warn('GR CREATE validation failed', {
           errorCount: error.errors.length,
           errors: error.errors.map((err) => ({

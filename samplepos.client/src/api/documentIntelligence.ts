@@ -6,14 +6,33 @@ import type {
   DocIntelligenceClassification,
   DocIntelligenceStatus,
 } from '@shared/domain/documentIntelligenceSsot';
+import type {
+  DocIntGovernanceAction,
+  DocIntGovernanceGate,
+  DocIntLifecycleFilter,
+  DocIntLifecycleStage,
+  DocIntRetentionPolicy,
+  DocIntRetentionStatus,
+} from '@shared/domain/documentIntelligenceLifecycleSsot';
 import apiClient from '../utils/api';
 import { getAccessToken } from '../hooks/useTokenRefresh';
 
 export type { DocIntelligenceClassification, DocIntelligenceStatus };
 
+/** Server governance view returned with every document read. */
+export interface DocIntGovernanceView {
+  stage: DocIntLifecycleStage;
+  gates: Record<DocIntGovernanceAction, DocIntGovernanceGate>;
+  dependencies: string[];
+  retention: DocIntRetentionStatus;
+  purgeBlockers: string[] | null;
+  policy: DocIntRetentionPolicy & { source: 'TENANT' | 'JURISDICTION_DEFAULT'; warnings: string[] };
+}
+
 export interface DocIntelligenceListParams {
   status?: DocIntelligenceStatus;
   classification?: DocIntelligenceClassification;
+  lifecycle?: DocIntLifecycleFilter;
   search?: string;
   page?: number;
   limit?: number;
@@ -72,8 +91,41 @@ const documentIntelligenceApi = {
     return response.data.data;
   },
 
-  async cancel(id: string, reason?: string) {
+  async cancel(id: string, reason: string) {
     const response = await apiClient.post(`/document-intelligence/${id}/cancel`, { reason });
+    return response.data.data;
+  },
+
+  async archive(id: string, reason: string) {
+    const response = await apiClient.post(`/document-intelligence/${id}/archive`, { reason });
+    return response.data.data;
+  },
+
+  async restore(id: string, reason: string) {
+    const response = await apiClient.post(`/document-intelligence/${id}/restore`, { reason });
+    return response.data.data;
+  },
+
+  async placeLegalHold(id: string, reason: string) {
+    const response = await apiClient.post(`/document-intelligence/${id}/legal-hold`, { reason });
+    return response.data.data;
+  },
+
+  async releaseLegalHold(id: string, reason: string) {
+    const response = await apiClient.post(`/document-intelligence/${id}/legal-hold/release`, { reason });
+    return response.data.data;
+  },
+
+  async extendRetention(id: string, until: string, reason: string) {
+    const response = await apiClient.post(`/document-intelligence/${id}/retention/extend`, { until, reason });
+    return response.data.data;
+  },
+
+  async overrideDuplicate(id: string, otherDocumentId: string, reason: string) {
+    const response = await apiClient.post(`/document-intelligence/${id}/duplicate-override`, {
+      otherDocumentId,
+      reason,
+    });
     return response.data.data;
   },
 

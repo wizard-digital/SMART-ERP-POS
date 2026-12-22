@@ -76,5 +76,17 @@ describe('Banking ↔ Treasury merge — UX proof', () => {
     expect(tab).toContain('useTreasuryEnabled');
     expect(tab).toContain('liquidity document');
     expect(tab).toContain('Move money');
+    expect(tab).toContain('reversing liquidity document');
+  });
+
+  it('Add Transaction is a quiet bank receipt with CoA Received from / Paid to', () => {
+    const tab = readSrc('components/banking/BankTransactionsTab.tsx');
+    expect(tab).toContain('Received from');
+    expect(tab).toContain('Paid to');
+    expect(tab).toContain('resolveOwnerCapitalId');
+    expect(tab).toContain('contraAccountId');
+    expect(tab).not.toContain('Shortcut (optional)');
+    expect(tab).not.toContain('Tally Receipt · SAP bank G/L');
+    expect(tab).not.toContain('Use Sales Deposit for cash sales banked directly');
   });
 });

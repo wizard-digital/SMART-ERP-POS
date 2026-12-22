@@ -23,7 +23,10 @@ describe('EVIDENCE — service lane optional guest + shared Quick sale', () => {
     expect(service).not.toMatch(/Delivery address is required for delivery orders/);
     expect(service).toMatch(/isSharedRestaurantServiceCounter/);
     expect(service).toMatch(/sharedServiceCounter/);
-    expect(service).toMatch(/Quick \/ Takeaway \/ Delivery/);
+    // Service lanes are cashier/manager-only (not any FOH user).
+    expect(service).toMatch(
+      /if \(opts\?\.sharedServiceCounter && !canAccessRestaurantServiceLane\(actor\)\)/,
+    );
   });
 
   it('FOH does not block add without customer on takeaway/delivery', () => {

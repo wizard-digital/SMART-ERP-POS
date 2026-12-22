@@ -53,7 +53,7 @@ describe('restaurantStockPolicy', () => {
       requestedQty: 2,
       stage: 'kot',
     });
-    expect(msg).toMatch(/Avoid printing/);
+    expect(msg).toMatch(/Avoid sending to kitchen — KOT will reject if stock is still short\./);
     expect(msg).toMatch(/AMSTEL/);
   });
 

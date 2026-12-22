@@ -455,8 +455,7 @@ export default function SalesTargetsPage() {
               <span className="text-gray-600">Target amount</span>
               <input
                 type="number"
-                min="0.01"
-                step="0.01"
+                step="1"
                 className="w-full border rounded-lg px-3 py-2 min-h-[var(--layout-touch-target)]"
                 value={form.targetAmount}
                 onChange={(e) => setForm((f) => ({ ...f, targetAmount: e.target.value }))}

@@ -61,6 +61,7 @@ const ROUTE_GATED_FEATURES = [
     'accounting',
     'crm',
     'customers',
+    'distribution',
     'expenses',
     'hr',
     'inventory',
@@ -68,7 +69,11 @@ const ROUTE_GATED_FEATURES = [
     'pos',
     'pricing',
     'purchase_orders',
+    'quotations',
     'reports',
+    'restaurant',
+    'sales',
+    'suppliers',
 ] as const;
 
 /**
@@ -106,22 +111,31 @@ const ROUTE_TO_FEATURE_MAP: Record<string, string> = {
     // Reports (STARTER+)
     '/api/reports': 'reports', // NOTE: mounted twice with same feature
 
+    // Shared catalog / AR / documents (requireAnyFeature — primary id listed)
+    '/api/products': 'pos',
+    '/api/ar-payments': 'invoices',
+    '/api/documents': 'pos',
+    '/api/print-jobs': 'pos',
+
     // Customers (FREE+)
     '/api/customers': 'customers',
-    '/api/suppliers': 'customers',
+    '/api/suppliers': 'suppliers',
     '/api/deposits': 'customers',
     '/api/crm': 'crm',
 
-    // POS (FREE+)
-    '/api/sales': 'pos',
+    // POS (FREE+) / Sales targets / Restaurant
+    '/api/sales': 'pos', // checkout posting; Sales UI is plan module `sales`
+    '/api/sales-targets': 'sales',
     '/api/orders': 'pos',
-    '/api/restaurant': 'pos',
+    '/api/restaurant': 'restaurant',
+    '/api/kitchen-production': 'restaurant',
     '/api/pos/hold': 'pos',
     '/api/pos/sync-offline-sales': 'pos',
     '/api/cash-registers': 'pos',
     '/api/discounts': 'pos',
     '/api/payments': 'pos',
     '/api/pricing': 'pricing',
+    '/api/distribution': 'distribution',
 
     // Inventory (STARTER+)
     '/api/inventory': 'inventory',
@@ -139,9 +153,9 @@ const ROUTE_TO_FEATURE_MAP: Record<string, string> = {
     '/api/invoices': 'invoices',
     '/api/credit-debit-notes': 'invoices',
     '/api/document-flow': 'invoices',
-    '/api/quotations': 'invoices',     // quotationRoutes mounted under /api
-    '/api/delivery': 'invoices',
-    '/api/delivery-notes': 'invoices',
+    '/api/quotations': 'quotations',     // quotationRoutes mounted under /api
+    '/api/delivery': 'distribution',
+    '/api/delivery-notes': 'distribution',
 
     // HR (STARTER+)
     '/api/hr': 'hr',
@@ -160,8 +174,6 @@ const UNGATED_ROUTES = [
     '/api/tenant',
     '/api/sync',
     '/api/auth',
-    '/api/documents',
-    '/api/products',
     '/api/settings/invoice',
     '/api/system-settings',
     '/api/users',
@@ -170,12 +182,30 @@ const UNGATED_ROUTES = [
     '/api/audit',
     '/api/rbac',
     '/api/import',
+    '/api/notifications',
 ];
 
 /**
  * Sidebar feature values — features used by Layout.tsx NavItem.feature
  */
-const SIDEBAR_FEATURES = ['pos', 'inventory', 'customers', 'invoices', 'hr', 'accounting', 'reports'];
+const SIDEBAR_FEATURES = [
+    'pos',
+    'restaurant',
+    'sales',
+    'inventory',
+    'customers',
+    'suppliers',
+    'quotations',
+    'invoices',
+    'expenses',
+    'purchase_orders',
+    'distribution',
+    'crm',
+    'hr',
+    'pricing',
+    'accounting',
+    'reports',
+];
 
 describe('DEEP: Route ↔ PLAN_LIMITS Cross-Reference', () => {
     it('every route-gated feature must exist in at least one plan', () => {
@@ -306,23 +336,25 @@ describe('DEEP: Plan Hierarchy Strict Superset', () => {
         }
     });
 
-    it('FREE → STARTER adds: inventory, reports, invoices, expenses, hr', () => {
+    it('FREE → STARTER adds: sales, inventory, suppliers, reports, quotations, invoices, expenses, hr', () => {
         const free = new Set(PLAN_LIMITS.FREE.features);
         const starter = new Set(PLAN_LIMITS.STARTER.features);
         const added = [...starter].filter(f => !free.has(f));
 
         // basic_reports is already in FREE, so NOT new in STARTER
         expect(added.sort()).toEqual(
-            ['expenses', 'hr', 'inventory', 'invoices', 'reports'].sort()
+            ['expenses', 'hr', 'inventory', 'invoices', 'quotations', 'reports', 'sales', 'suppliers'].sort()
         );
     });
 
-    it('STARTER → PROFESSIONAL adds: accounting, purchase_orders, edge_sync', () => {
+    it('STARTER → PROFESSIONAL adds: restaurant, distribution, accounting, purchase_orders, crm, pricing, edge_sync', () => {
         const starter = new Set(PLAN_LIMITS.STARTER.features);
         const pro = new Set(PLAN_LIMITS.PROFESSIONAL.features);
         const added = [...pro].filter(f => !starter.has(f));
 
-        expect(added.sort()).toEqual(['accounting', 'crm', 'edge_sync', 'pricing', 'purchase_orders'].sort());
+        expect(added.sort()).toEqual(
+            ['accounting', 'crm', 'distribution', 'edge_sync', 'pricing', 'purchase_orders', 'restaurant'].sort()
+        );
     });
 
     it('PROFESSIONAL → ENTERPRISE adds: api_access, custom_domain, priority_support', () => {
@@ -558,7 +590,13 @@ describe('DEEP: Error Response Contract', () => {
         mw(mockReq(tenant), res, next);
 
         const details = (res.body as Record<string, unknown>).details as Record<string, unknown>;
-        expect(Object.keys(details).sort()).toEqual(['baseTier', 'currentPlan', 'feature', 'requiredPlans']);
+        expect(Object.keys(details).sort()).toEqual([
+            'baseTier',
+            'currentPlan',
+            'feature',
+            'requiredAny',
+            'requiredPlans',
+        ]);
         expect(details.baseTier).toBe('FREE');
     });
 
@@ -596,7 +634,11 @@ describe('DEEP: Error Response Contract', () => {
             // Use a plan that definitely lacks the feature (or the lowest plan)
             // Find lowest plan that DOESN'T have the feature
             const planOrder: TenantPlan[] = ['FREE', 'STARTER', 'PROFESSIONAL', 'ENTERPRISE'];
-            const planWithout = planOrder.find(p => !PLAN_LIMITS[p].features.includes(feature));
+            const planWithout = planOrder.find(
+                (p) =>
+                    !PLAN_LIMITS[p].features.includes(feature) &&
+                    !(feature === 'reports' && PLAN_LIMITS[p].features.includes('basic_reports')),
+            );
 
             if (!planWithout) {
                 // Feature is in ALL plans (like 'pos') — no error response to test
@@ -642,7 +684,9 @@ describe('DEEP: Exhaustive Feature × Plan Matrix', () => {
 
     for (const [feature, allowedPlans] of Object.entries(featureAvailability)) {
         for (const plan of plans) {
-            const shouldAllow = allowedPlans.has(plan);
+            const shouldAllow =
+                allowedPlans.has(plan) ||
+                (feature === 'reports' && PLAN_LIMITS[plan].features.includes('basic_reports'));
             it(`${plan} + ${feature} → ${shouldAllow ? 'ALLOW' : 'BLOCK'}`, () => {
                 const mw = requireFeature(feature);
                 const tenant = { id: 't1', slug: 'test', plan };
@@ -779,7 +823,10 @@ describe('DEEP: FREE Plan Access Boundaries', () => {
     const ALL_FEATURES = Array.from(
         new Set(Object.values(PLAN_LIMITS).flatMap(cfg => cfg.features))
     );
-    const FREE_BLOCKED = ALL_FEATURES.filter(f => !FREE_ALLOWED.includes(f));
+    // basic_reports aliases to reports parent gate — do not treat reports as blocked on FREE
+    const FREE_BLOCKED = ALL_FEATURES.filter(
+        (f) => !FREE_ALLOWED.includes(f) && !(f === 'reports' && FREE_ALLOWED.includes('basic_reports')),
+    );
 
     it(`FREE should allow exactly: ${FREE_ALLOWED.join(', ')}`, () => {
         for (const feat of FREE_ALLOWED) {
@@ -789,6 +836,14 @@ describe('DEEP: FREE Plan Access Boundaries', () => {
             mw(mockReq(freeTenant), res, next);
             expect(next).toHaveBeenCalled();
         }
+    });
+
+    it('FREE basic_reports unlocks reports parent middleware', () => {
+        const mw = requireFeature('reports');
+        const res = mockRes();
+        const next = mockNext();
+        mw(mockReq(freeTenant), res, next);
+        expect(next).toHaveBeenCalled();
     });
 
     it(`FREE should block exactly: ${FREE_BLOCKED.join(', ')}`, () => {
@@ -945,22 +1000,21 @@ describe('DEEP: TenantFeatureFlags vs planFeatures Namespacing', () => {
         'barcode_scanner',
     ];
 
-    it('should identify purchase_orders as appearing in both feature systems', () => {
-        // This is a known design issue: purchase_orders exists as both:
-        // - TenantFeatureFlags.purchase_orders (boolean, per-tenant toggle)
-        // - planFeatures 'purchase_orders' (plan-level module gate)
-        // The test documents this for awareness
+    const KNOWN_DUAL_REGISTRATION = ['purchase_orders', 'quotations'] as const;
+
+    it('should identify purchase_orders + quotations as dual-registered', () => {
+        // Known design: boolean tenant toggles that also exist as plan modules.
         const overlap = BOOLEAN_FEATURE_FLAGS.filter(flag =>
             ALL_PLAN_FEATURES.includes(flag)
         );
 
-        // Document the overlap — purchase_orders is intentional dual-registration
-        expect(overlap).toEqual(['purchase_orders']);
+        expect(overlap.sort()).toEqual([...KNOWN_DUAL_REGISTRATION].sort());
     });
 
     it('no other boolean flags should overlap with plan features', () => {
+        const known = new Set<string>(KNOWN_DUAL_REGISTRATION);
         const overlap = BOOLEAN_FEATURE_FLAGS.filter(flag =>
-            ALL_PLAN_FEATURES.includes(flag) && flag !== 'purchase_orders'
+            ALL_PLAN_FEATURES.includes(flag) && !known.has(flag)
         );
         expect(overlap).toEqual([]);
     });

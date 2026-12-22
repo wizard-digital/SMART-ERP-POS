@@ -63,12 +63,17 @@ describe('EVIDENCE — Quarantine lifecycle E2E (damage / expiry / return)', () 
         manual.includes('cannot be recorded as a manual stock movement'),
       'manual stock movement API blocks immediate DAMAGE GL',
     );
+    const receiveIdx = xfer.indexOf('async receiveTransfer(');
+    const receiveEnd = xfer.indexOf('async completeRequestTransfer(');
+    const receive = receiveIdx > -1 && receiveEnd > receiveIdx ? xfer.slice(receiveIdx, receiveEnd) : '';
     gate(
       'XFER_SHORTAGE',
-      xfer.includes('shortageDelta') &&
-        xfer.includes('QUARANTINE_TRANSFER') &&
-        xfer.includes('syncLotStatusAfterQuarantine'),
-      'transfer receive shortage → DAMAGE store + audit',
+      receive.includes('Never auto-quarantine under-receive to DAMAGE') &&
+        /moveLotQuantityBetweenStores\(client, \{[\s\S]*?fromStoreId: transfer\.transitStoreId,[\s\S]*?quantity: qtyToReceive,/.test(receive) &&
+        /markLineReceived\(client, line\.id, qtyToReceive, \{[\s\S]*?shortageDelta: 0,/.test(receive) &&
+        !receive.includes('QUARANTINE_TRANSFER') &&
+        !receive.includes('ensureDamageStore'),
+      'partial receive keeps remainder in TRANSIT (no silent DAMAGE quarantine)',
     );
     gate(
       'DISPOSE_5120',
@@ -90,7 +95,7 @@ describe('EVIDENCE — Quarantine lifecycle E2E (damage / expiry / return)', () 
     const bridge = read('SamplePOS.Server/src/modules/loss-quarantine/softQuarantineService.ts');
     const auto = read('SamplePOS.Server/src/modules/loss-quarantine/quarantineAutoDisposeService.ts');
     const reports = read('samplepos.client/src/pages/ReportsPage.tsx');
-    const adjUi = read('samplepos.client/src/pages/inventory/InventoryAdjustmentsPage.tsx');
+    const adjUi = read('samplepos.client/src/components/inventory/AdjustInventoryDrawer.tsx');
 
     gate(
       'MS_EXPIRY',

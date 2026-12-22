@@ -10,7 +10,7 @@
  *    offline boots, and transient 502/503 blips keep the tenant's real plan
  *    instead of silently downgrading ENTERPRISE/PROFESSIONAL tenants to FREE.
  * 2. Failed fetches automatically retry with bounded backoff and recover on
- *    network `online`, tab `visibilitychange`, and post-login `auth-changed`.
+ *    network `online`, tab resume (sessionResumeCoordinator), and post-login `auth-changed`.
  * 3. `configStatus` distinguishes `'error'` (unverified) from `'loaded'`/`'cached'`
  *    so FeatureGate never falsely claims a tenant is on the FREE plan.
  */
@@ -19,6 +19,7 @@ import React, { createContext, useCallback, useContext, useEffect, useRef, useSt
 import type { TenantConfig } from '../../../shared/types/tenantConfig';
 import { api } from '../utils/api';
 import { applyCurrencyConfig } from '../utils/currency';
+import { registerSessionResume } from '../lib/sessionResumeCoordinator';
 
 export type TenantConfigStatus = 'loading' | 'cached' | 'loaded' | 'error';
 
@@ -261,26 +262,25 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
       }
     };
 
-    const handleVisibility = () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-        const age = Date.now() - lastLoadedAtRef.current;
-        if (!hasLiveLoadedRef.current || age > VISIBILITY_STALE_MS) {
-          retryAttemptRef.current = 0;
-          void fetchConfig();
-        }
+    const handleResume = () => {
+      const age = Date.now() - lastLoadedAtRef.current;
+      if (!hasLiveLoadedRef.current || age > VISIBILITY_STALE_MS) {
+        retryAttemptRef.current = 0;
+        void fetchConfig();
       }
     };
 
     window.addEventListener('online', handleOnline);
     window.addEventListener('auth-changed', handleAuthChanged);
-    document.addEventListener('visibilitychange', handleVisibility);
+    // Tab-visible refetch goes through the session resume coordinator (single visibility SSOT).
+    const unregisterResume = registerSessionResume(handleResume, { phase: 'after' });
 
     return () => {
       mountedRef.current = false;
       clearRetryTimer();
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('auth-changed', handleAuthChanged);
-      document.removeEventListener('visibilitychange', handleVisibility);
+      unregisterResume();
     };
   }, [fetchConfig, clearRetryTimer]);
 

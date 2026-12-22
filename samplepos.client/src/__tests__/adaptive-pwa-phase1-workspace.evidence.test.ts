@@ -200,7 +200,15 @@ describe('resolveWorkspace deterministic profiles (PWA Phase 1)', () => {
       for (const pathname of paths) {
         const capabilities = capsAt(width);
         const profile = resolveWorkspace({ capabilities, pathname });
-        expect(profile.chrome).toEqual(resolveAdaptiveChrome(capabilities.tier));
+        // Workspace never forks chrome; chrome is tier + viewport density.
+        expect(profile.chrome).toEqual(capabilities.chrome);
+        expect(profile.chrome).toEqual(
+          resolveAdaptiveChrome(capabilities.tier, {
+            width: capabilities.width,
+            height: capabilities.height,
+            touchFirst: capabilities.touchFirst,
+          }),
+        );
         expect(profile.tier).toBe(capabilities.tier);
         expect(profile.printer).toBe(capabilities.printer);
       }

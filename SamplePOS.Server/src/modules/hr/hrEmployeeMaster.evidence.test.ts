@@ -1,7 +1,7 @@
 /**
  * Evidence: employee master integrity — lengths, no truncate, no swallow, SSOT lock.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect } from '@jest/globals';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -64,8 +64,7 @@ describe('HR employee master integrity (enterprise)', () => {
     const expectVarchar = (sql: string, col: string, max: number) => {
       const re = new RegExp(`"${col}"\\s+VARCHAR\\((\\d+)\\)`);
       const m = sql.match(re);
-      expect(m, `${col} VARCHAR in SQL`).toBeTruthy();
-      expect(Number(m![1]), col).toBe(max);
+      expect({ col, varchar: m ? Number(m[1]) : null }).toEqual({ col, varchar: max });
     };
     expectVarchar(sql604, 'BankName', EMPLOYEE_MASTER_FIELD_MAX.bankName);
     expectVarchar(sql604, 'BankAccountNumber', EMPLOYEE_MASTER_FIELD_MAX.bankAccountNumber);
@@ -191,9 +190,8 @@ describe('HR employee master integrity (enterprise)', () => {
   });
 
   it('CAMEL_TO_DB covers every mutable field; repo uses SSOT fieldMap', () => {
-    for (const f of EMPLOYEE_MASTER_MUTABLE_FIELDS) {
-      expect(EMPLOYEE_MASTER_CAMEL_TO_DB[f], f).toBeTruthy();
-    }
+    const unmapped = EMPLOYEE_MASTER_MUTABLE_FIELDS.filter((f) => !EMPLOYEE_MASTER_CAMEL_TO_DB[f]);
+    expect(unmapped).toEqual([]);
     const repo = read('SamplePOS.Server/src/modules/hr/hr.repository.ts');
     expect(repo).toContain('EMPLOYEE_MASTER_CAMEL_TO_DB');
     expect(repo).toContain('"NationalId"');

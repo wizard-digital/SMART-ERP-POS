@@ -62,7 +62,7 @@ describe('EVIDENCE — Damage visible in quarantine (consistent flow)', () => {
     const soft = read('SamplePOS.Server/src/modules/loss-quarantine/softQuarantineService.ts');
     const aging = read('SamplePOS.Server/src/modules/loss-quarantine/quarantineAgingService.ts');
     const page = read('samplepos.client/src/pages/inventory/QuarantineWorkqueuePage.tsx');
-    const adjUi = read('samplepos.client/src/pages/inventory/InventoryAdjustmentsPage.tsx');
+    const adjUi = read('samplepos.client/src/components/inventory/AdjustInventoryDrawer.tsx');
 
     gate(
       'SS_DAMAGE_ROUTE',

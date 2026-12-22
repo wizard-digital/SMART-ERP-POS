@@ -6,11 +6,14 @@ import type { DocIntelligenceExtractedLine } from '../../../../../shared/domain/
 import {
   applyProposedLotsToLines,
   materializeProposedLotDates,
+  OCR_DATE_LABEL_NOISE,
+  OCR_MFG_DT_VARIANT,
 } from '../../../../../shared/domain/documentIntelligenceLotExtract.js';
 import {
   annotateProposedLot,
   emptyProposedLot,
   interpretLotDate,
+  normalizeLineProposedLots,
 } from '../../../../../shared/domain/documentIntelligenceLotSsot.js';
 import {
   filterProductLines,
@@ -42,10 +45,18 @@ const QTY_UOM_GLOBAL = new RegExp(
 // OCR often reads Batch as Bach / Batoh; Expiry as Expiy / Expiny — still document labels.
 const BATCH_RE =
   /\b(?:batch|bach|batoh|lot)\s*(?:no\.?|number|#)?\s*[:.\-]*\s*([A-Za-z0-9][A-Za-z0-9._\-\/]{1,24})/i;
-const EXP_RE =
-  /\b(?:expir(?:y|ation)?(?:\s*date)?|expiy|expiny|exp(?:\s*date)?|use\s*by)\s*[:.\-]*\s*(\d{1,2}[-/\s]?[A-Za-z]{3,9}[-/\s]?\d{2,4}|\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4})/i;
-const MFG_RE =
-  /\b(?:mfg(?:\s*dt\.?)?|mfd|manufactur(?:ed|ing)(?:\s*date)?)\s*[:.\-]*\s*(\d{1,2}[-/\s]?[A-Za-z]{3,9}[-/\s]?\d{2,4}|\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4})/i;
+const EXP_RE = new RegExp(
+  String.raw`\b(?:expir(?:y|ation)?(?:\s*date)?|expiy|expiny|exp(?:\s*date)?|use\s*by)\s*[:.\-]*\s*` +
+    OCR_DATE_LABEL_NOISE +
+    String.raw`(\d{1,2}[-/\s]?[A-Za-z]{3,9}[-/\s]?\d{2,4}|\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4})`,
+  'i',
+);
+const MFG_RE = new RegExp(
+  String.raw`\b(?:mfg(?:\s*dt\.?)?|mfd|${OCR_MFG_DT_VARIANT}|manufactur(?:ed|ing)(?:\s*date)?)\s*[:.\-]*\s*` +
+    OCR_DATE_LABEL_NOISE +
+    String.raw`(\d{1,2}[-/\s]?[A-Za-z]{3,9}[-/\s]?\d{2,4}|\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4})`,
+  'i',
+);
 const SL_START = /^(\d{1,3})[.)\s]+(.+)$/;
 
 function moneyRanges(row: string): Array<[number, number]> {
@@ -433,9 +444,11 @@ export function enrichPhotoInvoiceLots(
 ): DocIntelligenceExtractedLine[] {
   if (!lines.length) return lines;
   const asOf = new Date().toISOString().slice(0, 10);
-  const loted = applyProposedLotsToLines(text, lines, { asOfDate: asOf, preferDmy: true });
-  return lines.map((line, idx) => {
-    const fromApply = loted.lines[idx]?.proposedLots ?? [];
+  return lines.map((line) => {
+    // Per line: a lot split inside applyProposedLotsToLines must not shift later lines' lots.
+    const fromApply = applyProposedLotsToLines(text, [line], { asOfDate: asOf, preferDmy: true }).lines.flatMap(
+      (l) => l.proposedLots ?? [],
+    );
     const existing = line.proposedLots ?? [];
     if (existing.some((p) => p.expiryDate || p.batchNumber) && fromApply.length === 0) return line;
     if (!fromApply.length) return line;
@@ -461,6 +474,6 @@ export function enrichPhotoInvoiceLots(
           );
         })
       : fromApply;
-    return { ...line, proposedLots: merged };
+    return normalizeLineProposedLots({ ...line, proposedLots: merged });
   });
 }
