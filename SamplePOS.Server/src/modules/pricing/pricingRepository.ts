@@ -39,6 +39,7 @@ export interface ProductCategoryDbRow {
     name: string;
     description: string | null;
     is_active: boolean;
+    default_sales_department_id?: string | null;
     created_at: string;
     updated_at: string;
 }
@@ -84,6 +85,7 @@ export function normaliseProductCategory(r: ProductCategoryDbRow) {
         name: r.name,
         description: r.description,
         isActive: r.is_active,
+        defaultSalesDepartmentId: r.default_sales_department_id ?? null,
         createdAt: r.created_at,
         updatedAt: r.updated_at,
     };
@@ -181,7 +183,12 @@ export async function createCategory(
 export async function updateCategory(
     client: Pool | PoolClient,
     id: string,
-    data: { name?: string; description?: string | null; isActive?: boolean },
+    data: {
+      name?: string;
+      description?: string | null;
+      isActive?: boolean;
+      defaultSalesDepartmentId?: string | null;
+    },
 ): Promise<ProductCategoryDbRow | null> {
     const sets: string[] = ['updated_at = NOW()'];
     const values: unknown[] = [id];
@@ -198,6 +205,10 @@ export async function updateCategory(
     if (data.isActive !== undefined) {
         sets.push(`is_active = $${idx++}`);
         values.push(data.isActive);
+    }
+    if (data.defaultSalesDepartmentId !== undefined) {
+        sets.push(`default_sales_department_id = $${idx++}`);
+        values.push(data.defaultSalesDepartmentId);
     }
 
     const res = await client.query(

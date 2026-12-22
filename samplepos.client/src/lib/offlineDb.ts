@@ -38,6 +38,10 @@ export interface OfflineProduct {
   sku: string;
   barcode: string;
   category: string;
+  categoryId?: string | null;
+  kitchenStation?: string | null;
+  defaultSalesDepartmentId?: string | null;
+  categoryDefaultSalesDepartmentId?: string | null;
   description: string;
   sellingPrice: number;
   costPrice: number;

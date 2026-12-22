@@ -10,6 +10,7 @@ import BrandingSettingsTab from './tabs/BrandingSettingsTab';
 import PrintingSettingsTab from './tabs/PrintingSettingsTab';
 import NotificationSettingsTab from './tabs/NotificationSettingsTab';
 import TradingPartnersTab from './tabs/TradingPartnersTab';
+import SalesDepartmentsTab from './tabs/SalesDepartmentsTab';
 import OfflineSyncStatusPanel from '../../components/offline/OfflineSyncStatusPanel';
 import GLIntegrityPanel from '../../components/GLIntegrityPanel';
 import ErrorBoundary from '../../components/ErrorBoundary';
@@ -24,6 +25,7 @@ const VALID_TABS = [
   'printing',
   'notifications',
   'partners',
+  'sales-departments',
   'data',
   'offline',
   'gl-integrity',
@@ -45,6 +47,8 @@ export default function SettingsPage() {
   const canManageTradingPartners = useHasPermission('system.trading_partners');
   const canReadSettings = useHasPermission('settings.read');
   const canSeeTradingPartners = canManageTradingPartners || canReadSettings;
+  const canSeeSalesDepartments =
+    useHasPermission('sales_departments.read') || useHasPermission('sales_departments.manage');
 
   // Update tab if the URL search param changes (e.g. navigating from POS badge)
   useEffect(() => {
@@ -126,6 +130,15 @@ export default function SettingsPage() {
                   Trading partners
                 </Tabs.Trigger>
               )}
+              {canSeeSalesDepartments && (
+                <Tabs.Trigger
+                  value="sales-departments"
+                  className="px-3 sm:px-6 py-3 text-sm font-medium text-gray-600 border-b-2 border-transparent hover:text-gray-900 hover:border-gray-300 data-[state=active]:text-blue-600 data-[state=active]:border-blue-600 transition-colors whitespace-nowrap"
+                  data-testid="settings-tab-sales-departments"
+                >
+                  Sales Departments
+                </Tabs.Trigger>
+              )}
               <Tabs.Trigger
                 value="data"
                 className="px-3 sm:px-6 py-3 text-sm font-medium text-gray-600 border-b-2 border-transparent hover:text-gray-900 hover:border-gray-300 data-[state=active]:text-red-600 data-[state=active]:border-red-600 transition-colors whitespace-nowrap"
@@ -187,6 +200,14 @@ export default function SettingsPage() {
               <Tabs.Content value="partners">
                 <ErrorBoundary section="Trading partners">
                   <TradingPartnersTab />
+                </ErrorBoundary>
+              </Tabs.Content>
+            )}
+
+            {canSeeSalesDepartments && (
+              <Tabs.Content value="sales-departments">
+                <ErrorBoundary section="Sales Departments">
+                  <SalesDepartmentsTab />
                 </ErrorBoundary>
               </Tabs.Content>
             )}

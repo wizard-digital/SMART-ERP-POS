@@ -108,22 +108,28 @@ export const convertProductQuantity = asyncHandler(async (req: Request, res: Res
   });
 });
 
+function productAuditContext(req: Request): AuditContext {
+  const authReq = req as AuthRequest;
+  return (
+    authReq.auditContext || {
+      userId: authReq.user?.id || '00000000-0000-0000-0000-000000000000',
+      userName: authReq.user?.fullName,
+      userRole: authReq.user?.role,
+      ipAddress: req.ip,
+      userAgent: req.headers['user-agent'],
+    }
+  );
+}
+
 export const createProduct = asyncHandler(async (req: Request, res: Response) => {
   const pool = req.tenantPool || globalPool;
-  const authReq = req as AuthRequest;
   const validatedData = CreateProductSchema.parse(req.body);
 
   const product = await productService.createProduct(validatedData, pool);
 
   // Log audit trail (non-fatal)
   try {
-    const auditContext: AuditContext = authReq.auditContext || {
-      userId: authReq.user?.id || '00000000-0000-0000-0000-000000000000',
-      userName: authReq.user?.fullName,
-      userRole: authReq.user?.role,
-      ipAddress: req.ip,
-      userAgent: req.headers['user-agent'],
-    };
+    const auditContext = productAuditContext(req);
 
     const { logProductCreated } = await import('../audit/auditService.js');
     if (product.id) {
@@ -156,7 +162,27 @@ export const updateProduct = asyncHandler(async (req: Request, res: Response) =>
   const { id } = req.params;
   const validatedData = UpdateProductSchema.parse(req.body);
 
+  const before = await productRepository.findProductById(id, pool);
   const product = await productService.updateProduct(id, validatedData, pool);
+
+  // Log audit trail (non-fatal)
+  if (before) {
+    try {
+      const keys = Object.keys(validatedData);
+      const pick = (src: object) =>
+        Object.fromEntries(keys.map((k) => [k, (src as Record<string, unknown>)[k] ?? null]));
+      const { logProductUpdated } = await import('../audit/auditService.js');
+      await logProductUpdated(
+        pool,
+        id,
+        { ...pick(before), name: before.name, sku: before.sku },
+        { ...pick(product), name: product.name, sku: product.sku },
+        productAuditContext(req)
+      );
+    } catch (auditError) {
+      logger.error('Audit logging failed (non-fatal)', { error: auditError });
+    }
+  }
 
   res.json({
     success: true,
@@ -176,7 +202,23 @@ export const deleteProduct = asyncHandler(async (req: Request, res: Response) =>
   const pool = req.tenantPool || globalPool;
   const { id } = UuidParamSchema.parse(req.params);
 
+  const before = await productRepository.findProductById(id, pool);
   await productService.deleteProduct(id, pool);
+
+  // Log audit trail (non-fatal)
+  if (before) {
+    try {
+      const { logProductDeleted } = await import('../audit/auditService.js');
+      await logProductDeleted(
+        pool,
+        id,
+        { name: before.name, sku: before.sku, isActive: before.isActive ?? true },
+        productAuditContext(req)
+      );
+    } catch (auditError) {
+      logger.error('Audit logging failed (non-fatal)', { error: auditError });
+    }
+  }
 
   res.json({
     success: true,

@@ -1,6 +1,7 @@
 // Reusable Product Form used across ProductsPage and ManualGRModal
 import { useMemo } from 'react';
 import CategoryCombobox from './CategoryCombobox';
+import SalesDepartmentSelect from '../sales-departments/SalesDepartmentSelect';
 import { buildPurchaseUomOptions } from '@/validation/product';
 import {
   productFormSectionVisibility,
@@ -55,6 +56,8 @@ export interface ProductFormValues {
   isPreparedFood: boolean;
   /** Buffet cover / plate capacity menu product */
   isBuffetCover: boolean;
+  /** Optional default Sales Department for revenue attribution */
+  defaultSalesDepartmentId?: string;
   // Procurement fields (Part 9)
   preferredSupplierId: string;
   supplierProductCode: string;
@@ -241,6 +244,22 @@ export default function ProductForm({
           <CategoryCombobox
             value={values.category}
             onChange={(val) => onChange("category", val)}
+            disabled={disabled}
+          />
+        </div>
+
+        <div>
+          <label
+            htmlFor="product-default-sales-department"
+            className="block text-sm font-medium text-gray-700 mb-1"
+            title="Used when attributing sales revenue — independent of category and kitchen station"
+          >
+            Default Sales Department
+          </label>
+          <SalesDepartmentSelect
+            id="product-default-sales-department"
+            value={values.defaultSalesDepartmentId || null}
+            onChange={(id) => onChange('defaultSalesDepartmentId', id || '')}
             disabled={disabled}
           />
         </div>

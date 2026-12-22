@@ -158,10 +158,27 @@ interface LiquidityCashBridge {
   detailReportPath: string;
 }
 
+interface RevenueByDepartmentEntry {
+  departmentId: string | null;
+  departmentCode: string | null;
+  departmentName: string;
+  attributionBucket: string;
+  transactionCount: number;
+  unitsSold: number;
+  grossRevenue: number;
+  refundAmount: number;
+  netRevenue: number;
+  totalCogs: number;
+  grossProfit: number;
+  grossMarginPct: number;
+  contributionPct: number;
+}
+
 interface BusinessPerformanceData {
   summary: BusinessSummary;
   moneyIn: MoneyInEntry[];
   revenueByCategory: RevenueByCategoryEntry[];
+  revenueByDepartment?: RevenueByDepartmentEntry[];
   costAndStock: CostAndStockEntry[];
   expensesByAccount: ExpenseByAccountEntry[];
   supplierPaymentsByAccount?: SupplierPaymentByAccountEntry[];
@@ -187,6 +204,7 @@ const SECTION_OPTIONS = [
   { value: 'MONEY_IN', label: '1 — Money In' },
   { value: 'RECEIPTS', label: '1b — Collections & Deposits' },
   { value: 'REVENUE', label: '2 — Revenue by Category' },
+  { value: 'DEPARTMENTS', label: '2b — Sales Departments' },
   { value: 'COST_STOCK', label: '3 — Cost & Stock Impact' },
   { value: 'EXPENSES', label: '4 — Expenses by Account' },
   { value: 'NET_POSITION', label: '5 — Net Business Position' },
@@ -197,6 +215,7 @@ type SectionKey =
   | 'MONEY_IN'
   | 'RECEIPTS'
   | 'REVENUE'
+  | 'DEPARTMENTS'
   | 'COST_STOCK'
   | 'EXPENSES'
   | 'NET_POSITION';
@@ -871,6 +890,109 @@ const BusinessPerformancePage: React.FC = () => {
                 </div>
               </div>
 
+            )}
+
+            {/* ── Section 2b: Revenue by Sales Department (Report C) ── */}
+            {showSection('DEPARTMENTS') && (
+              <div className="bg-white rounded-lg border shadow-sm">
+                <div className="px-3 py-3 sm:px-6 sm:py-4 border-b">
+                  <div className="flex items-center gap-2">
+                    <ShoppingCart className="h-5 w-5 text-indigo-600" />
+                    <h2 className="text-lg font-semibold text-gray-900">
+                      Section 2b — Sales Departments
+                    </h2>
+                  </div>
+                  <p className="text-sm text-gray-500 mt-1">
+                    Contribution by tenant-defined Sales Department (historical snapshots). Unassigned /
+                    Legacy rows stay visible. Not the same as product category or kitchen station.
+                  </p>
+                </div>
+                <div className="overflow-x-auto">
+                  {!report.revenueByDepartment || report.revenueByDepartment.length === 0 ? (
+                    <div className="text-center py-8 text-gray-500">
+                      No department sales for this period. Create Sales Departments under Settings and
+                      assign product/category/register defaults — or sales will appear as Unassigned.
+                    </div>
+                  ) : (
+                    <ResponsiveTableWrapper>
+                      <table className="min-w-full">
+                        <thead className="bg-gray-50">
+                          <tr>
+                            <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase">
+                              Department
+                            </th>
+                            <th className="px-4 py-3 text-right text-xs font-semibold text-gray-600 uppercase">
+                              Net revenue
+                            </th>
+                            <th className="px-4 py-3 text-right text-xs font-semibold text-gray-600 uppercase">
+                              Share
+                            </th>
+                            <th className="px-4 py-3 text-right text-xs font-semibold text-gray-600 uppercase">
+                              Refunds
+                            </th>
+                            <th className="px-4 py-3 text-right text-xs font-semibold text-gray-600 uppercase">
+                              COGS
+                            </th>
+                            <th className="px-4 py-3 text-right text-xs font-semibold text-gray-600 uppercase">
+                              Gross profit
+                            </th>
+                            <th className="px-4 py-3 text-right text-xs font-semibold text-gray-600 uppercase">
+                              Margin
+                            </th>
+                            <th className="px-4 py-3 text-right text-xs font-semibold text-gray-600 uppercase">
+                              Txns
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-gray-100">
+                          {[...report.revenueByDepartment]
+                            .sort((a, b) => b.netRevenue - a.netRevenue)
+                            .map((row) => (
+                              <tr
+                                key={`${row.departmentId ?? 'none'}-${row.departmentName}`}
+                                className="hover:bg-gray-50"
+                              >
+                                <td className="px-4 py-3 text-sm font-medium text-gray-900">
+                                  {row.departmentName}
+                                  {row.departmentCode ? (
+                                    <span className="ml-2 text-xs font-mono text-gray-400">
+                                      {row.departmentCode}
+                                    </span>
+                                  ) : null}
+                                </td>
+                                <td className="px-4 py-3 text-sm text-right text-green-700 font-semibold">
+                                  {formatCurrency(row.netRevenue)}
+                                </td>
+                                <td className="px-4 py-3 text-sm text-right text-indigo-700">
+                                  {row.contributionPct.toFixed(1)}%
+                                </td>
+                                <td className="px-4 py-3 text-sm text-right text-red-600">
+                                  {formatCurrency(row.refundAmount)}
+                                </td>
+                                <td className="px-4 py-3 text-sm text-right text-orange-600">
+                                  {formatCurrency(row.totalCogs)}
+                                </td>
+                                <td
+                                  className={`px-4 py-3 text-sm text-right font-semibold ${
+                                    row.grossProfit >= 0 ? 'text-green-700' : 'text-red-600'
+                                  }`}
+                                >
+                                  {formatCurrency(row.grossProfit)}
+                                </td>
+                                <td className="px-4 py-3 text-sm text-right">
+                                  {row.grossMarginPct.toFixed(1)}%
+                                </td>
+                                <td className="px-4 py-3 text-sm text-right text-gray-600">
+                                  {row.transactionCount}
+                                </td>
+                              </tr>
+                            ))}
+                        </tbody>
+                      </table>
+                    </ResponsiveTableWrapper>
+                  )}
+                </div>
+              </div>
             )}
 
             {/* ── Section 3: Cost & Stock Impact ── */}

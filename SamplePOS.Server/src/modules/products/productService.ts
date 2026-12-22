@@ -17,6 +17,7 @@ import type { DuplicateStrategy } from '../../../../shared/zod/importSchemas.js'
 import * as pricingService from '../../services/pricingService.js';
 import { bootstrapProductUomsFromCreateInput, validateProductPurchaseUomIntegrity, checkProductPurchaseUomIntegrity, assertPurchaseUomConfiguredInProductUoms } from './uomService.js';
 import { normalizeProductSaveForType } from '../../../../shared/utils/productTypeRules.js';
+import { assertSalesDepartmentAssignable } from '../sales-departments/salesDepartmentAssignment.js';
 
 // Server-side limit cap — safe with lightweight flat query (no json_agg/GROUP BY).
 // 1800 products + batch UOM = ~25ms total. Cap at 5000 for safety.
@@ -206,6 +207,7 @@ export async function createProduct(data: CreateProduct, dbPool?: pg.Pool | pg.P
 
   // Transaction: Create product atomically (or join the caller's transaction)
   return UnitOfWork.runOrJoin(pool, async (client) => {
+    await assertSalesDepartmentAssignable(client, productData.defaultSalesDepartmentId);
     const product = await productRepository.createProduct(productData, client as unknown as pg.Pool);
     if (!product.id) {
       throw new Error('Product create did not return an id');
@@ -322,6 +324,9 @@ export async function updateProduct(
 
   // Transaction: Update product atomically
   const saved = await UnitOfWork.run(pool, async (client) => {
+    await assertSalesDepartmentAssignable(client, updateData.defaultSalesDepartmentId, {
+      currentId: (existing as { defaultSalesDepartmentId?: string | null }).defaultSalesDepartmentId,
+    });
     const updated = await productRepository.updateProduct(id, updateData, client as unknown as pg.Pool);
 
     if (!updated) {

@@ -61,6 +61,10 @@ export interface CachedProduct {
     sku: string;
     barcode: string;
     category?: string;
+    categoryId?: string | null;
+    kitchenStation?: string | null;
+    defaultSalesDepartmentId?: string | null;
+    categoryDefaultSalesDepartmentId?: string | null;
     sellingPrice: number;
     costPrice: number;
     isTaxable: boolean;
@@ -306,6 +310,10 @@ async function syncProductCatalogOnce(): Promise<CachedProduct[]> {
             product_type?: string;
             generic_name?: string;
             category?: string;
+            category_id?: string | null;
+            kitchen_station?: string | null;
+            default_sales_department_id?: string | null;
+            category_default_sales_department_id?: string | null;
             uoms?: CachedProductUom[];
         }
 
@@ -338,6 +346,11 @@ async function syncProductCatalogOnce(): Promise<CachedProduct[]> {
                     sku: item.sku || '',
                     barcode: item.barcode || '',
                     category: item.category || undefined,
+                    categoryId: item.category_id ?? null,
+                    kitchenStation: item.kitchen_station ?? null,
+                    defaultSalesDepartmentId: item.default_sales_department_id ?? null,
+                    categoryDefaultSalesDepartmentId:
+                        item.category_default_sales_department_id ?? null,
                     sellingPrice,
                     costPrice: averageCost,
                     isTaxable: item.is_taxable ?? false,
@@ -370,6 +383,44 @@ async function syncProductCatalogOnce(): Promise<CachedProduct[]> {
 
         // DocumentTax offline snapshot (definitions / mappings / exemptions)
         await syncTaxSnapshot();
+
+        // Sales Department master for offline attribution stamps
+        try {
+            const { warmSalesDepartmentOfflineCache } = await import(
+                '../lib/salesDepartmentOfflineCache'
+            );
+            await warmSalesDepartmentOfflineCache({
+                listDepartments: async () => {
+                    const dRes = await apiClient.get('/sales-departments', {
+                        params: { activeOnly: false },
+                        silentForbidden: true,
+                    } as never);
+                    return (dRes.data?.data ?? []) as Array<{
+                        id: string;
+                        code: string;
+                        name: string;
+                        isActive: boolean;
+                        archivedAt?: string | null;
+                    }>;
+                },
+                getPolicy: async () => {
+                    const pRes = await apiClient.get('/sales-departments/policy', {
+                        silentForbidden: true,
+                    } as never);
+                    return (pRes.data?.data ?? {
+                        stationMappingEnabled: false,
+                        mandatoryAttribution: false,
+                        fallbackDepartmentId: null,
+                    }) as {
+                        stationMappingEnabled: boolean;
+                        mandatoryAttribution: boolean;
+                        fallbackDepartmentId: string | null;
+                    };
+                },
+            });
+        } catch {
+            // Non-fatal — stamp UNRESOLVED_OFFLINE when cache empty
+        }
 
         notifyCatalogSynced();
         return products;

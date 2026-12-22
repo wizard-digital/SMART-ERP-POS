@@ -156,6 +156,7 @@ interface ProductFormData {
   availableInRestaurant: boolean;
   isPreparedFood: boolean;
   isBuffetCover: boolean;
+  defaultSalesDepartmentId: string;
   trackExpiry: boolean;
   minDaysBeforeExpirySale: string;
   // Procurement fields
@@ -208,6 +209,7 @@ const initialFormData: ProductFormData = {
   availableInRestaurant: true,
   isPreparedFood: false,
   isBuffetCover: false,
+  defaultSalesDepartmentId: '',
   trackExpiry: false,
   minDaysBeforeExpirySale: '0',
   preferredSupplierId: '',
@@ -812,6 +814,7 @@ export default function ProductsPage() {
       availableInRestaurant: formData.availableInRestaurant,
       isPreparedFood: formData.isPreparedFood,
       isBuffetCover: formData.isBuffetCover,
+      defaultSalesDepartmentId: formData.defaultSalesDepartmentId,
     }, modalMode === 'edit' ? 'update' : 'create');
 
     const errors: Record<string, string> = { ...(z.valid ? {} : z.errors) };
@@ -882,6 +885,9 @@ export default function ProductsPage() {
       availableInRestaurant: product.availableInRestaurant !== false,
       isPreparedFood: Boolean((product as { isPreparedFood?: boolean }).isPreparedFood),
       isBuffetCover: Boolean((product as { isBuffetCover?: boolean }).isBuffetCover),
+      defaultSalesDepartmentId: String(
+        (product as { defaultSalesDepartmentId?: string | null }).defaultSalesDepartmentId ?? ''
+      ),
       trackExpiry: product.trackExpiry ?? false,
       minDaysBeforeExpirySale: String(product.minDaysBeforeExpirySale ?? '0'),
       preferredSupplierId: String(product.preferredSupplierId ?? ''),
@@ -933,6 +939,7 @@ export default function ProductsPage() {
         availableInRestaurant: formData.availableInRestaurant !== false,
         isPreparedFood: kitchenFlags.isPreparedFood,
         isBuffetCover: kitchenFlags.isBuffetCover,
+        defaultSalesDepartmentId: formData.defaultSalesDepartmentId || null,
         conversionFactor: parseFloat(formData.conversionFactor) || 1.0,
         costPrice: parseFloat(formData.costPrice) || 0,
         sellingPrice: parseFloat(formData.sellingPrice) || 0,
@@ -1954,6 +1961,7 @@ export default function ProductsPage() {
                   availableInRestaurant: formData.availableInRestaurant,
                   isPreparedFood: formData.isPreparedFood,
                   isBuffetCover: formData.isBuffetCover,
+                  defaultSalesDepartmentId: formData.defaultSalesDepartmentId,
                   genericName: formData.genericName,
                   minDaysBeforeExpirySale: formData.minDaysBeforeExpirySale,
                   preferredSupplierId: formData.preferredSupplierId,

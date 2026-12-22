@@ -544,6 +544,7 @@ const StationCreateSchema = z.object({
   printerName: z.string().max(200).nullable().optional(),
   sortOrder: z.number().int().optional(),
   isDefault: z.boolean().optional(),
+  defaultSalesDepartmentId: z.string().uuid().nullable().optional(),
 });
 
 const StationUpdateSchema = StationCreateSchema.partial().extend({

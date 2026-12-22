@@ -14,6 +14,7 @@ import type { DuplicateStrategy } from '../../../../shared/zod/importSchemas.js'
 const PRODUCT_SELECT_COLUMNS = `
       p.id, p.product_number as "productNumber", p.sku, p.barcode, p.name, p.description, p.category,
       p.category_id as "categoryId",
+      p.default_sales_department_id as "defaultSalesDepartmentId",
       COALESCE(p.product_type, 'inventory') as "productType",
       COALESCE(p.available_in_restaurant, false) as "availableInRestaurant",
       COALESCE(p.is_prepared_food, false) as "isPreparedFood",
@@ -300,6 +301,13 @@ export async function createProduct(data: CreateProduct, dbPool?: pg.Pool): Prom
   const result = await pool.query(sql, params);
   const product = result.rows[0];
 
+  if (data.defaultSalesDepartmentId) {
+    await pool.query(
+      `UPDATE products SET default_sales_department_id = $2, updated_at = NOW() WHERE id = $1`,
+      [product.id, data.defaultSalesDepartmentId]
+    );
+  }
+
   // Create child rows (replaces fn_product_create_children trigger)
   await pool.query(
     `INSERT INTO product_inventory (product_id, quantity_on_hand, reorder_level, reorder_quantity)
@@ -358,6 +366,9 @@ export function planProductUpdateAssignments(
   }
   if (data.isBuffetCover !== undefined) {
     set(master, 'is_buffet_cover', data.isBuffetCover);
+  }
+  if (data.defaultSalesDepartmentId !== undefined) {
+    set(master, 'default_sales_department_id', data.defaultSalesDepartmentId || null);
   }
   if (data.genericName !== undefined) set(master, 'generic_name', data.genericName || null);
   if (data.isTaxable !== undefined) {

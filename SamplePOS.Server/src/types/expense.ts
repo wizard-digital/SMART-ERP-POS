@@ -12,6 +12,9 @@ export interface Expense {
   categoryId?: string;
   categoryName?: string;
   categoryCode?: string;
+  salesDepartmentId?: string | null;
+  salesDepartmentCode?: string | null;
+  salesDepartmentName?: string | null;
   supplierId?: string;
   supplierName?: string;
   vendor?: string;
@@ -123,6 +126,7 @@ export interface CreateExpenseData {
   expense_date: string; // snake_case for DB compatibility
   category?: string; // Legacy field for categorization
   category_id?: string;
+  sales_department_id?: string | null;
   supplier_id?: string;
   vendor?: string;
   employee_id?: string | null;
@@ -145,6 +149,7 @@ export interface UpdateExpenseData {
   expense_date?: string;
   category?: string;
   category_id?: string;
+  sales_department_id?: string | null;
   supplier_id?: string;
   vendor?: string;
   employee_id?: string | null;
@@ -189,6 +194,9 @@ export interface ExpenseDbRow {
   expense_date: string;
   category?: string;
   category_id?: string;
+  sales_department_id?: string | null;
+  sales_department_code?: string | null;
+  sales_department_name?: string | null;
   supplier_id?: string;
   vendor?: string;
   employee_id?: string | null;

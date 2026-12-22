@@ -27,6 +27,7 @@ export interface CashRegister {
     name: string;
     location: string | null;
     isActive: boolean;
+    defaultSalesDepartmentId?: string | null;
     createdAt: string;
     updatedAt: string;
     // Session status (populated by GET /cash-registers)

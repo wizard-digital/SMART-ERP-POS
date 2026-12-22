@@ -75,6 +75,8 @@ export interface RestaurantMenuProduct {
   categoryId: string | null;
   categoryName: string | null;
   kitchenStation: string | null;
+  defaultSalesDepartmentId?: string | null;
+  categoryDefaultSalesDepartmentId?: string | null;
   availableInRestaurant: boolean;
   /**
    * Remaining sellable qty for inventory/consumable (null for service).
@@ -91,6 +93,7 @@ export interface RestaurantCategory {
   id: string;
   name: string;
   productCount: number;
+  defaultSalesDepartmentId?: string | null;
 }
 
 export interface RestaurantStationRecord {
@@ -101,6 +104,8 @@ export interface RestaurantStationRecord {
   sortOrder: number;
   isActive: boolean;
   isDefault: boolean;
+  /** Opt-in Sales Department default — used only when tenant enables station mapping */
+  defaultSalesDepartmentId?: string | null;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -664,7 +669,8 @@ export const restaurantRepository = {
     }
 
     const result = await conn.query(
-      `SELECT c.id, c.name, COUNT(p.id)::int AS product_count
+      `SELECT c.id, c.name, c.default_sales_department_id,
+              COUNT(p.id)::int AS product_count
        FROM product_categories c
        INNER JOIN products p
          ON (
@@ -679,7 +685,7 @@ export const restaurantRepository = {
          ${restaurantFilter}
          ${storeVisibility}
        WHERE COALESCE(c.is_active, TRUE) = TRUE
-       GROUP BY c.id, c.name
+       GROUP BY c.id, c.name, c.default_sales_department_id
        HAVING COUNT(p.id) > 0
        ORDER BY c.name`,
       values,
@@ -768,7 +774,10 @@ export const restaurantRepository = {
            )
          ) AS category_id,
          COALESCE(c.name, p.category) AS category_name,
-         p.kitchen_station, COALESCE(p.available_in_restaurant, false) AS available_in_restaurant,
+         p.kitchen_station,
+         p.default_sales_department_id,
+         c.default_sales_department_id AS category_default_sales_department_id,
+         COALESCE(p.available_in_restaurant, false) AS available_in_restaurant,
          ${remainingExpr} AS remaining_quantity
        FROM products p
        LEFT JOIN product_valuation pv ON pv.product_id = p.id
@@ -1592,11 +1601,13 @@ export const restaurantRepository = {
           sortOrder: 10,
           isActive: true,
           isDefault: true,
+          defaultSalesDepartmentId: null,
         },
       ];
     }
     const result = await conn.query(
-      `SELECT id, code, name, printer_name, sort_order, is_active, is_default, created_at, updated_at
+      `SELECT id, code, name, printer_name, sort_order, is_active, is_default,
+              default_sales_department_id, created_at, updated_at
        FROM restaurant_stations
        WHERE ($1::boolean OR is_active = TRUE)
        ORDER BY sort_order ASC, code ASC`,
@@ -1615,6 +1626,7 @@ export const restaurantRepository = {
       sortOrder: 10,
       isActive: true,
       isDefault: true,
+      defaultSalesDepartmentId: null,
     };
   },
 
@@ -1624,6 +1636,7 @@ export const restaurantRepository = {
       ...s,
       code: normalizeStationCode(s.code),
       printerName: normalizePrinterName(s.printerName),
+      defaultSalesDepartmentId: s.defaultSalesDepartmentId ?? null,
     };
   },
 
@@ -1640,7 +1653,8 @@ export const restaurantRepository = {
       return { ...fallback, code: normalized || fallback.code, name: normalized || fallback.name };
     }
     const result = await conn.query(
-      `SELECT id, code, name, printer_name, sort_order, is_active, is_default, created_at, updated_at
+      `SELECT id, code, name, printer_name, sort_order, is_active, is_default,
+              default_sales_department_id, created_at, updated_at
        FROM restaurant_stations
        WHERE UPPER(code) = $1 AND is_active = TRUE
        LIMIT 1`,
@@ -1695,6 +1709,7 @@ export const restaurantRepository = {
       printerName?: string | null;
       sortOrder?: number;
       isDefault?: boolean;
+      defaultSalesDepartmentId?: string | null;
     },
   ): Promise<RestaurantStationRecord> {
     if (!(await this.stationsTableExists(conn))) {
@@ -1706,15 +1721,17 @@ export const restaurantRepository = {
       await conn.query(`UPDATE restaurant_stations SET is_default = FALSE WHERE is_default = TRUE`);
     }
     const result = await conn.query(
-      `INSERT INTO restaurant_stations (code, name, printer_name, sort_order, is_default)
-       VALUES ($1, $2, $3, $4, $5)
-       RETURNING id, code, name, printer_name, sort_order, is_active, is_default, created_at, updated_at`,
+      `INSERT INTO restaurant_stations (code, name, printer_name, sort_order, is_default, default_sales_department_id)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       RETURNING id, code, name, printer_name, sort_order, is_active, is_default,
+                 default_sales_department_id, created_at, updated_at`,
       [
         code,
         String(data.name ?? '').trim(),
         normalizePrinterName(data.printerName),
         data.sortOrder ?? 0,
         data.isDefault ?? false,
+        data.defaultSalesDepartmentId ?? null,
       ],
     );
     return this.normalizeStationRow(result.rows[0]);
@@ -1730,6 +1747,7 @@ export const restaurantRepository = {
       sortOrder: number;
       isActive: boolean;
       isDefault: boolean;
+      defaultSalesDepartmentId: string | null;
     }>,
   ): Promise<RestaurantStationRecord | null> {
     if (!(await this.stationsTableExists(conn))) {
@@ -1767,9 +1785,14 @@ export const restaurantRepository = {
       sets.push(`is_default = $${i++}`);
       values.push(data.isDefault);
     }
+    if (data.defaultSalesDepartmentId !== undefined) {
+      sets.push(`default_sales_department_id = $${i++}`);
+      values.push(data.defaultSalesDepartmentId);
+    }
     if (sets.length === 0) {
       const cur = await conn.query(
-        `SELECT id, code, name, printer_name, sort_order, is_active, is_default, created_at, updated_at
+        `SELECT id, code, name, printer_name, sort_order, is_active, is_default,
+                default_sales_department_id, created_at, updated_at
          FROM restaurant_stations WHERE id = $1`,
         [id],
       );
@@ -1781,7 +1804,8 @@ export const restaurantRepository = {
       `UPDATE restaurant_stations
        SET ${sets.join(', ')}
        WHERE id = $${i}
-       RETURNING id, code, name, printer_name, sort_order, is_active, is_default, created_at, updated_at`,
+       RETURNING id, code, name, printer_name, sort_order, is_active, is_default,
+                 default_sales_department_id, created_at, updated_at`,
       values,
     );
     return result.rows[0] ? this.normalizeStationRow(result.rows[0]) : null;

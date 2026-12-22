@@ -464,6 +464,32 @@ export async function logProductUpdated(
   );
 }
 
+/**
+ * Log product deleted (soft delete: deactivated, history retained)
+ */
+export async function logProductDeleted(
+  pool: Pool,
+  productId: string,
+  productData: Record<string, unknown>,
+  context: AuditContext
+): Promise<AuditLog | null> {
+  return await logAction(
+    pool,
+    {
+      entityType: 'PRODUCT',
+      entityId: productId,
+      entityNumber: productData.sku as string,
+      action: 'DELETE',
+      actionDetails: `Product ${productData.name as string} deleted (SKU: ${productData.sku as string})`,
+      oldValues: productData,
+      severity: 'WARNING',
+      category: 'MASTER_DATA',
+      tags: ['product', 'delete'],
+    },
+    context
+  );
+}
+
 // =====================================================
 // SUPPLIER AUDIT FUNCTIONS
 // =====================================================

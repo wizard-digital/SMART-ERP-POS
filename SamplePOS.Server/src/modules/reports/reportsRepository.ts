@@ -3842,10 +3842,25 @@ export const reportsRepository = {
     const [startUtc, endUtc] = toUtcParams(options.startDate, options.endDate);
     const params: unknown[] = [startUtc, endUtc];
 
+    // Historical category SSOT: prefer sale_items snapshots. NEVER live-join products.category
+    // for history — that would rewrite reports when products are reassigned.
+    // Legacy (null snapshots, null attribution source) → 'Uncategorized (Legacy)'.
+    const categoryExpr = `CASE
+      WHEN NULLIF(TRIM(si.product_category_name), '') IS NOT NULL THEN TRIM(si.product_category_name)
+      WHEN si.product_category_id IS NOT NULL THEN 'Uncategorized'
+      WHEN si.sales_department_attribution_source IS NULL
+        AND si.sales_department_id IS NULL
+        AND si.product_category_id IS NULL
+        AND si.product_category_name IS NULL
+        THEN 'Uncategorized (Legacy)'
+      ELSE 'Uncategorized'
+    END`;
+
     let categoryFilter = '';
     if (options.category) {
       params.push(options.category);
-      categoryFilter = `AND ${categoryMatchClause('p.category', params.length)}`;
+      // Filter on historical snapshot label — not live products.category
+      categoryFilter = `AND LOWER(TRIM((${categoryExpr}))) = LOWER(TRIM($${params.length}))`;
     }
 
     let paymentFilter = '';
@@ -3858,8 +3873,8 @@ export const reportsRepository = {
 
     const query = `
       SELECT 
-        COALESCE(p.category, 'Uncategorized') as category,
-        COUNT(DISTINCT p.id) as product_count,
+        ${categoryExpr} as category,
+        COUNT(DISTINCT si.product_id) as product_count,
         SUM(si.quantity) as total_quantity_sold,
         SUM(si.total_price) as total_revenue,
         SUM(si.quantity * si.unit_cost) as total_cost,
@@ -3869,13 +3884,12 @@ export const reportsRepository = {
         AVG(si.total_price) as average_transaction_value
       FROM sales s
       INNER JOIN sale_items si ON si.sale_id = s.id
-      LEFT JOIN products p ON p.id = si.product_id
       WHERE s.sale_date >= ($1::timestamptz AT TIME ZONE '${TZ}')::date AND s.sale_date < ($2::timestamptz AT TIME ZONE '${TZ}')::date
         AND s.status NOT IN ('VOID', 'REFUNDED', 'VOIDED_BY_RETURN')
         ${billedFilter}
         ${categoryFilter}
         ${paymentFilter}
-      GROUP BY COALESCE(p.category, 'Uncategorized')
+      GROUP BY ${categoryExpr}
       ORDER BY total_revenue DESC
     `;
 
@@ -3902,6 +3916,471 @@ export const reportsRepository = {
         averageTransactionValue: new Decimal(row.average_transaction_value || 0)
           .toDecimalPlaces(2)
           .toNumber(),
+      };
+    });
+  },
+
+  /**
+   * SALES BY DEPARTMENT (P1 Report A)
+   *
+   * Gross from finalized sale_items (void/full-refund status excluded).
+   * Refunds from sale_refund_items joined to original line department snapshots
+   * (refund document date in range). Net = Gross − Refunds.
+   * Do NOT also reduce by refunded_qty — that would double-count.
+   * Fully REFUNDED sales are out of gross (status) and appear only in refunds.
+   */
+  async getSalesByDepartment(
+    pool: Pool,
+    options: {
+      startDate: string;
+      endDate: string;
+      departmentId?: string;
+      category?: string;
+      paymentMethod?: string;
+    }
+  ): Promise<
+    Array<{
+      departmentId: string | null;
+      departmentCode: string | null;
+      departmentName: string;
+      attributionBucket: string;
+      productCount: number;
+      totalQuantitySold: number;
+      grossRevenue: number;
+      totalDiscounts: number;
+      totalTax: number;
+      refundAmount: number;
+      netRevenue: number;
+      totalCost: number;
+      grossProfit: number;
+      profitMargin: number;
+      transactionCount: number;
+      averageTransactionValue: number;
+    }>
+  > {
+    const [startUtc, endUtc] = toUtcParams(options.startDate, options.endDate);
+    const params: unknown[] = [startUtc, endUtc];
+
+    const deptLabel = `CASE
+      WHEN NULLIF(TRIM(si.sales_department_name), '') IS NOT NULL THEN TRIM(si.sales_department_name)
+      WHEN NULLIF(TRIM(si.sales_department_code), '') IS NOT NULL THEN TRIM(si.sales_department_code)
+      WHEN si.sales_department_attribution_source = 'LEGACY'
+        OR (si.sales_department_attribution_source IS NULL AND si.sales_department_id IS NULL)
+        THEN 'Unassigned (Legacy)'
+      ELSE 'Unassigned'
+    END`;
+
+    const categoryExpr = `CASE
+      WHEN NULLIF(TRIM(si.product_category_name), '') IS NOT NULL THEN TRIM(si.product_category_name)
+      WHEN si.product_category_id IS NOT NULL THEN 'Uncategorized'
+      WHEN si.sales_department_attribution_source IS NULL
+        AND si.sales_department_id IS NULL
+        AND si.product_category_id IS NULL
+        AND si.product_category_name IS NULL
+        THEN 'Uncategorized (Legacy)'
+      ELSE 'Uncategorized'
+    END`;
+
+    let deptFilter = '';
+    if (options.departmentId) {
+      params.push(options.departmentId);
+      deptFilter = `AND si.sales_department_id = $${params.length}`;
+    }
+    let categoryFilter = '';
+    if (options.category) {
+      params.push(options.category);
+      categoryFilter = `AND LOWER(TRIM((${categoryExpr}))) = LOWER(TRIM($${params.length}))`;
+    }
+    let paymentFilter = '';
+    if (options.paymentMethod) {
+      params.push(options.paymentMethod);
+      paymentFilter = `AND s.payment_method::text = $${params.length}`;
+    }
+    const billedFilter =
+      options.paymentMethod === 'GIFT' ? '' : `AND ${billedSalesSql('s')}`;
+
+    const query = `
+      WITH gross AS (
+        SELECT
+          si.sales_department_id AS department_id,
+          si.sales_department_code AS department_code,
+          ${deptLabel} AS department_name,
+          COALESCE(si.sales_department_attribution_source, 'LEGACY') AS attribution_bucket,
+          COUNT(DISTINCT si.product_id) AS product_count,
+          SUM(si.quantity) AS total_quantity_sold,
+          SUM(si.total_price) AS gross_revenue,
+          COALESCE(SUM(si.discount_amount), 0) AS total_discounts,
+          COALESCE(SUM(si.tax_amount), 0) AS total_tax,
+          SUM(si.quantity * si.unit_cost) AS total_cost,
+          SUM(si.profit) AS gross_profit,
+          COUNT(DISTINCT s.id) AS transaction_count
+        FROM sales s
+        INNER JOIN sale_items si ON si.sale_id = s.id
+        WHERE s.sale_date >= ($1::timestamptz AT TIME ZONE '${TZ}')::date
+          AND s.sale_date < ($2::timestamptz AT TIME ZONE '${TZ}')::date
+          AND s.status NOT IN ('VOID', 'REFUNDED', 'VOIDED_BY_RETURN')
+          ${billedFilter}
+          ${deptFilter}
+          ${categoryFilter}
+          ${paymentFilter}
+        GROUP BY si.sales_department_id, si.sales_department_code, ${deptLabel},
+                 COALESCE(si.sales_department_attribution_source, 'LEGACY')
+      ),
+      refunds AS (
+        SELECT
+          si.sales_department_id AS department_id,
+          ${deptLabel} AS department_name,
+          COALESCE(SUM(ri.line_total), 0) AS refund_amount
+        FROM sale_refunds sr
+        INNER JOIN sale_refund_items ri ON ri.refund_id = sr.id
+        INNER JOIN sale_items si ON si.id = ri.sale_item_id
+        WHERE sr.refund_date >= ($1::timestamptz AT TIME ZONE '${TZ}')::date
+          AND sr.refund_date < ($2::timestamptz AT TIME ZONE '${TZ}')::date
+          ${deptFilter}
+        GROUP BY si.sales_department_id, ${deptLabel}
+      )
+      SELECT
+        COALESCE(g.department_id, r.department_id) AS department_id,
+        g.department_code,
+        COALESCE(g.department_name, r.department_name) AS department_name,
+        COALESCE(g.attribution_bucket, 'LEGACY') AS attribution_bucket,
+        COALESCE(g.product_count, 0) AS product_count,
+        COALESCE(g.total_quantity_sold, 0) AS total_quantity_sold,
+        COALESCE(g.gross_revenue, 0) AS gross_revenue,
+        COALESCE(g.total_discounts, 0) AS total_discounts,
+        COALESCE(g.total_tax, 0) AS total_tax,
+        COALESCE(r.refund_amount, 0) AS refund_amount,
+        (COALESCE(g.gross_revenue, 0) - COALESCE(r.refund_amount, 0)) AS net_revenue,
+        COALESCE(g.total_cost, 0) AS total_cost,
+        COALESCE(g.gross_profit, 0) AS gross_profit,
+        COALESCE(g.transaction_count, 0) AS transaction_count
+      FROM gross g
+      FULL OUTER JOIN refunds r
+        ON r.department_id IS NOT DISTINCT FROM g.department_id
+       AND r.department_name = g.department_name
+      ORDER BY net_revenue DESC
+    `;
+
+    const result = await pool.query(query, params);
+    return result.rows.map((row) => {
+      const grossRevenue = new Decimal(row.gross_revenue || 0);
+      const refundAmount = new Decimal(row.refund_amount || 0);
+      const netRevenue = new Decimal(row.net_revenue || 0);
+      const totalCost = new Decimal(row.total_cost || 0);
+      const grossProfit = new Decimal(row.gross_profit || 0);
+      const txn = parseInt(row.transaction_count || '0', 10);
+      const profitMargin = netRevenue.isZero()
+        ? new Decimal(0)
+        : grossProfit.dividedBy(netRevenue).times(100);
+      return {
+        departmentId: row.department_id,
+        departmentCode: row.department_code,
+        departmentName: row.department_name,
+        attributionBucket: row.attribution_bucket,
+        productCount: parseInt(row.product_count || '0', 10),
+        totalQuantitySold: new Decimal(row.total_quantity_sold || 0).toDecimalPlaces(2).toNumber(),
+        grossRevenue: grossRevenue.toDecimalPlaces(2).toNumber(),
+        totalDiscounts: new Decimal(row.total_discounts || 0).toDecimalPlaces(2).toNumber(),
+        totalTax: new Decimal(row.total_tax || 0).toDecimalPlaces(2).toNumber(),
+        refundAmount: refundAmount.toDecimalPlaces(2).toNumber(),
+        netRevenue: netRevenue.toDecimalPlaces(2).toNumber(),
+        totalCost: totalCost.toDecimalPlaces(2).toNumber(),
+        grossProfit: grossProfit.toDecimalPlaces(2).toNumber(),
+        profitMargin: profitMargin.toDecimalPlaces(2).toNumber(),
+        transactionCount: txn,
+        averageTransactionValue: txn
+          ? netRevenue.dividedBy(txn).toDecimalPlaces(2).toNumber()
+          : 0,
+      };
+    });
+  },
+
+  /**
+   * DEPARTMENT × CATEGORY matrix (P1 Report B) — snapshotted dims only.
+   */
+  async getDepartmentCategoryMatrix(
+    pool: Pool,
+    options: { startDate: string; endDate: string }
+  ): Promise<
+    Array<{
+      departmentName: string;
+      categoryName: string;
+      quantity: number;
+      revenue: number;
+      cogs: number;
+      grossProfit: number;
+      profitMargin: number;
+    }>
+  > {
+    const [startUtc, endUtc] = toUtcParams(options.startDate, options.endDate);
+    const deptLabel = `CASE
+      WHEN NULLIF(TRIM(si.sales_department_name), '') IS NOT NULL THEN TRIM(si.sales_department_name)
+      WHEN NULLIF(TRIM(si.sales_department_code), '') IS NOT NULL THEN TRIM(si.sales_department_code)
+      WHEN si.sales_department_attribution_source IS NULL AND si.sales_department_id IS NULL
+        THEN 'Unassigned (Legacy)'
+      ELSE 'Unassigned'
+    END`;
+    const categoryExpr = `CASE
+      WHEN NULLIF(TRIM(si.product_category_name), '') IS NOT NULL THEN TRIM(si.product_category_name)
+      WHEN si.product_category_id IS NOT NULL THEN 'Uncategorized'
+      WHEN si.sales_department_attribution_source IS NULL
+        AND si.product_category_id IS NULL AND si.product_category_name IS NULL
+        THEN 'Uncategorized (Legacy)'
+      ELSE 'Uncategorized'
+    END`;
+
+    const result = await pool.query(
+      `SELECT
+         ${deptLabel} AS department_name,
+         ${categoryExpr} AS category_name,
+         SUM(si.quantity) AS quantity,
+         SUM(si.total_price) AS revenue,
+         SUM(si.quantity * si.unit_cost) AS cogs,
+         SUM(si.profit) AS gross_profit
+       FROM sales s
+       INNER JOIN sale_items si ON si.sale_id = s.id
+       WHERE s.sale_date >= ($1::timestamptz AT TIME ZONE '${TZ}')::date
+         AND s.sale_date < ($2::timestamptz AT TIME ZONE '${TZ}')::date
+         AND s.status NOT IN ('VOID', 'REFUNDED', 'VOIDED_BY_RETURN')
+         AND ${billedSalesSql('s')}
+       GROUP BY ${deptLabel}, ${categoryExpr}
+       ORDER BY revenue DESC`,
+      [startUtc, endUtc]
+    );
+
+    return result.rows.map((row) => {
+      const revenue = new Decimal(row.revenue || 0);
+      const cogs = new Decimal(row.cogs || 0);
+      const grossProfit = new Decimal(row.gross_profit || 0);
+      return {
+        departmentName: row.department_name,
+        categoryName: row.category_name,
+        quantity: new Decimal(row.quantity || 0).toDecimalPlaces(2).toNumber(),
+        revenue: revenue.toDecimalPlaces(2).toNumber(),
+        cogs: cogs.toDecimalPlaces(2).toNumber(),
+        grossProfit: grossProfit.toDecimalPlaces(2).toNumber(),
+        profitMargin: revenue.isZero()
+          ? 0
+          : grossProfit.dividedBy(revenue).times(100).toDecimalPlaces(2).toNumber(),
+      };
+    });
+  },
+
+  /**
+   * P2 Report D — Department profitability.
+   * Gross from sale_items snapshots; direct expenses only when expenses.sales_department_id set.
+   * Never invents allocated OPEX — unmapped expenses stay in unallocatedExpenses.
+   */
+  async getDepartmentProfitability(
+    pool: Pool,
+    options: { startDate: string; endDate: string }
+  ): Promise<{
+    departments: Array<{
+      departmentId: string | null;
+      departmentName: string;
+      netRevenue: number;
+      cogs: number;
+      grossProfit: number;
+      grossMarginPct: number;
+      directExpenses: number;
+      contributionMargin: number;
+      contributionMarginPct: number;
+      operatingProfit: number;
+      operatingMarginPct: number;
+    }>;
+    unallocatedExpenses: number;
+  }> {
+    const salesRows = await this.getSalesByDepartment(pool, options);
+    const [startUtc, endUtc] = toUtcParams(options.startDate, options.endDate);
+
+    let expenseRows: Array<{ department_id: string | null; department_name: string; amount: string }> =
+      [];
+    let unallocated = new Decimal(0);
+    try {
+      const exp = await pool.query<{
+        department_id: string | null;
+        department_name: string;
+        amount: string;
+      }>(
+        `SELECT e.sales_department_id AS department_id,
+                CASE
+                  WHEN e.sales_department_id IS NULL THEN 'Unallocated'
+                  WHEN NULLIF(TRIM(sd.name), '') IS NOT NULL THEN TRIM(sd.name)
+                  WHEN NULLIF(TRIM(sd.code), '') IS NOT NULL THEN TRIM(sd.code)
+                  ELSE 'Unallocated'
+                END AS department_name,
+                COALESCE(SUM(e.amount), 0)::text AS amount
+         FROM expenses e
+         LEFT JOIN sales_departments sd ON sd.id = e.sales_department_id
+         WHERE e.expense_date >= ($1::timestamptz AT TIME ZONE '${TZ}')::date
+           AND e.expense_date < ($2::timestamptz AT TIME ZONE '${TZ}')::date
+           AND COALESCE(e.status, 'APPROVED') NOT IN ('REJECTED', 'REVERSED', 'DRAFT')
+         GROUP BY e.sales_department_id, sd.name, sd.code`,
+        [startUtc, endUtc]
+      );
+      expenseRows = exp.rows;
+      for (const r of exp.rows) {
+        if (!r.department_id) {
+          unallocated = unallocated.plus(r.amount || 0);
+        }
+      }
+    } catch {
+      // expenses table / column may be absent on older tenants — treat as zero
+      expenseRows = [];
+      unallocated = new Decimal(0);
+    }
+
+    const expenseByDept = new Map<string | null, Decimal>();
+    for (const r of expenseRows) {
+      if (!r.department_id) continue;
+      expenseByDept.set(
+        r.department_id,
+        (expenseByDept.get(r.department_id) || new Decimal(0)).plus(r.amount || 0)
+      );
+    }
+
+    const departments = salesRows.map((s) => {
+      const netRevenue = new Decimal(s.netRevenue);
+      const cogs = new Decimal(s.totalCost);
+      const grossProfit = new Decimal(s.grossProfit);
+      const directExpenses = expenseByDept.get(s.departmentId) || new Decimal(0);
+      const contribution = grossProfit.minus(directExpenses);
+      const operating = contribution; // no invented allocations
+      return {
+        departmentId: s.departmentId,
+        departmentName: s.departmentName,
+        netRevenue: netRevenue.toDecimalPlaces(2).toNumber(),
+        cogs: cogs.toDecimalPlaces(2).toNumber(),
+        grossProfit: grossProfit.toDecimalPlaces(2).toNumber(),
+        grossMarginPct: netRevenue.isZero()
+          ? 0
+          : grossProfit.dividedBy(netRevenue).times(100).toDecimalPlaces(2).toNumber(),
+        directExpenses: directExpenses.toDecimalPlaces(2).toNumber(),
+        contributionMargin: contribution.toDecimalPlaces(2).toNumber(),
+        contributionMarginPct: netRevenue.isZero()
+          ? 0
+          : contribution.dividedBy(netRevenue).times(100).toDecimalPlaces(2).toNumber(),
+        operatingProfit: operating.toDecimalPlaces(2).toNumber(),
+        operatingMarginPct: netRevenue.isZero()
+          ? 0
+          : operating.dividedBy(netRevenue).times(100).toDecimalPlaces(2).toNumber(),
+      };
+    });
+
+    return {
+      departments,
+      unallocatedExpenses: unallocated.toDecimalPlaces(2).toNumber(),
+    };
+  },
+
+  /**
+   * P2 Report E — Sales by restaurant/kitchen station (operational).
+   * Uses sale_items.kitchen_station snapshot only — never live-joins products.
+   */
+  async getSalesByKitchenStation(
+    pool: Pool,
+    options: { startDate: string; endDate: string }
+  ): Promise<
+    Array<{
+      station: string;
+      lineCount: number;
+      quantity: number;
+      revenue: number;
+      cogs: number;
+      grossProfit: number;
+      transactionCount: number;
+    }>
+  > {
+    const [startUtc, endUtc] = toUtcParams(options.startDate, options.endDate);
+    const stationLabel = `CASE
+      WHEN NULLIF(TRIM(si.kitchen_station), '') IS NOT NULL THEN UPPER(TRIM(si.kitchen_station))
+      ELSE 'Unassigned (Legacy)'
+    END`;
+    const result = await pool.query(
+      `SELECT
+         ${stationLabel} AS station,
+         COUNT(*)::int AS line_count,
+         SUM(si.quantity) AS quantity,
+         SUM(si.total_price) AS revenue,
+         SUM(si.quantity * si.unit_cost) AS cogs,
+         SUM(si.profit) AS gross_profit,
+         COUNT(DISTINCT s.id)::int AS transaction_count
+       FROM sales s
+       INNER JOIN sale_items si ON si.sale_id = s.id
+       WHERE s.sale_date >= ($1::timestamptz AT TIME ZONE '${TZ}')::date
+         AND s.sale_date < ($2::timestamptz AT TIME ZONE '${TZ}')::date
+         AND s.status NOT IN ('VOID', 'REFUNDED', 'VOIDED_BY_RETURN')
+         AND ${billedSalesSql('s')}
+       GROUP BY ${stationLabel}
+       ORDER BY revenue DESC`,
+      [startUtc, endUtc]
+    );
+    return result.rows.map((row) => {
+      const revenue = new Decimal(row.revenue || 0);
+      const cogs = new Decimal(row.cogs || 0);
+      const grossProfit = new Decimal(row.gross_profit || 0);
+      return {
+        station: row.station,
+        lineCount: parseInt(row.line_count || '0', 10),
+        quantity: new Decimal(row.quantity || 0).toDecimalPlaces(2).toNumber(),
+        revenue: revenue.toDecimalPlaces(2).toNumber(),
+        cogs: cogs.toDecimalPlaces(2).toNumber(),
+        grossProfit: grossProfit.toDecimalPlaces(2).toNumber(),
+        transactionCount: parseInt(row.transaction_count || '0', 10),
+      };
+    });
+  },
+
+  /**
+   * P2 Report F — Sales by service channel (order_channel snapshot on sales).
+   */
+  async getSalesByServiceChannel(
+    pool: Pool,
+    options: { startDate: string; endDate: string }
+  ): Promise<
+    Array<{
+      channel: string;
+      transactionCount: number;
+      revenue: number;
+      cogs: number;
+      grossProfit: number;
+      averageTransactionValue: number;
+    }>
+  > {
+    const [startUtc, endUtc] = toUtcParams(options.startDate, options.endDate);
+    const channelLabel = `CASE
+      WHEN NULLIF(TRIM(s.order_channel), '') IS NOT NULL THEN UPPER(TRIM(s.order_channel))
+      ELSE 'UNSPECIFIED'
+    END`;
+    const result = await pool.query(
+      `SELECT
+         ${channelLabel} AS channel,
+         COUNT(DISTINCT s.id)::int AS transaction_count,
+         COALESCE(SUM(si.total_price), 0) AS revenue,
+         COALESCE(SUM(si.quantity * si.unit_cost), 0) AS cogs,
+         COALESCE(SUM(si.profit), 0) AS gross_profit
+       FROM sales s
+       INNER JOIN sale_items si ON si.sale_id = s.id
+       WHERE s.sale_date >= ($1::timestamptz AT TIME ZONE '${TZ}')::date
+         AND s.sale_date < ($2::timestamptz AT TIME ZONE '${TZ}')::date
+         AND s.status NOT IN ('VOID', 'REFUNDED', 'VOIDED_BY_RETURN')
+         AND ${billedSalesSql('s')}
+       GROUP BY ${channelLabel}
+       ORDER BY revenue DESC`,
+      [startUtc, endUtc]
+    );
+    return result.rows.map((row) => {
+      const revenue = new Decimal(row.revenue || 0);
+      const txn = parseInt(row.transaction_count || '0', 10);
+      return {
+        channel: row.channel,
+        transactionCount: txn,
+        revenue: revenue.toDecimalPlaces(2).toNumber(),
+        cogs: new Decimal(row.cogs || 0).toDecimalPlaces(2).toNumber(),
+        grossProfit: new Decimal(row.gross_profit || 0).toDecimalPlaces(2).toNumber(),
+        averageTransactionValue: txn
+          ? revenue.dividedBy(txn).toDecimalPlaces(2).toNumber()
+          : 0,
       };
     });
   },

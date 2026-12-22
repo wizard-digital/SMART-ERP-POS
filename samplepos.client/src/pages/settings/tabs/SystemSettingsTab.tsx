@@ -5,6 +5,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, ApiResponse } from '../../../services/api';
 import { useRegisters, useCreateRegister, useUpdateRegister } from '../../../hooks/useCashRegister';
 import type { CashRegister } from '../../../types/cashRegister';
+import SalesDepartmentSelect from '../../../components/sales-departments/SalesDepartmentSelect';
 import { TransferPolicySettingsPanel } from '../../../components/inventory/TransferPolicySettingsPanel';
 import {
     invalidateMultistoreModeQueries,
@@ -1195,6 +1196,7 @@ function RegisterManagement({ settings, onSave, isSaving }: SettingsComponentPro
     const [editingId, setEditingId] = useState<string | null>(null);
     const [editName, setEditName] = useState('');
     const [editLocation, setEditLocation] = useState('');
+    const [editDeptId, setEditDeptId] = useState<string | null>(null);
 
     const handleCreate = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -1215,6 +1217,7 @@ function RegisterManagement({ settings, onSave, isSaving }: SettingsComponentPro
             id: editingId,
             name: editName.trim(),
             location: editLocation.trim() || undefined,
+            defaultSalesDepartmentId: editDeptId,
         });
         setEditingId(null);
     };
@@ -1230,6 +1233,7 @@ function RegisterManagement({ settings, onSave, isSaving }: SettingsComponentPro
         setEditingId(register.id);
         setEditName(register.name);
         setEditLocation(register.location || '');
+        setEditDeptId(register.defaultSalesDepartmentId ?? null);
     };
 
     if (isLoading) {
@@ -1327,6 +1331,7 @@ function RegisterManagement({ settings, onSave, isSaving }: SettingsComponentPro
                             <tr>
                                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Name</th>
                                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Location</th>
+                                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Sales Dept</th>
                                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Status</th>
                                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Current Session</th>
                                 <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase">Actions</th>
@@ -1355,6 +1360,13 @@ function RegisterManagement({ settings, onSave, isSaving }: SettingsComponentPro
                                                     maxLength={255}
                                                 />
                                             </td>
+                                            <td className="px-6 py-3">
+                                                <SalesDepartmentSelect
+                                                    value={editDeptId}
+                                                    onChange={setEditDeptId}
+                                                    className="w-full px-2 py-1 border border-gray-300 rounded text-sm"
+                                                />
+                                            </td>
                                             <td className="px-6 py-3" />
                                             <td className="px-6 py-3" />
                                             <td className="px-6 py-3 text-right space-x-2">
@@ -1379,6 +1391,9 @@ function RegisterManagement({ settings, onSave, isSaving }: SettingsComponentPro
                                         <>
                                             <td className="px-6 py-3 text-sm font-medium text-gray-900">{register.name}</td>
                                             <td className="px-6 py-3 text-sm text-gray-600">{register.location || '—'}</td>
+                                            <td className="px-6 py-3 text-sm text-gray-600">
+                                                {register.defaultSalesDepartmentId ? 'Assigned' : '—'}
+                                            </td>
                                             <td className="px-6 py-3">
                                                 <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium ${register.isActive
                                                     ? 'bg-green-100 text-green-800'

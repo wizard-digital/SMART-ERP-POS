@@ -89,6 +89,7 @@ const SalesTargetDetailPage = lazyWithRetry(() => import('./pages/sales/SalesTar
 const SettingsPage = lazyWithRetry(() => import('./pages/settings/SettingsPage'));
 const SecuritySettingsPage = lazyWithRetry(() => import('./pages/settings/SecuritySettingsPage'));
 const NotificationsSettingsPage = lazyWithRetry(() => import('./pages/settings/NotificationsSettingsPage'));
+const SalesDepartmentsPage = lazyWithRetry(() => import('./pages/settings/SalesDepartmentsPage'));
 const ReportsPage = lazyWithRetry(() => import('./pages/ReportsPage'));
 const ExpenseReportsPage = lazyWithRetry(() => import('./pages/reports/ExpenseReportsPage'));
 const OrdersReportPage = lazyWithRetry(() => import('./pages/reports/OrdersReportPage'));
@@ -1408,6 +1409,16 @@ function App() {
                     element={
                       <ProtectedRoute>
                         <SecuritySettingsPage />
+                      </ProtectedRoute>
+                    }
+                  />
+                  <Route
+                    path="/settings/sales-departments"
+                    element={
+                      <ProtectedRoute
+                        requiredPermissions={['sales_departments.read', 'sales_departments.manage']}
+                      >
+                        <SalesDepartmentsPage />
                       </ProtectedRoute>
                     }
                   />

@@ -146,6 +146,7 @@ export const getExpenses = async (filters: ExpenseFilters, dbPool?: pg.Pool | pg
         e.expense_date,
         e.category,
         e.category_id,
+        e.sales_department_id,
         e.vendor,
         e.employee_id,
         e.payment_method,
@@ -166,6 +167,8 @@ export const getExpenses = async (filters: ExpenseFilters, dbPool?: pg.Pool | pg
         e.paid_at,
         ec.name as category_name,
         ec.code as category_code,
+        sd.code as sales_department_code,
+        sd.name as sales_department_name,
         uc.full_name as created_by_name,
         ua.full_name as approved_by_name,
         ur.full_name as rejected_by_name,
@@ -173,6 +176,7 @@ export const getExpenses = async (filters: ExpenseFilters, dbPool?: pg.Pool | pg
         NULLIF(TRIM(CONCAT(COALESCE(emp."FirstName", ''), ' ', COALESCE(emp."LastName", ''))), '') AS employee_name
       FROM expenses e
       LEFT JOIN expense_categories ec ON e.category_id = ec.id
+      LEFT JOIN sales_departments sd ON sd.id = e.sales_department_id
       LEFT JOIN users uc ON e.created_by = uc.id
       LEFT JOIN users ua ON e.approved_by = ua.id
       LEFT JOIN users ur ON e.rejected_by = ur.id
@@ -350,6 +354,7 @@ export const getExpenseById = async (id: string, dbPool?: pg.Pool | pg.PoolClien
         e.expense_date,
         e.category,
         e.category_id,
+        e.sales_department_id,
         e.vendor,
         e.employee_id,
         e.payment_method,
@@ -370,6 +375,8 @@ export const getExpenseById = async (id: string, dbPool?: pg.Pool | pg.PoolClien
         e.paid_at,
         ec.name as category_name,
         ec.code as category_code,
+        sd.code as sales_department_code,
+        sd.name as sales_department_name,
         uc.full_name as created_by_name,
         ua.full_name as approved_by_name,
         ur.full_name as rejected_by_name,
@@ -377,6 +384,7 @@ export const getExpenseById = async (id: string, dbPool?: pg.Pool | pg.PoolClien
         NULLIF(TRIM(CONCAT(COALESCE(emp."FirstName", ''), ' ', COALESCE(emp."LastName", ''))), '') AS employee_name
       FROM expenses e
       LEFT JOIN expense_categories ec ON e.category_id = ec.id
+      LEFT JOIN sales_departments sd ON sd.id = e.sales_department_id
       LEFT JOIN users uc ON e.created_by = uc.id
       LEFT JOIN users ua ON e.approved_by = ua.id
       LEFT JOIN users ur ON e.rejected_by = ur.id
@@ -414,10 +422,10 @@ export const createExpense = async (data: CreateExpenseData & { expense_number: 
     const query = `
       INSERT INTO expenses (
         expense_number, title, description, amount, expense_date,
-        category, category_id, vendor, employee_id, payment_method, notes,
+        category, category_id, sales_department_id, vendor, employee_id, payment_method, notes,
         status, created_by, account_id, payment_status, payment_account_id
       ) VALUES (
-        $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16
+        $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17
       ) RETURNING *
     `;
 
@@ -429,6 +437,7 @@ export const createExpense = async (data: CreateExpenseData & { expense_number: 
       data.expense_date,
       category.code,
       category.id,
+      data.sales_department_id || null,
       data.vendor || null,
       data.employee_id || null,
       data.payment_method || null,
@@ -487,6 +496,7 @@ export const updateExpense = async (id: string, data: UpdateExpenseData, dbPool?
     // Whitelist of allowed column names to prevent SQL injection
     const ALLOWED_UPDATE_FIELDS = new Set([
       'title', 'description', 'amount', 'expense_date', 'category', 'category_id',
+      'sales_department_id',
       'account_id', 'supplier_id', 'vendor', 'employee_id', 'payment_method', 'receipt_number',
       'reference_number', 'notes', 'tags', 'status', 'approved_by',
       'approved_at', 'rejected_by', 'rejected_at', 'rejection_reason',
@@ -1160,6 +1170,9 @@ const normalizeExpenseFromDb = (row: ExpenseDbRow): Expense => {
     categoryId: row.category_id,
     categoryName: row.category_name,
     categoryCode: row.category_code,
+    salesDepartmentId: row.sales_department_id ?? null,
+    salesDepartmentCode: row.sales_department_code ?? null,
+    salesDepartmentName: row.sales_department_name ?? null,
     supplierId: row.supplier_id,
     supplierName: row.supplier_name,
     vendor: row.vendor,

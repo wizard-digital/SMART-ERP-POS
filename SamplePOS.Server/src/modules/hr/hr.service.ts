@@ -2635,7 +2635,8 @@ export const hrService = {
             pool,
             {
                 entityType: 'EMPLOYEE',
-                entityId: 'statutory-settings',
+                // audit_log.entity_id is UUID; the settings row is a singleton, so identify it by number.
+                entityNumber: 'HR_STATUTORY_SETTINGS',
                 action: 'UPDATE',
                 actionDetails: `Statutory settings updated (enabled=${settings.enabled})`,
                 newValues: data as Record<string, unknown>,

@@ -12,6 +12,7 @@ import { useOfflineContext } from '../contexts/OfflineContext';
 import { decrementLocalStock, getCachedCatalog, restoreLocalStock } from '../services/offlineCatalogService';
 import { syncOfflineCustomers, acquireSyncLock, releaseSyncLock } from '../services/offlineSyncEngine';
 import { decideSyncPost, isSyncPausedForAuth, pauseSyncForAuth, readThrownSync } from '../lib/syncAuthGate';
+import { resolveOfflineSaleLineAttribution } from '../lib/resolveOfflineSaleLineAttribution';
 import { isServiceProductType } from '@shared/utils/productTypeRules';
 import {
   appendEvent,
@@ -271,8 +272,14 @@ export function useOfflineMode() {
         orderId,
         offlineId,
         customerId: saleData.customerId,
-        lines: saleData.lineItems.map(
-          (item): EventLine => ({
+        lines: saleData.lineItems.map((item): EventLine => {
+          const catalog = getCachedCatalog().find((p) => p.id === item.productId);
+          // Stamp at local finalize from offline dept caches (never invent on sync).
+          const stamp = resolveOfflineSaleLineAttribution({
+            productId: item.productId,
+            kitchenStation: catalog?.kitchenStation,
+          });
+          return {
             productId: item.productId,
             productName: item.productName,
             sku: item.sku,
@@ -283,8 +290,14 @@ export function useOfflineMode() {
             costPrice: item.costPrice,
             subtotal: item.subtotal,
             taxAmount: item.taxAmount,
-          })
-        ),
+            salesDepartmentId: stamp.salesDepartmentId,
+            salesDepartmentCode: stamp.salesDepartmentCode,
+            salesDepartmentName: stamp.salesDepartmentName,
+            salesDepartmentAttributionSource: stamp.salesDepartmentAttributionSource,
+            productCategoryId: stamp.productCategoryId,
+            productCategoryName: stamp.productCategoryName || catalog?.category?.trim() || null,
+          };
+        }),
         payments: cleanedPayments,
         subtotal: saleData.subtotal,
         discountAmount: saleData.discountAmount,

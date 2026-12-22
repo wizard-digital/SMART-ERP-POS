@@ -38,6 +38,7 @@ import { RefundSaleModal } from '../components/sales/RefundSaleModal';
 import { ProductExchangeModal } from '../components/sales/ProductExchangeModal';
 import { SaleCustomerReassignmentModal } from '../components/sales/SaleCustomerReassignmentModal';
 import { SaleTaxRestatementModal } from '../components/sales/SaleTaxRestatementModal';
+import SaleLineDepartmentCorrect from '../components/sales-departments/SaleLineDepartmentCorrect';
 import {
   AdaptivePage,
   AdaptiveSearch,
@@ -133,6 +134,14 @@ interface SaleItemRow {
   taxAmount?: number | string;
   totalAmount?: number | string;
   batchNumber?: string;
+  salesDepartmentId?: string | null;
+  sales_department_id?: string | null;
+  salesDepartmentCode?: string | null;
+  sales_department_code?: string | null;
+  salesDepartmentName?: string | null;
+  sales_department_name?: string | null;
+  salesDepartmentAttributionSource?: string | null;
+  sales_department_attribution_source?: string | null;
 }
 
 interface PaymentLine {
@@ -2691,6 +2700,9 @@ function SaleDetailModal({ sale, onClose, onSaleUpdated }: SaleDetailModalProps)
                             <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                               Product
                             </th>
+                            <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                              Department
+                            </th>
                             <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">
                               Qty
                             </th>
@@ -2719,6 +2731,38 @@ function SaleDetailModal({ sale, onClose, onSaleUpdated }: SaleDetailModalProps)
                               <tr key={index} className="hover:bg-gray-50">
                                 <td className="px-4 py-3 text-sm text-gray-900">
                                   {item.productName || item.product_name || 'Unknown Product'}
+                                </td>
+                                <td className="px-4 py-3 text-sm text-gray-900 align-top">
+                                  <SaleLineDepartmentCorrect
+                                    item={item}
+                                    onCorrected={() => {
+                                      void (async () => {
+                                        try {
+                                          const response = await api.sales.getById(sale.id);
+                                          const responseData = response.data?.data;
+                                          if (
+                                            responseData &&
+                                            typeof responseData === 'object' &&
+                                            'sale' in responseData
+                                          ) {
+                                            const nested = responseData as {
+                                              sale: Record<string, unknown>;
+                                              items?: SaleItemRow[];
+                                              paymentLines?: PaymentLine[];
+                                            };
+                                            setSaleDetails({
+                                              ...nested.sale,
+                                              items: nested.items || [],
+                                              paymentLines: nested.paymentLines || [],
+                                            } as SaleRow);
+                                          }
+                                        } catch {
+                                          /* ignore */
+                                        }
+                                      })();
+                                      onSaleUpdated?.();
+                                    }}
+                                  />
                                 </td>
                                 <td className="px-4 py-3 text-sm text-gray-900 text-right font-medium">
                                   {quantity.toFixed(quantity % 1 === 0 ? 0 : 2)}

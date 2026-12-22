@@ -33,6 +33,8 @@ export const ReportTypeEnum = z.enum([
   'REORDER_RECOMMENDATIONS',
   // Additional sales analysis reports
   'SALES_BY_CATEGORY',
+  'SALES_BY_DEPARTMENT',
+  'DEPARTMENT_CATEGORY_MATRIX',
   'SALES_BY_PAYMENT_METHOD',
   'HOURLY_SALES_ANALYSIS',
   'SALES_COMPARISON',

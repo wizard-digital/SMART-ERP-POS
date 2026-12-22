@@ -12,6 +12,7 @@ export interface ProductCategory {
   name: string;
   description: string | null;
   isActive: boolean;
+  defaultSalesDepartmentId?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -19,12 +20,14 @@ export interface ProductCategory {
 export interface CreateProductCategoryInput {
   name: string;
   description?: string;
+  defaultSalesDepartmentId?: string | null;
 }
 
 export interface UpdateProductCategoryInput {
   name?: string;
   description?: string | null;
   isActive?: boolean;
+  defaultSalesDepartmentId?: string | null;
 }
 
 // ============================================================================

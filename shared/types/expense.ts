@@ -62,6 +62,10 @@ export interface Expense {
   category: ExpenseCategory;
   categoryId?: string; // UUID - Reference to expense_categories
   categoryName?: string;
+  /** Optional direct Sales Department for Report D (null = Unallocated). */
+  salesDepartmentId?: string | null;
+  salesDepartmentCode?: string | null;
+  salesDepartmentName?: string | null;
   vendor?: string;
   /** HR employee who received/claimed (audit). Not payroll. */
   employeeId?: string | null;
@@ -108,6 +112,8 @@ export interface CreateExpenseData {
   expenseDate: string; // YYYY-MM-DD
   category: string; // DB category code (e.g. 'OFFICE', 'TRAVEL')
   categoryId?: string; // UUID of the expense_categories record
+  /** Optional Sales Department attribution (Report D). */
+  salesDepartmentId?: string | null;
   vendor?: string;
   /** Link staff payout to HR employee for audit (required for ALLOWANCE). */
   employeeId?: string | null;
@@ -128,6 +134,7 @@ export interface UpdateExpenseData {
   expenseDate?: string; // YYYY-MM-DD
   category?: ExpenseCategory | string;
   categoryId?: string;
+  salesDepartmentId?: string | null;
   vendor?: string | null;
   employeeId?: string | null;
   paymentMethod?: PaymentMethod;

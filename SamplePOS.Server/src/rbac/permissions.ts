@@ -32,6 +32,30 @@ export const PERMISSIONS: Record<string, Permission> = {
     'Override VAT/tax determination on sales (requires reason + audit)',
   ),
   SALES_REPRINT: p('sales.reprint', 'sales', 'reprint', 'Reprint sale receipts'),
+  SALES_DEPARTMENTS_READ: p(
+    'sales_departments.read',
+    'sales_departments',
+    'read',
+    'View Sales Departments master'
+  ),
+  SALES_DEPARTMENTS_MANAGE: p(
+    'sales_departments.manage',
+    'sales_departments',
+    'manage',
+    'Create/edit/archive Sales Departments and mappings'
+  ),
+  SALES_DEPARTMENTS_OVERRIDE: p(
+    'sales_departments.override',
+    'sales_departments',
+    'override',
+    'Explicit sale-line Sales Department override'
+  ),
+  SALES_DEPARTMENTS_CORRECT: p(
+    'sales_departments.correct',
+    'sales_departments',
+    'correct',
+    'Correct historical Sales Department attribution'
+  ),
   SALES_REASSIGN_CUSTOMER: p(
     'sales.reassign_customer',
     'sales',

@@ -34,6 +34,7 @@ import {
   writeCachedGuestBillPrinter,
 } from '../../lib/guestBillPrinter';
 import { cacheRestaurantStations } from '../../lib/restaurantOfflineCache';
+import SalesDepartmentSelect from '../../components/sales-departments/SalesDepartmentSelect';
 
 interface Station {
   id: string;
@@ -43,6 +44,7 @@ interface Station {
   sortOrder: number;
   isActive: boolean;
   isDefault: boolean;
+  defaultSalesDepartmentId?: string | null;
 }
 
 interface MenuProduct {
@@ -87,6 +89,7 @@ export default function RestaurantStationsPage({
     printerName: '',
     sortOrder: 0,
     isDefault: false,
+    defaultSalesDepartmentId: null as string | null,
   });
   const [menuFilter, setMenuFilter] = useState('');
 
@@ -123,6 +126,7 @@ export default function RestaurantStationsPage({
           sortOrder: s.sortOrder,
           isActive: s.isActive,
           isDefault: s.isDefault,
+          defaultSalesDepartmentId: s.defaultSalesDepartmentId ?? null,
         })),
       );
       return stations;
@@ -188,12 +192,20 @@ export default function RestaurantStationsPage({
         printerName: form.printerName.trim() || null,
         sortOrder: Number(form.sortOrder) || 0,
         isDefault: form.isDefault,
+        defaultSalesDepartmentId: form.defaultSalesDepartmentId,
       });
       return res.data.data;
     },
     onSuccess: () => {
       toast.success('Station created');
-      setForm({ code: '', name: '', printerName: '', sortOrder: 0, isDefault: false });
+      setForm({
+        code: '',
+        name: '',
+        printerName: '',
+        sortOrder: 0,
+        isDefault: false,
+        defaultSalesDepartmentId: null,
+      });
       void queryClient.invalidateQueries({ queryKey: ['restaurant', 'stations'] });
     },
     onError: (err: unknown) => toast.error(apiErr(err, 'Failed to create station')),
@@ -208,6 +220,7 @@ export default function RestaurantStationsPage({
         sortOrder: args.data.sortOrder,
         isActive: args.data.isActive,
         isDefault: args.data.isDefault,
+        defaultSalesDepartmentId: args.data.defaultSalesDepartmentId,
       });
       return res.data.data;
     },
@@ -438,7 +451,7 @@ export default function RestaurantStationsPage({
 
         <section className="bg-white border border-stone-200 rounded-lg p-4 space-y-3">
           <h2 className="text-sm font-semibold text-stone-800">Add station</h2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
             <input
               className="border rounded px-3 py-2 text-sm"
               placeholder="Code"
@@ -451,7 +464,7 @@ export default function RestaurantStationsPage({
               value={form.name}
               onChange={(e) => setForm({ ...form, name: e.target.value })}
             />
-            <div className="sm:col-span-2 lg:col-span-1">
+            <div>
               <StationPrinterPicker
                 value={form.printerName}
                 knownPrinters={knownPrinters}
@@ -467,6 +480,17 @@ export default function RestaurantStationsPage({
               value={form.sortOrder}
               onChange={(e) => setForm({ ...form, sortOrder: Number(e.target.value) || 0 })}
             />
+            <div>
+              <SalesDepartmentSelect
+                value={form.defaultSalesDepartmentId}
+                onChange={(id) => setForm({ ...form, defaultSalesDepartmentId: id })}
+                allowEmpty
+                emptyLabel="No sales department default"
+              />
+              <p className="text-[10px] text-stone-500 mt-0.5">
+                Used only when Settings → Sales Departments enables station mapping.
+              </p>
+            </div>
             <label className="flex items-center gap-2 text-sm px-1">
               <input
                 type="checkbox"
@@ -497,7 +521,10 @@ export default function RestaurantStationsPage({
           </div>
           <div className="divide-y divide-stone-100">
             {(stationsQuery.data || []).map((station) => (
-              <div key={station.id} className="p-4 grid grid-cols-1 lg:grid-cols-6 gap-2 items-center">
+              <div
+                key={station.id}
+                className="p-4 grid grid-cols-1 lg:grid-cols-7 gap-2 items-center"
+              >
                 <div>
                   <div className="font-semibold">{station.code}</div>
                   <div className="text-xs text-stone-500">
@@ -536,6 +563,21 @@ export default function RestaurantStationsPage({
                       No printer mapped — KOTs use the default bridge printer
                     </p>
                   )}
+                </div>
+                <div>
+                  <SalesDepartmentSelect
+                    value={station.defaultSalesDepartmentId ?? null}
+                    onChange={(id) => {
+                      if (id !== (station.defaultSalesDepartmentId ?? null)) {
+                        updateMutation.mutate({
+                          id: station.id,
+                          data: { defaultSalesDepartmentId: id },
+                        });
+                      }
+                    }}
+                    allowEmpty
+                    emptyLabel="No sales department"
+                  />
                 </div>
                 <button
                   type="button"

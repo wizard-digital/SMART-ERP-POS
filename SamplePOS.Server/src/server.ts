@@ -69,6 +69,7 @@ import { pricingEngineRoutes } from './modules/pricing/pricingRoutes.js';
 import { glRepairRoutes } from './modules/system/glRepairRoutes.js';
 import ordersRoutes from './modules/orders/ordersRoutes.js';
 import { costCenterRoutes } from './modules/cost-centers/costCenterRoutes.js';
+import { salesDepartmentRoutes } from './modules/sales-departments/salesDepartmentRoutes.js';
 import { periodControlRoutes } from './modules/period-control/periodControlRoutes.js';
 import { grirClearingRoutes } from './modules/grir-clearing/grirClearingRoutes.js';
 import { downPaymentClearingRoutes } from './modules/down-payment-clearing/clearingRoutes.js';
@@ -493,6 +494,7 @@ app.use('/api/distribution', requireFeature('distribution'), distRoutes);
 
 // ── SAP-gap feature modules (plan: PROFESSIONAL+) ──────────
 app.use('/api/cost-centers', requireFeature('accounting'), costCenterRoutes);
+app.use('/api/sales-departments', requireFeature('pos'), salesDepartmentRoutes);
 app.use('/api/period-control', requireFeature('accounting'), periodControlRoutes);
 app.use('/api/grir-clearing', requireFeature('accounting'), grirClearingRoutes);
 app.use('/api/dunning', requireFeature('accounting'), dunningRoutes);

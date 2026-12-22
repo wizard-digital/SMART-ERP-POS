@@ -65,6 +65,17 @@ export interface EventLine {
     addedByName?: string | null;
     /** When the line was rung. */
     addedAt?: string | null;
+    /**
+     * Sales Department attribution stamped at local finalize.
+     * Sync MUST preserve these and MUST NOT re-resolve from server defaults.
+     * When local defaults are unavailable: attributionSource = UNRESOLVED_OFFLINE.
+     */
+    salesDepartmentId?: string | null;
+    salesDepartmentCode?: string | null;
+    salesDepartmentName?: string | null;
+    salesDepartmentAttributionSource?: string | null;
+    productCategoryId?: string | null;
+    productCategoryName?: string | null;
 }
 
 /** Optional restaurant fields on ORDER_* events (Phase 5.1) */

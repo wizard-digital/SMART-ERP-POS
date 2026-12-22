@@ -22,7 +22,8 @@ export type PermissionModule =
   | 'corrections'
   | 'kitchen'
   | 'ownership'
-  | 'targets';
+  | 'targets'
+  | 'sales_departments';
 
 export type PermissionAction =
   | 'read'
@@ -40,6 +41,8 @@ export type PermissionAction =
   | 'import'
   | 'reconcile'
   | 'manage'
+  | 'override'
+  | 'correct'
   | 'payroll_process'
   | 'payroll_post'
   | 'payroll_pay'

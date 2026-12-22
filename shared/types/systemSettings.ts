@@ -197,6 +197,10 @@ export interface SystemSettingsDbRow {
     restaurant_mode_enabled?: boolean;
     restaurant_allow_oversell?: boolean;
     sales_targets_enabled?: boolean;
+    sales_department_reporting_enabled?: boolean;
+    sales_department_station_mapping_enabled?: boolean;
+    sales_department_mandatory_attribution?: boolean;
+    sales_department_fallback_id?: string | null;
     requisition_engine_enabled?: boolean;
     internal_issue_engine_enabled?: boolean;
     history_profile?: string;

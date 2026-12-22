@@ -1923,6 +1923,124 @@ export const reportsService = {
   /**
    * Generate Sales by Category Report
    */
+  async generateSalesByDepartment(
+    pool: Pool,
+    options: {
+      startDate: string;
+      endDate: string;
+      departmentId?: string;
+      category?: string;
+      paymentMethod?: string;
+      format?: 'pdf' | 'csv' | 'json';
+      userId?: string;
+    }
+  ) {
+    const startTime = Date.now();
+    const data = await reportsRepository.getSalesByDepartment(pool, options);
+    const executionTime = Date.now() - startTime;
+    const summary = {
+      totalDepartments: data.length,
+      grossRevenue: data
+        .reduce((sum: Decimal, item) => sum.plus(item.grossRevenue), new Decimal(0))
+        .toDecimalPlaces(2)
+        .toNumber(),
+      refundAmount: data
+        .reduce((sum: Decimal, item) => sum.plus(item.refundAmount), new Decimal(0))
+        .toDecimalPlaces(2)
+        .toNumber(),
+      netRevenue: data
+        .reduce((sum: Decimal, item) => sum.plus(item.netRevenue), new Decimal(0))
+        .toDecimalPlaces(2)
+        .toNumber(),
+      totalProfit: data
+        .reduce((sum: Decimal, item) => sum.plus(item.grossProfit), new Decimal(0))
+        .toDecimalPlaces(2)
+        .toNumber(),
+      // Distinct txn counts cannot be summed across depts when one sale spans depts —
+      // expose sum of per-dept counts as line-scoped metric only.
+      departmentTransactionCountSum: data.reduce((sum, item) => sum + item.transactionCount, 0),
+      topDepartment: data.length > 0 ? data[0]!.departmentName : null,
+    };
+    return {
+      reportType: 'SALES_BY_DEPARTMENT',
+      generatedAt: new Date().toISOString(),
+      period: { startDate: options.startDate, endDate: options.endDate },
+      summary,
+      data,
+      meta: { executionTimeMs: executionTime, moneySsot: 'sale_items+sale_refund_items' },
+    };
+  },
+
+  async generateDepartmentCategoryMatrix(
+    pool: Pool,
+    options: { startDate: string; endDate: string; userId?: string }
+  ) {
+    const startTime = Date.now();
+    const data = await reportsRepository.getDepartmentCategoryMatrix(pool, options);
+    return {
+      reportType: 'DEPARTMENT_CATEGORY_MATRIX',
+      generatedAt: new Date().toISOString(),
+      period: { startDate: options.startDate, endDate: options.endDate },
+      data,
+      meta: { executionTimeMs: Date.now() - startTime },
+    };
+  },
+
+  async generateDepartmentProfitability(
+    pool: Pool,
+    options: { startDate: string; endDate: string; userId?: string }
+  ) {
+    const startTime = Date.now();
+    const result = await reportsRepository.getDepartmentProfitability(pool, options);
+    return {
+      reportType: 'DEPARTMENT_PROFITABILITY',
+      generatedAt: new Date().toISOString(),
+      period: { startDate: options.startDate, endDate: options.endDate },
+      summary: {
+        unallocatedExpenses: result.unallocatedExpenses,
+        departmentCount: result.departments.length,
+      },
+      data: result.departments,
+      meta: {
+        executionTimeMs: Date.now() - startTime,
+        note: 'Direct expenses only when expenses.sales_department_id is set. Unallocated expenses are never auto-allocated.',
+      },
+    };
+  },
+
+  async generateSalesByKitchenStation(
+    pool: Pool,
+    options: { startDate: string; endDate: string; userId?: string }
+  ) {
+    const startTime = Date.now();
+    const data = await reportsRepository.getSalesByKitchenStation(pool, options);
+    return {
+      reportType: 'SALES_BY_KITCHEN_STATION',
+      generatedAt: new Date().toISOString(),
+      period: { startDate: options.startDate, endDate: options.endDate },
+      data,
+      meta: {
+        executionTimeMs: Date.now() - startTime,
+        note: 'Operational station report from sale_items.kitchen_station snapshot — not Sales Department revenue.',
+      },
+    };
+  },
+
+  async generateSalesByServiceChannel(
+    pool: Pool,
+    options: { startDate: string; endDate: string; userId?: string }
+  ) {
+    const startTime = Date.now();
+    const data = await reportsRepository.getSalesByServiceChannel(pool, options);
+    return {
+      reportType: 'SALES_BY_SERVICE_CHANNEL',
+      generatedAt: new Date().toISOString(),
+      period: { startDate: options.startDate, endDate: options.endDate },
+      data,
+      meta: { executionTimeMs: Date.now() - startTime },
+    };
+  },
+
   async generateSalesByCategory(
     pool: Pool,
     options: {

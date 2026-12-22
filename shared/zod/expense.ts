@@ -72,6 +72,8 @@ export const CreateExpenseSchema = z.object({
 
   categoryId: z.string().uuid('Invalid category ID').optional(),
 
+  salesDepartmentId: z.string().uuid('Invalid sales department ID').optional().nullable(),
+
   vendor: z.string()
     .max(255, 'Vendor name cannot exceed 255 characters')
     .trim()
@@ -141,6 +143,8 @@ export const UpdateExpenseSchema = z.object({
 
   category: z.string().min(1).max(100).trim().optional(),
   categoryId: z.string().uuid('Invalid category ID').optional(),
+
+  salesDepartmentId: z.string().uuid('Invalid sales department ID').optional().nullable(),
 
   vendor: z.string()
     .max(255, 'Vendor name cannot exceed 255 characters')

@@ -48,6 +48,14 @@ export const ProductCoreObject = z.object({
   isPreparedFood: z.boolean().default(false),
   /** Buffet plate/cover capacity product (Phase 3). Usually a service. */
   isBuffetCover: z.boolean().default(false),
+  /** Optional default Sales Department for attribution (schema 666). */
+  defaultSalesDepartmentId: z
+    .string()
+    .uuid()
+    .nullable()
+    .optional()
+    .or(z.literal(""))
+    .transform((v) => (v === "" ? null : v)),
   genericName: z
     .string()
     .trim()

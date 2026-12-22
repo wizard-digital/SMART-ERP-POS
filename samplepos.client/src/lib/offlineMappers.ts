@@ -29,6 +29,14 @@ export function mapApiProduct(item: ApiRow): OfflineProduct {
     sku: item.sku || '',
     barcode: item.barcode || '',
     category: item.category || '',
+    categoryId: item.category_id ?? item.categoryId ?? null,
+    kitchenStation: item.kitchen_station ?? item.kitchenStation ?? null,
+    defaultSalesDepartmentId:
+      item.default_sales_department_id ?? item.defaultSalesDepartmentId ?? null,
+    categoryDefaultSalesDepartmentId:
+      item.category_default_sales_department_id ??
+      item.categoryDefaultSalesDepartmentId ??
+      null,
     description: item.description || '',
     sellingPrice: parseFloat(item.selling_price || item.sellingPrice || '0'),
     costPrice: parseFloat(item.cost_price || item.costPrice || '0'),

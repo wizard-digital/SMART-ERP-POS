@@ -381,6 +381,11 @@ type ReportType =
   | 'WASTE_DAMAGE_REPORT'
   | 'REORDER_RECOMMENDATIONS'
   | 'SALES_BY_CATEGORY'
+  | 'SALES_BY_DEPARTMENT'
+  | 'DEPARTMENT_CATEGORY_MATRIX'
+  | 'DEPARTMENT_PROFITABILITY'
+  | 'SALES_BY_KITCHEN_STATION'
+  | 'SALES_BY_SERVICE_CHANNEL'
   | 'SALES_BY_PAYMENT_METHOD'
   | 'HOURLY_SALES_ANALYSIS'
   | 'SALES_COMPARISON'
@@ -457,6 +462,11 @@ const FINANCIAL_SSOT_REPORTS = new Set<string>([
   'NOTE_REGISTER',
   'TAX_REVERSAL',
   'SALES_BY_CASHIER',
+  'SALES_BY_DEPARTMENT',
+  'DEPARTMENT_CATEGORY_MATRIX',
+  'DEPARTMENT_PROFITABILITY',
+  'SALES_BY_KITCHEN_STATION',
+  'SALES_BY_SERVICE_CHANNEL',
   'SALES_COMPARISON',
   'REFUND_REPORT',
   'VOID_SALES_REPORT',
@@ -689,6 +699,53 @@ const REPORT_OPTIONS: ReportOption[] = [
     supportsFilters: ['category'],
     category: 'Sales',
     icon: '📂',
+  },
+  {
+    value: 'SALES_BY_DEPARTMENT',
+    label: 'Sales by Department',
+    description:
+      'Gross, discounts, tax, refunds, net, COGS and margin by tenant-defined Sales Department',
+    requiresDateRange: true,
+    supportsFilters: ['category'],
+    category: 'Sales',
+    icon: '🏢',
+  },
+  {
+    value: 'DEPARTMENT_CATEGORY_MATRIX',
+    label: 'Department × Category',
+    description: 'Cross-tabulation of Sales Departments vs product categories (historical snapshots)',
+    requiresDateRange: true,
+    supportsFilters: [],
+    category: 'Sales',
+    icon: '▦',
+  },
+  {
+    value: 'DEPARTMENT_PROFITABILITY',
+    label: 'Department Profitability',
+    description:
+      'Gross profit, direct expenses, contribution and operating profit (no invented allocations)',
+    requiresDateRange: true,
+    supportsFilters: [],
+    category: 'Sales',
+    icon: '📈',
+  },
+  {
+    value: 'SALES_BY_KITCHEN_STATION',
+    label: 'Sales by Kitchen Station',
+    description: 'Operational prep-station sales from finalize snapshots (not Sales Department)',
+    requiresDateRange: true,
+    supportsFilters: [],
+    category: 'Sales',
+    icon: '🍳',
+  },
+  {
+    value: 'SALES_BY_SERVICE_CHANNEL',
+    label: 'Sales by Service Channel',
+    description: 'Dine-in, takeaway, delivery and other channels from sale snapshots',
+    requiresDateRange: true,
+    supportsFilters: [],
+    category: 'Sales',
+    icon: '🛎️',
   },
   {
     value: 'SALES_BY_PAYMENT_METHOD',
@@ -1545,6 +1602,11 @@ export default function ReportsPage() {
         'CUSTOMER_ACCOUNT_STATEMENT': 'customer-account-statement',
         'REORDER_RECOMMENDATIONS': 'reorder-recommendations',
         'SALES_BY_CATEGORY': 'sales-by-category',
+        'SALES_BY_DEPARTMENT': 'sales-by-department',
+        'DEPARTMENT_CATEGORY_MATRIX': 'department-category-matrix',
+        'DEPARTMENT_PROFITABILITY': 'department-profitability',
+        'SALES_BY_KITCHEN_STATION': 'sales-by-kitchen-station',
+        'SALES_BY_SERVICE_CHANNEL': 'sales-by-service-channel',
         'SALES_BY_PAYMENT_METHOD': 'sales-by-payment-method',
         'HOURLY_SALES_ANALYSIS': 'hourly-sales-analysis',
         'SALES_COMPARISON': 'sales-comparison',
@@ -5441,6 +5503,372 @@ export default function ReportsPage() {
                 </tbody>
               </table>
             </div>
+          </div>
+        )}
+
+        {/* ═══════════ SALES BY DEPARTMENT (P1 Report A) ═══════════ */}
+        {reportData.reportType === 'SALES_BY_DEPARTMENT' && (
+          <div className="space-y-4">
+            {reportData.summary && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+                {[
+                  {
+                    label: 'Departments',
+                    value: String(reportData.summary.totalDepartments ?? 0),
+                    color: 'text-indigo-600',
+                  },
+                  {
+                    label: 'Gross',
+                    value: formatCurrency(Number(reportData.summary.grossRevenue ?? 0)),
+                    color: 'text-blue-600',
+                  },
+                  {
+                    label: 'Refunds',
+                    value: formatCurrency(Number(reportData.summary.refundAmount ?? 0)),
+                    color: 'text-red-600',
+                  },
+                  {
+                    label: 'Net',
+                    value: formatCurrency(Number(reportData.summary.netRevenue ?? 0)),
+                    color: 'text-green-600',
+                  },
+                ].map(({ label, value, color }) => (
+                  <div
+                    key={label}
+                    className="bg-white rounded-xl shadow border border-gray-200 p-4 text-center"
+                  >
+                    <div className={`text-xl font-bold ${color}`}>{value}</div>
+                    <div className="text-xs text-gray-500 mt-1">{label}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="bg-white rounded-xl shadow-lg border border-gray-200 overflow-hidden">
+              <div className="bg-gradient-to-r from-indigo-600 to-indigo-700 px-4 sm:px-6 py-3">
+                <h4 className="text-base sm:text-lg font-semibold text-white">
+                  Sales by Department
+                </h4>
+              </div>
+              {!reportData.data || reportData.data.length === 0 ? (
+                <div className="p-8 text-center text-gray-500">
+                  No department sales for this period.
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-full">
+                    <thead className="bg-gray-100 border-b-2 border-gray-300">
+                      <tr>
+                        {[
+                          'Department',
+                          'Gross',
+                          'Discounts',
+                          'Tax',
+                          'Refunds',
+                          'Net',
+                          'COGS',
+                          'GP',
+                          'Margin',
+                          'Txns',
+                        ].map((h) => (
+                          <th
+                            key={h}
+                            className="px-3 py-3 text-left text-xs font-bold text-gray-700 uppercase whitespace-nowrap"
+                          >
+                            {h}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-200">
+                      {(reportData.data as Record<string, unknown>[]).map((row, idx) => (
+                        <tr key={idx} className="hover:bg-indigo-50">
+                          <td className="px-3 py-2 text-xs font-medium text-gray-900">
+                            {String(row.departmentName ?? '')}
+                          </td>
+                          <td className="px-3 py-2 text-xs text-right">
+                            {formatCurrency(Number(row.grossRevenue ?? 0))}
+                          </td>
+                          <td className="px-3 py-2 text-xs text-right">
+                            {formatCurrency(Number(row.totalDiscounts ?? 0))}
+                          </td>
+                          <td className="px-3 py-2 text-xs text-right">
+                            {formatCurrency(Number(row.totalTax ?? 0))}
+                          </td>
+                          <td className="px-3 py-2 text-xs text-right text-red-600">
+                            {formatCurrency(Number(row.refundAmount ?? 0))}
+                          </td>
+                          <td className="px-3 py-2 text-xs text-right font-semibold text-green-700">
+                            {formatCurrency(Number(row.netRevenue ?? 0))}
+                          </td>
+                          <td className="px-3 py-2 text-xs text-right">
+                            {formatCurrency(Number(row.totalCost ?? 0))}
+                          </td>
+                          <td className="px-3 py-2 text-xs text-right">
+                            {formatCurrency(Number(row.grossProfit ?? 0))}
+                          </td>
+                          <td className="px-3 py-2 text-xs text-right">
+                            {Number(row.profitMargin ?? 0).toFixed(1)}%
+                          </td>
+                          <td className="px-3 py-2 text-xs text-right">
+                            {Number(row.transactionCount ?? 0)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* ═══════════ DEPARTMENT × CATEGORY MATRIX (P1 Report B) ═══════════ */}
+        {reportData.reportType === 'DEPARTMENT_CATEGORY_MATRIX' && (
+          <div className="bg-white rounded-xl shadow-lg border border-gray-200 overflow-hidden">
+            <div className="bg-gradient-to-r from-slate-700 to-slate-800 px-4 sm:px-6 py-3">
+              <h4 className="text-base sm:text-lg font-semibold text-white">
+                Department × Category
+              </h4>
+            </div>
+            {!reportData.data || reportData.data.length === 0 ? (
+              <div className="p-8 text-center text-gray-500">No matrix data for this period.</div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-full">
+                  <thead className="bg-gray-100 border-b-2 border-gray-300">
+                    <tr>
+                      {['Department', 'Category', 'Qty', 'Revenue', 'COGS', 'GP', 'Margin'].map(
+                        (h) => (
+                          <th
+                            key={h}
+                            className="px-3 py-3 text-left text-xs font-bold text-gray-700 uppercase whitespace-nowrap"
+                          >
+                            {h}
+                          </th>
+                        )
+                      )}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-200">
+                    {(reportData.data as Record<string, unknown>[]).map((row, idx) => (
+                      <tr key={idx} className="hover:bg-slate-50">
+                        <td className="px-3 py-2 text-xs font-medium">
+                          {String(row.departmentName ?? '')}
+                        </td>
+                        <td className="px-3 py-2 text-xs">{String(row.categoryName ?? '')}</td>
+                        <td className="px-3 py-2 text-xs text-right">
+                          {Number(row.quantity ?? 0).toLocaleString()}
+                        </td>
+                        <td className="px-3 py-2 text-xs text-right text-green-700 font-semibold">
+                          {formatCurrency(Number(row.revenue ?? 0))}
+                        </td>
+                        <td className="px-3 py-2 text-xs text-right">
+                          {formatCurrency(Number(row.cogs ?? 0))}
+                        </td>
+                        <td className="px-3 py-2 text-xs text-right">
+                          {formatCurrency(Number(row.grossProfit ?? 0))}
+                        </td>
+                        <td className="px-3 py-2 text-xs text-right">
+                          {Number(row.profitMargin ?? 0).toFixed(1)}%
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ═══════════ DEPARTMENT PROFITABILITY (P2 Report D) ═══════════ */}
+        {reportData.reportType === 'DEPARTMENT_PROFITABILITY' && (
+          <div className="space-y-4">
+            {reportData.summary && (
+              <div className="bg-amber-50 border border-amber-200 rounded-lg px-4 py-3 text-sm text-amber-900">
+                Unallocated expenses (no Sales Department mapping):{' '}
+                <strong>
+                  {formatCurrency(Number(reportData.summary.unallocatedExpenses ?? 0))}
+                </strong>
+                . Never auto-allocated.
+              </div>
+            )}
+            <div className="bg-white rounded-xl shadow-lg border border-gray-200 overflow-hidden">
+              <div className="bg-gradient-to-r from-emerald-700 to-emerald-800 px-4 sm:px-6 py-3">
+                <h4 className="text-base sm:text-lg font-semibold text-white">
+                  Department Profitability
+                </h4>
+              </div>
+              {!reportData.data || reportData.data.length === 0 ? (
+                <div className="p-8 text-center text-gray-500">No profitability data.</div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-full">
+                    <thead className="bg-gray-100 border-b-2 border-gray-300">
+                      <tr>
+                        {[
+                          'Department',
+                          'Net',
+                          'COGS',
+                          'GP',
+                          'GP%',
+                          'Direct Exp',
+                          'Contribution',
+                          'Op. Profit',
+                          'Op%',
+                        ].map((h) => (
+                          <th
+                            key={h}
+                            className="px-3 py-3 text-left text-xs font-bold text-gray-700 uppercase whitespace-nowrap"
+                          >
+                            {h}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-200">
+                      {(reportData.data as Record<string, unknown>[]).map((row, idx) => (
+                        <tr key={idx} className="hover:bg-emerald-50">
+                          <td className="px-3 py-2 text-xs font-medium">
+                            {String(row.departmentName ?? '')}
+                          </td>
+                          <td className="px-3 py-2 text-xs text-right">
+                            {formatCurrency(Number(row.netRevenue ?? 0))}
+                          </td>
+                          <td className="px-3 py-2 text-xs text-right">
+                            {formatCurrency(Number(row.cogs ?? 0))}
+                          </td>
+                          <td className="px-3 py-2 text-xs text-right">
+                            {formatCurrency(Number(row.grossProfit ?? 0))}
+                          </td>
+                          <td className="px-3 py-2 text-xs text-right">
+                            {Number(row.grossMarginPct ?? 0).toFixed(1)}%
+                          </td>
+                          <td className="px-3 py-2 text-xs text-right">
+                            {formatCurrency(Number(row.directExpenses ?? 0))}
+                          </td>
+                          <td className="px-3 py-2 text-xs text-right font-semibold">
+                            {formatCurrency(Number(row.contributionMargin ?? 0))}
+                          </td>
+                          <td className="px-3 py-2 text-xs text-right">
+                            {formatCurrency(Number(row.operatingProfit ?? 0))}
+                          </td>
+                          <td className="px-3 py-2 text-xs text-right">
+                            {Number(row.operatingMarginPct ?? 0).toFixed(1)}%
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* ═══════════ SALES BY KITCHEN STATION (P2 Report E) ═══════════ */}
+        {reportData.reportType === 'SALES_BY_KITCHEN_STATION' && (
+          <div className="bg-white rounded-xl shadow-lg border border-gray-200 overflow-hidden">
+            <div className="bg-gradient-to-r from-orange-600 to-orange-700 px-4 sm:px-6 py-3">
+              <h4 className="text-base sm:text-lg font-semibold text-white">
+                Sales by Kitchen Station (operational)
+              </h4>
+            </div>
+            {!reportData.data || reportData.data.length === 0 ? (
+              <div className="p-8 text-center text-gray-500">No station sales for this period.</div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-full">
+                  <thead className="bg-gray-100 border-b-2 border-gray-300">
+                    <tr>
+                      {['Station', 'Lines', 'Qty', 'Revenue', 'COGS', 'GP', 'Txns'].map((h) => (
+                        <th
+                          key={h}
+                          className="px-3 py-3 text-left text-xs font-bold text-gray-700 uppercase whitespace-nowrap"
+                        >
+                          {h}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-200">
+                    {(reportData.data as Record<string, unknown>[]).map((row, idx) => (
+                      <tr key={idx} className="hover:bg-orange-50">
+                        <td className="px-3 py-2 text-xs font-medium">{String(row.station ?? '')}</td>
+                        <td className="px-3 py-2 text-xs text-right">{Number(row.lineCount ?? 0)}</td>
+                        <td className="px-3 py-2 text-xs text-right">
+                          {Number(row.quantity ?? 0).toLocaleString()}
+                        </td>
+                        <td className="px-3 py-2 text-xs text-right text-green-700 font-semibold">
+                          {formatCurrency(Number(row.revenue ?? 0))}
+                        </td>
+                        <td className="px-3 py-2 text-xs text-right">
+                          {formatCurrency(Number(row.cogs ?? 0))}
+                        </td>
+                        <td className="px-3 py-2 text-xs text-right">
+                          {formatCurrency(Number(row.grossProfit ?? 0))}
+                        </td>
+                        <td className="px-3 py-2 text-xs text-right">
+                          {Number(row.transactionCount ?? 0)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ═══════════ SALES BY SERVICE CHANNEL (P2 Report F) ═══════════ */}
+        {reportData.reportType === 'SALES_BY_SERVICE_CHANNEL' && (
+          <div className="bg-white rounded-xl shadow-lg border border-gray-200 overflow-hidden">
+            <div className="bg-gradient-to-r from-cyan-700 to-cyan-800 px-4 sm:px-6 py-3">
+              <h4 className="text-base sm:text-lg font-semibold text-white">
+                Sales by Service Channel
+              </h4>
+            </div>
+            {!reportData.data || reportData.data.length === 0 ? (
+              <div className="p-8 text-center text-gray-500">No channel sales for this period.</div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-full">
+                  <thead className="bg-gray-100 border-b-2 border-gray-300">
+                    <tr>
+                      {['Channel', 'Txns', 'Revenue', 'COGS', 'GP', 'ATV'].map((h) => (
+                        <th
+                          key={h}
+                          className="px-3 py-3 text-left text-xs font-bold text-gray-700 uppercase whitespace-nowrap"
+                        >
+                          {h}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-200">
+                    {(reportData.data as Record<string, unknown>[]).map((row, idx) => (
+                      <tr key={idx} className="hover:bg-cyan-50">
+                        <td className="px-3 py-2 text-xs font-medium">{String(row.channel ?? '')}</td>
+                        <td className="px-3 py-2 text-xs text-right">
+                          {Number(row.transactionCount ?? 0)}
+                        </td>
+                        <td className="px-3 py-2 text-xs text-right text-green-700 font-semibold">
+                          {formatCurrency(Number(row.revenue ?? 0))}
+                        </td>
+                        <td className="px-3 py-2 text-xs text-right">
+                          {formatCurrency(Number(row.cogs ?? 0))}
+                        </td>
+                        <td className="px-3 py-2 text-xs text-right">
+                          {formatCurrency(Number(row.grossProfit ?? 0))}
+                        </td>
+                        <td className="px-3 py-2 text-xs text-right">
+                          {formatCurrency(Number(row.averageTransactionValue ?? 0))}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         )}
 

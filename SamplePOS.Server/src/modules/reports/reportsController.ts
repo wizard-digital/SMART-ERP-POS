@@ -3320,6 +3320,95 @@ export const reportsController = {
   },
 
   /**
+   * Generate Sales by Department Report (P1 Report A)
+   * GET /api/reports/sales-by-department
+   */
+  async getSalesByDepartment(req: Request, res: Response, pool: Pool) {
+    const params = z
+      .object({
+        start_date: z.string().min(1),
+        end_date: z.string().min(1),
+        department_id: z.string().uuid().optional(),
+        category: z.string().optional(),
+        payment_method: z.string().optional(),
+        format: z.enum(['json', 'pdf', 'csv']).optional(),
+      })
+      .parse(req.query);
+
+    const report = await reportsService.generateSalesByDepartment(pool, {
+      startDate: params.start_date,
+      endDate: params.end_date,
+      departmentId: params.department_id,
+      category: params.category,
+      paymentMethod: params.payment_method,
+      format: params.format,
+      userId: req.user?.id,
+    });
+
+    res.json({ success: true, data: report });
+  },
+
+  /**
+   * Department × Category matrix (P1 Report B)
+   * GET /api/reports/department-category-matrix
+   */
+  async getDepartmentCategoryMatrix(req: Request, res: Response, pool: Pool) {
+    const params = z
+      .object({
+        start_date: z.string().min(1),
+        end_date: z.string().min(1),
+      })
+      .parse(req.query);
+
+    const report = await reportsService.generateDepartmentCategoryMatrix(pool, {
+      startDate: params.start_date,
+      endDate: params.end_date,
+      userId: req.user?.id,
+    });
+
+    res.json({ success: true, data: report });
+  },
+
+  /** P2 Report D — GET /api/reports/department-profitability */
+  async getDepartmentProfitability(req: Request, res: Response, pool: Pool) {
+    const params = z
+      .object({ start_date: z.string().min(1), end_date: z.string().min(1) })
+      .parse(req.query);
+    const report = await reportsService.generateDepartmentProfitability(pool, {
+      startDate: params.start_date,
+      endDate: params.end_date,
+      userId: req.user?.id,
+    });
+    res.json({ success: true, data: report });
+  },
+
+  /** P2 Report E — GET /api/reports/sales-by-kitchen-station */
+  async getSalesByKitchenStation(req: Request, res: Response, pool: Pool) {
+    const params = z
+      .object({ start_date: z.string().min(1), end_date: z.string().min(1) })
+      .parse(req.query);
+    const report = await reportsService.generateSalesByKitchenStation(pool, {
+      startDate: params.start_date,
+      endDate: params.end_date,
+      userId: req.user?.id,
+    });
+    res.json({ success: true, data: report });
+  },
+
+  /** P2 Report F — GET /api/reports/sales-by-service-channel */
+  async getSalesByServiceChannel(req: Request, res: Response, pool: Pool) {
+    const params = z
+      .object({ start_date: z.string().min(1), end_date: z.string().min(1) })
+      .parse(req.query);
+    const report = await reportsService.generateSalesByServiceChannel(pool, {
+      startDate: params.start_date,
+      endDate: params.end_date,
+      userId: req.user?.id,
+    });
+    res.json({ success: true, data: report });
+  },
+
+  /**
    * Generate Sales by Payment Method Report
    * GET /api/reports/sales-by-payment-method
    */
@@ -4711,6 +4800,34 @@ export const reportsController = {
           format: params.format,
         };
         return await reportsController.getSalesByCategory(modifiedReq, res, pool);
+
+      case 'SALES_BY_DEPARTMENT':
+        queryParams = {
+          start_date: params.startDate,
+          end_date: params.endDate,
+          category: params.category,
+          format: params.format,
+        };
+        return await reportsController.getSalesByDepartment(modifiedReq, res, pool);
+
+      case 'DEPARTMENT_CATEGORY_MATRIX':
+        queryParams = {
+          start_date: params.startDate,
+          end_date: params.endDate,
+        };
+        return await reportsController.getDepartmentCategoryMatrix(modifiedReq, res, pool);
+
+      case 'DEPARTMENT_PROFITABILITY':
+        queryParams = { start_date: params.startDate, end_date: params.endDate };
+        return await reportsController.getDepartmentProfitability(modifiedReq, res, pool);
+
+      case 'SALES_BY_KITCHEN_STATION':
+        queryParams = { start_date: params.startDate, end_date: params.endDate };
+        return await reportsController.getSalesByKitchenStation(modifiedReq, res, pool);
+
+      case 'SALES_BY_SERVICE_CHANNEL':
+        queryParams = { start_date: params.startDate, end_date: params.endDate };
+        return await reportsController.getSalesByServiceChannel(modifiedReq, res, pool);
 
       case 'SALES_BY_PAYMENT_METHOD':
         queryParams = {

@@ -106,6 +106,7 @@ export const createExpense = asyncHandler(async (req, res) => {
     expense_date: validated.expenseDate,
     category: validated.category,
     category_id: validated.categoryId,
+    sales_department_id: validated.salesDepartmentId ?? null,
     vendor: validated.vendor,
     employee_id: validated.employeeId ?? null,
     payment_method: validated.paymentMethod,
@@ -150,6 +151,8 @@ export const updateExpense = asyncHandler(async (req, res) => {
       expense_date: validated.expenseDate,
       category: validated.category,
       category_id: validated.categoryId,
+      sales_department_id:
+        validated.salesDepartmentId === undefined ? undefined : validated.salesDepartmentId,
       vendor: validated.vendor,
       employee_id: validated.employeeId === undefined ? undefined : validated.employeeId,
       payment_method: validated.paymentMethod,

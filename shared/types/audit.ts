@@ -33,6 +33,7 @@ export type EntityType =
   | 'ACTIVITY'
   | 'OPPORTUNITY_DOCUMENT'
   | 'DEPARTMENT'
+  | 'SALES_DEPARTMENT'
   | 'POSITION'
   | 'EMPLOYEE'
   | 'PAYROLL_PERIOD'

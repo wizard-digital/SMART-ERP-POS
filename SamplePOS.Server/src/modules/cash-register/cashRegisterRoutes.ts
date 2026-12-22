@@ -34,6 +34,7 @@ const UpdateRegisterSchema = z.object({
         .nullable()
         .transform((val) => val ?? undefined),
     isActive: z.boolean().optional(),
+    defaultSalesDepartmentId: z.string().uuid().nullable().optional(),
 });
 
 const OpenSessionSchema = z.object({

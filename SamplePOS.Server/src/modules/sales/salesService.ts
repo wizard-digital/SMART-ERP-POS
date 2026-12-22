@@ -93,6 +93,8 @@ import {
 } from '../../services/documentTaxService.js';
 import { loadCustomerTaxProfile } from '../../services/documentTaxRepository.js';
 import { logAction } from '../audit/auditService.js';
+import { salesDepartmentService } from '../sales-departments/salesDepartmentService.js';
+import type { SalesDepartmentAttributionSource } from '../../../../shared/domain/salesDepartmentAttributionSsot.js';
 import { DocumentTaxOverrideSchema, type DocumentTaxOverride } from '../../../../shared/zod/taxOverride.js';
 import { resolveSaleItemUom, type SaleItemUomSnapshot } from './saleItemBaseQuantity.js';
 import { reconcileSaleCostsToActualBatchDeduction } from '../../utils/cogsDriftGuard.js';
@@ -131,6 +133,20 @@ export interface SaleItemInput {
    * KOT already issued stock (RESTAURANT_KOT movements) and attribute COGS from that issue.
    */
   sourceOrderItemId?: string;
+  /** Authorized explicit Sales Department override (requires sales_departments.override). */
+  salesDepartmentId?: string | null;
+  kitchenStation?: string | null;
+  /**
+   * Offline/order preserved attribution — sync MUST NOT re-resolve from live defaults.
+   */
+  salesDepartmentPreserved?: {
+    salesDepartmentId?: string | null;
+    salesDepartmentCode?: string | null;
+    salesDepartmentName?: string | null;
+    attributionSource?: string | null;
+    productCategoryId?: string | null;
+    productCategoryName?: string | null;
+  } | null;
 }
 
 export interface PaymentLineInput {
@@ -1464,6 +1480,20 @@ export const salesService = {
         });
       }
 
+      // P2 Report F — snapshot order channel from restaurant/POS order when settling.
+      let orderChannel: string | null = null;
+      if (input.fromOrderId) {
+        try {
+          const ch = await client.query<{ order_channel: string | null }>(
+            `SELECT order_channel FROM pos_orders WHERE id = $1`,
+            [input.fromOrderId],
+          );
+          orderChannel = ch.rows[0]?.order_channel?.trim() || null;
+        } catch {
+          orderChannel = null;
+        }
+      }
+
       const saleData: CreateSaleData = {
         customerId: input.customerId || null,
         subtotal: input.subtotal
@@ -1499,6 +1529,7 @@ export const salesService = {
         taxOverrideReason: validatedTaxOverride?.reason ?? null,
         taxOverrideBy: validatedTaxOverride ? input.soldBy : null,
         giftReason: giftSale ? (input.giftReason || '').trim() : null,
+        orderChannel,
       };
 
       profiler.mark('line_prep');
@@ -1584,6 +1615,103 @@ export const salesService = {
       itemsWithCosts.forEach((item) => {
         item.saleId = sale.id;
       });
+
+      // Sales Department + category snapshots (immutable at finalize).
+      // Offline preserved stamps are never re-resolved from live product defaults.
+      try {
+        const hasExplicitDept = input.items.some((line) => !!line.salesDepartmentId);
+        if (hasExplicitDept) {
+          await assertUserPermission(pool, input.soldBy, 'sales_departments.override', {
+            message: 'Missing permission: sales_departments.override',
+            errorCode: 'ERR_PERMISSION_DENIED',
+          });
+        }
+        const attributions = await salesDepartmentService.resolveLinesForSale(
+          client,
+          input.items.map((line) => ({
+            productId: line.productId,
+            kitchenStation: line.kitchenStation ?? null,
+            explicitDepartmentId: line.salesDepartmentId ?? null,
+            preserved: line.salesDepartmentPreserved
+              ? {
+                  salesDepartmentId: line.salesDepartmentPreserved.salesDepartmentId,
+                  salesDepartmentCode: line.salesDepartmentPreserved.salesDepartmentCode,
+                  salesDepartmentName: line.salesDepartmentPreserved.salesDepartmentName,
+                  attributionSource: line.salesDepartmentPreserved
+                    .attributionSource as SalesDepartmentAttributionSource | null,
+                  productCategoryId: line.salesDepartmentPreserved.productCategoryId,
+                  productCategoryName: line.salesDepartmentPreserved.productCategoryName,
+                }
+              : null,
+          })),
+          { cashRegisterSessionId: input.cashRegisterSessionId ?? null }
+        );
+        for (let i = 0; i < itemsWithCosts.length; i++) {
+          const a = attributions[i];
+          if (!a) continue;
+          itemsWithCosts[i].salesDepartmentId = a.salesDepartmentId;
+          itemsWithCosts[i].salesDepartmentCode = a.salesDepartmentCode;
+          itemsWithCosts[i].salesDepartmentName = a.salesDepartmentName;
+          itemsWithCosts[i].salesDepartmentAttributionSource = a.attributionSource;
+          itemsWithCosts[i].productCategoryId = a.productCategoryId;
+          itemsWithCosts[i].productCategoryName = a.productCategoryName;
+        }
+      } catch (attrErr) {
+        // Missing schema (pre-migrate) must not break POS — only fail when mandatory policy throws.
+        const msg = attrErr instanceof Error ? attrErr.message : String(attrErr);
+        const code =
+          attrErr instanceof Error
+            ? (attrErr as Error & { code?: string }).code
+            : undefined;
+        if (code === 'ERR_SALES_DEPT_MANDATORY' || /mandatory/i.test(msg)) {
+          throw new BusinessError(msg, 'ERR_SALES_DEPT_MANDATORY', {
+            hint: 'Set product/category/register defaults, enable a fallback department, or turn off mandatory attribution in Settings → Sales Departments.',
+          });
+        }
+        if (/sales_departments|sales_department_|product_category_name/i.test(msg)) {
+          logger.warn('Sales department attribution skipped (schema not ready)', { error: msg });
+        } else {
+          throw attrErr;
+        }
+      }
+
+      // P2 Report E — kitchen station snapshot (input wins; else product routing). Never live-join later.
+      try {
+        const stampIds = [
+          ...new Set(
+            input.items
+              .map((l) => l.productId)
+              .filter((id): id is string => !!id && !id.startsWith('custom_')),
+          ),
+        ];
+        const stationByProduct = new Map<string, string | null>();
+        if (stampIds.length > 0) {
+          const st = await client.query<{ id: string; kitchen_station: string | null }>(
+            `SELECT id, kitchen_station FROM products WHERE id = ANY($1::uuid[])`,
+            [stampIds],
+          );
+          for (const row of st.rows) {
+            stationByProduct.set(row.id, row.kitchen_station);
+          }
+        }
+        for (let i = 0; i < itemsWithCosts.length; i++) {
+          const line = input.items[i];
+          const fromLine = line?.kitchenStation?.trim()
+            ? String(line.kitchenStation).trim().toUpperCase()
+            : null;
+          const fromProduct = line?.productId
+            ? stationByProduct.get(line.productId)?.trim().toUpperCase() || null
+            : null;
+          itemsWithCosts[i].kitchenStation = fromLine || fromProduct || null;
+        }
+      } catch (stationErr) {
+        const msg = stationErr instanceof Error ? stationErr.message : String(stationErr);
+        if (/kitchen_station/i.test(msg)) {
+          logger.warn('Kitchen station snapshot skipped (schema not ready)', { error: msg });
+        } else {
+          throw stationErr;
+        }
+      }
 
       // Create sale items
       const items = await salesRepository.addSaleItems(client, itemsWithCosts);

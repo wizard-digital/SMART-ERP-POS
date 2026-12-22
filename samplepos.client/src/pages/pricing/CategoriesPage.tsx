@@ -43,6 +43,7 @@ import {
   normalizeProductCategoryName,
   productCategoryNamesEqual,
 } from '../../../../shared/utils/productCategoryName';
+import SalesDepartmentSelect from '../../components/sales-departments/SalesDepartmentSelect';
 
 // ============================================================================
 // Component
@@ -100,7 +101,11 @@ export default function CategoriesPage() {
   // ── Modal State ──
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [editingCategory, setEditingCategory] = useState<ProductCategory | null>(null);
-  const [formData, setFormData] = useState<CreateProductCategoryInput>({ name: '', description: '' });
+  const [formData, setFormData] = useState<CreateProductCategoryInput>({
+    name: '',
+    description: '',
+    defaultSalesDepartmentId: null,
+  });
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
 
   // ── Merge State (Shopify/HubSpot-style checkbox + survivor) ──
@@ -202,14 +207,18 @@ export default function CategoriesPage() {
 
   // ── Form Handlers ──
   const openCreate = useCallback(() => {
-    setFormData({ name: '', description: '' });
+    setFormData({ name: '', description: '', defaultSalesDepartmentId: null });
     setFormErrors({});
     setShowCreateModal(true);
   }, []);
 
   const openEdit = useCallback((category: ProductCategory) => {
     setEditingCategory(category);
-    setFormData({ name: category.name, description: category.description ?? '' });
+    setFormData({
+      name: category.name,
+      description: category.description ?? '',
+      defaultSalesDepartmentId: category.defaultSalesDepartmentId ?? null,
+    });
     setFormErrors({});
   }, []);
 
@@ -253,6 +262,7 @@ export default function CategoriesPage() {
         const data: UpdateProductCategoryInput = {
           name: normalizedName,
           description: formData.description?.trim() || null,
+          defaultSalesDepartmentId: formData.defaultSalesDepartmentId ?? null,
         };
         await updateMutation.mutateAsync({ id: editingCategory.id, data });
         toast.success('Category updated');
@@ -261,7 +271,7 @@ export default function CategoriesPage() {
           name: normalizedName,
           description: formData.description?.trim() || undefined,
         });
-        toast.success('Category created');
+        toast.success('Category created — edit to set a Sales Department default if needed');
       }
       closeModal();
     } catch (err: unknown) {
@@ -552,6 +562,23 @@ export default function CategoriesPage() {
                   <p className="text-red-500 text-xs mt-1">{formErrors.description}</p>
                 )}
               </div>
+
+              {editingCategory && (
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Default Sales Department
+                  </label>
+                  <SalesDepartmentSelect
+                    value={formData.defaultSalesDepartmentId ?? null}
+                    onChange={(id) =>
+                      setFormData((f) => ({ ...f, defaultSalesDepartmentId: id }))
+                    }
+                  />
+                  <p className="text-xs text-gray-500 mt-1">
+                    Used when a product has no product-level Sales Department default.
+                  </p>
+                </div>
+              )}
             </div>
 
             <DialogFooter>

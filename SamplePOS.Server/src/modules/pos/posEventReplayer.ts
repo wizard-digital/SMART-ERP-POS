@@ -41,6 +41,13 @@ export interface ReplayEventLine {
     lineId?: string;
     kitchenSentAt?: string | null;
     lineNotes?: string | null;
+    /** Preserved offline Sales Department attribution (schema 667) */
+    salesDepartmentId?: string | null;
+    salesDepartmentCode?: string | null;
+    salesDepartmentName?: string | null;
+    salesDepartmentAttributionSource?: string | null;
+    productCategoryId?: string | null;
+    productCategoryName?: string | null;
 }
 
 export interface ReplayEventPayment {
@@ -566,6 +573,17 @@ export const posEventReplayer = {
                 uomId: line.uomId,
                 quantity: line.quantity,
                 unitPrice: line.unitPrice,
+                // Preserve offline attribution decision — never re-resolve from live defaults.
+                salesDepartmentPreserved: {
+                    salesDepartmentId: line.salesDepartmentId ?? null,
+                    salesDepartmentCode: line.salesDepartmentCode ?? null,
+                    salesDepartmentName: line.salesDepartmentName ?? null,
+                    attributionSource:
+                        line.salesDepartmentAttributionSource ??
+                        (line.salesDepartmentId ? 'EXPLICIT' : 'UNRESOLVED_OFFLINE'),
+                    productCategoryId: line.productCategoryId ?? null,
+                    productCategoryName: line.productCategoryName ?? null,
+                },
             })),
             subtotal: event.subtotal,
             discountAmount: event.discountAmount ?? 0,

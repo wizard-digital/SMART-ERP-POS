@@ -58,7 +58,28 @@ export function useRegisters() {
             const response = await api.get<{ success: boolean; data: CashRegister[] }>(
                 '/cash-registers'
             );
-            return response.data.data;
+            const registers = response.data.data;
+            // Offline attribution: keep active session register's department default warm.
+            try {
+                const { cacheRegisterDefaultSalesDepartmentId } = await import(
+                    '../lib/salesDepartmentOfflineCache'
+                );
+                const sessionRaw = localStorage.getItem(SESSION_CACHE_KEY);
+                const session = sessionRaw
+                    ? (JSON.parse(sessionRaw) as { registerId?: string })
+                    : null;
+                const active = session?.registerId
+                    ? registers.find((r) => r.id === session.registerId)
+                    : registers.find((r) => r.currentSessionId);
+                if (active) {
+                    cacheRegisterDefaultSalesDepartmentId(
+                        active.defaultSalesDepartmentId ?? null,
+                    );
+                }
+            } catch {
+                // non-fatal
+            }
+            return registers;
         },
     });
 }
@@ -90,7 +111,16 @@ export function useUpdateRegister() {
     const queryClient = useQueryClient();
 
     return useMutation({
-        mutationFn: async ({ id, ...data }: { id: string; name?: string; location?: string | null; isActive?: boolean }) => {
+        mutationFn: async ({
+            id,
+            ...data
+        }: {
+            id: string;
+            name?: string;
+            location?: string | null;
+            isActive?: boolean;
+            defaultSalesDepartmentId?: string | null;
+        }) => {
             const response = await api.put<{ success: boolean; data: CashRegister }>(
                 `/cash-registers/${id}`,
                 data

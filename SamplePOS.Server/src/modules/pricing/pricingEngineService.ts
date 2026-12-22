@@ -18,7 +18,9 @@ import type { Pool, PoolClient } from 'pg';
 import Decimal from 'decimal.js';
 import NodeCache from 'node-cache';
 import { pool as globalPool } from '../../db/pool.js';
+import { UnitOfWork } from '../../db/unitOfWork.js';
 import { Money } from '../../utils/money.js';
+import { assertSalesDepartmentAssignable } from '../sales-departments/salesDepartmentAssignment.js';
 import {
     ConflictError,
     NotFoundError,
@@ -743,7 +745,15 @@ export async function updateCategory(
         }
     }
     try {
-        const row = await repo.updateCategory(pool, id, data);
+        const row = await UnitOfWork.runOrJoin(pool, async (client) => {
+            if (data.defaultSalesDepartmentId) {
+                const current = await repo.getCategoryById(client, id);
+                await assertSalesDepartmentAssignable(client, data.defaultSalesDepartmentId, {
+                    currentId: current?.default_sales_department_id ?? null,
+                });
+            }
+            return repo.updateCategory(client, id, data);
+        });
         if (!row) throw new NotFoundError(`Product category ${id}`);
         logger.info('Product category updated', { categoryId: id });
         return normaliseProductCategory(row);

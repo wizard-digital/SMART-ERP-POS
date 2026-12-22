@@ -38,6 +38,7 @@ export const UpdateProductCategorySchema = z.object({
     name: ProductCategoryNameSchema.optional(),
     description: z.string().max(1000).nullable().optional(),
     isActive: z.boolean().optional(),
+    defaultSalesDepartmentId: z.string().uuid().nullable().optional(),
 }).strict();
 
 export type ProductCategory = z.infer<typeof ProductCategorySchema>;

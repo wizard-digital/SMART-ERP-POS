@@ -39,6 +39,7 @@ export interface CashRegister {
   name: string;
   location: string | null;
   isActive: boolean;
+  defaultSalesDepartmentId?: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -120,6 +121,7 @@ export interface CashMovement {
 export interface CreateRegisterData {
   name: string;
   location?: string;
+  defaultSalesDepartmentId?: string | null;
 }
 
 export interface OpenSessionData {
@@ -244,6 +246,7 @@ export const cashRegisterRepository = {
         name,
         location,
         is_active as "isActive",
+        default_sales_department_id as "defaultSalesDepartmentId",
         created_at as "createdAt",
         updated_at as "updatedAt"
       FROM cash_registers
@@ -320,6 +323,7 @@ export const cashRegisterRepository = {
         name,
         location,
         is_active as "isActive",
+        default_sales_department_id as "defaultSalesDepartmentId",
         created_at as "createdAt",
         updated_at as "updatedAt"
       FROM cash_registers
@@ -370,6 +374,10 @@ export const cashRegisterRepository = {
       updates.push(`is_active = $${paramIndex++}`);
       values.push(data.isActive);
     }
+    if (data.defaultSalesDepartmentId !== undefined) {
+      updates.push(`default_sales_department_id = $${paramIndex++}`);
+      values.push(data.defaultSalesDepartmentId);
+    }
 
     if (updates.length === 0) return null;
 
@@ -385,6 +393,7 @@ export const cashRegisterRepository = {
         name,
         location,
         is_active as "isActive",
+        default_sales_department_id as "defaultSalesDepartmentId",
         created_at as "createdAt",
         updated_at as "updatedAt"
     `, values);

@@ -48,6 +48,23 @@ export interface RevenueByCategoryEntry {
   grossMarginPct: number;
 }
 
+/** Section 2b — Revenue by Sales Department (snapshotted attribution) */
+export interface RevenueByDepartmentEntry {
+  departmentId: string | null;
+  departmentCode: string | null;
+  departmentName: string;
+  attributionBucket: string;
+  transactionCount: number;
+  unitsSold: number;
+  grossRevenue: number;
+  refundAmount: number;
+  netRevenue: number;
+  totalCogs: number;
+  grossProfit: number;
+  grossMarginPct: number;
+  contributionPct: number;
+}
+
 // ---------------------------------------------------------------------------
 // Section 3 — Cost & Stock Impact
 // ---------------------------------------------------------------------------
@@ -190,6 +207,8 @@ export interface BusinessPerformanceReport {
   summary: BusinessSummary;
   moneyIn: MoneyInEntry[];
   revenueByCategory: RevenueByCategoryEntry[];
+  /** P1 Report C — department contribution (same sale_items SSOT as Section 2) */
+  revenueByDepartment: RevenueByDepartmentEntry[];
   costAndStock: CostAndStockEntry[];
   expensesByAccount: ExpenseByAccountEntry[];
   supplierPaymentsByAccount: SupplierPaymentByAccountEntry[];
@@ -295,6 +314,7 @@ export async function getBusinessPerformanceReport(
     const [
       moneyInRows,
       revRows,
+      deptRows,
       costRows,
       expRows,
       supplierPayRows,
@@ -310,6 +330,19 @@ export async function getBusinessPerformanceReport(
         endDate,
         paymentMethod: datedFilters.paymentMethod,
       }),
+      reportsRepository
+        .getSalesByDepartment(pool as Pool, {
+          startDate,
+          endDate,
+          paymentMethod: datedFilters.paymentMethod,
+        })
+        .catch((err) => {
+          // Pre-668 tenants / missing snapshot columns — do not fail Management P&L
+          logger.warn('revenueByDepartment skipped', {
+            error: err instanceof Error ? err.message : String(err),
+          });
+          return [];
+        }),
       repo.getCostAndStock(datedFilters, pool),
       datedFilters.includeExpenses !== false
         ? repo.getExpensesByAccount(datedFilters, pool)
@@ -346,6 +379,29 @@ export async function getBusinessPerformanceReport(
       totalCogs: r.totalCost,
       grossProfit: r.grossProfit,
       grossMarginPct: r.profitMargin,
+    }));
+
+    const deptNetTotal = deptRows.reduce(
+      (sum, r) => Money.toNumber(Money.add(sum, r.netRevenue)),
+      0,
+    );
+    const revenueByDepartment: RevenueByDepartmentEntry[] = deptRows.map((r) => ({
+      departmentId: r.departmentId,
+      departmentCode: r.departmentCode,
+      departmentName: r.departmentName,
+      attributionBucket: r.attributionBucket,
+      transactionCount: r.transactionCount,
+      unitsSold: r.totalQuantitySold,
+      grossRevenue: r.grossRevenue,
+      refundAmount: r.refundAmount,
+      netRevenue: r.netRevenue,
+      totalCogs: r.totalCost,
+      grossProfit: r.grossProfit,
+      grossMarginPct: r.profitMargin,
+      contributionPct:
+        deptNetTotal === 0
+          ? 0
+          : Money.toNumber(Money.multiply(Money.divide(r.netRevenue, deptNetTotal), 100)),
     }));
 
     // --- Normalize Section 3 ---
@@ -475,6 +531,7 @@ export async function getBusinessPerformanceReport(
       summary,
       moneyIn,
       revenueByCategory,
+      revenueByDepartment,
       costAndStock,
       expensesByAccount,
       supplierPaymentsByAccount,

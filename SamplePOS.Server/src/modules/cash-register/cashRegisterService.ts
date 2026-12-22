@@ -18,6 +18,7 @@
 import { pool as globalPool } from '../../db/pool.js';
 import { Pool, PoolClient } from 'pg';
 import { UnitOfWork } from '../../db/unitOfWork.js';
+import { assertSalesDepartmentAssignable } from '../sales-departments/salesDepartmentAssignment.js';
 import {
     cashRegisterRepository,
     CashRegister,
@@ -207,7 +208,10 @@ export const cashRegisterService = {
         dbPool?: Pool
     ): Promise<CashRegister> {
         const pool = dbPool || globalPool;
-        const register = await cashRegisterRepository.createRegister(pool, data);
+        const register = await UnitOfWork.run(pool, async (client) => {
+            await assertSalesDepartmentAssignable(client, data.defaultSalesDepartmentId);
+            return cashRegisterRepository.createRegister(client, data);
+        });
 
         logger.info('Cash register created', {
             registerId: register.id,
@@ -238,7 +242,15 @@ export const cashRegisterService = {
                 );
             }
         }
-        const register = await cashRegisterRepository.updateRegister(pool, id, data);
+        const register = await UnitOfWork.run(pool, async (client) => {
+            if (data.defaultSalesDepartmentId) {
+                const current = await cashRegisterRepository.getRegisterById(client, id);
+                await assertSalesDepartmentAssignable(client, data.defaultSalesDepartmentId, {
+                    currentId: current?.defaultSalesDepartmentId ?? null,
+                });
+            }
+            return cashRegisterRepository.updateRegister(client, id, data);
+        });
 
         if (register) {
             logger.info('Cash register updated', {

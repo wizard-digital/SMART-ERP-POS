@@ -3817,6 +3817,17 @@ export default function POSPage() {
           userMessage += `• Change to Credit sale if customer has credit terms`;
         } else if (errorCode === 'ERR_SALE_002' || errorCode === 'ERR_SALE_003') {
           userMessage += `👤 Customer Required\n\n${errorMsg}\n\n💡 What you can do:\n• Select a customer before completing the sale\n• Search for an existing customer or create a new one`;
+        } else if (errorCode === 'ERR_SALES_DEPT_MANDATORY') {
+          const hint =
+            details && typeof details === 'object' && 'hint' in details
+              ? String((details as { hint?: string }).hint || '')
+              : '';
+          userMessage += `🏢 Sales Department Required\n\n${errorMsg}\n`;
+          if (hint) userMessage += `\n${hint}\n`;
+          userMessage += `\n💡 What you can do:\n`;
+          userMessage += `• Assign a default Sales Department on the product or category\n`;
+          userMessage += `• Set a register or fallback department in Settings → Sales Departments\n`;
+          userMessage += `• Or ask a manager to turn off “Require department attribution”`;
         } else if (errorCode === 'ERR_PAYMENT_002') {
           userMessage += `💰 Invalid Payment Amount\n\n${errorMsg}\n\n💡 Enter a valid positive payment amount.`;
         } else if (errorCode === 'ERR_PAYMENT_003') {

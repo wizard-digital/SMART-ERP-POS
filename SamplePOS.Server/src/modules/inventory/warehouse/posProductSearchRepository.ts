@@ -22,6 +22,14 @@ function productSelectColumns(): string {
       p.barcode,
       p.generic_name,
       p.category,
+      p.category_id,
+      p.kitchen_station,
+      p.default_sales_department_id,
+      (
+        SELECT pc.default_sales_department_id
+        FROM product_categories pc
+        WHERE pc.id = p.category_id
+      ) AS category_default_sales_department_id,
       p.product_type,
       p.is_taxable,
       p.tax_rate,

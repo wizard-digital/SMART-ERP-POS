@@ -25,6 +25,7 @@ import { formatCurrency } from '../../utils/currency';
 import { Loader2, Receipt, FileText } from 'lucide-react';
 import { toast } from 'sonner';
 import { getStructuredErrorMessage } from '../../utils/errorHandler';
+import SalesDepartmentSelect from '../sales-departments/SalesDepartmentSelect';
 
 interface CreateExpenseFormProps {
   onSuccess?: (expense: Expense) => void;
@@ -54,6 +55,7 @@ export const CreateExpenseForm: React.FC<CreateExpenseFormProps> = ({ onSuccess,
       // Always create unpaid — pay after approval via Mark as paid (create API ignores PAID today)
       paymentStatus: 'UNPAID',
       paymentAccountId: null,
+      salesDepartmentId: null,
     },
     mode: 'onChange',
   });
@@ -208,6 +210,28 @@ export const CreateExpenseForm: React.FC<CreateExpenseFormProps> = ({ onSuccess,
                   {...register('vendor')}
                   className="h-9"
                 />
+              </div>
+
+              {/* Sales Department (Report D — optional; blank stays Unallocated) */}
+              <div className="md:col-span-2">
+                <Label className="text-sm font-medium">Sales Department (optional)</Label>
+                <Controller
+                  name="salesDepartmentId"
+                  control={control}
+                  render={({ field }) => (
+                    <SalesDepartmentSelect
+                      value={field.value ?? null}
+                      onChange={(id) => field.onChange(id)}
+                      allowEmpty
+                      emptyLabel="Unallocated (no Sales Department)"
+                      className="w-full border border-gray-300 rounded-md px-3 h-9 text-sm"
+                    />
+                  )}
+                />
+                <p className="text-[11px] text-gray-500 mt-0.5">
+                  Direct attribution for Department Profitability. Leave empty to keep the expense
+                  unallocated — never auto-allocated.
+                </p>
               </div>
 
               {/* Employee (audit) */}

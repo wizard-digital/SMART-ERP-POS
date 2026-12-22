@@ -71,6 +71,17 @@ export function auditContextMiddleware(req: Request, res: Response, next: NextFu
 }
 
 /**
+ * auditContextMiddleware runs app-wide before route-level authenticate, so the
+ * context it builds has no user. Call this wherever req.user is assigned.
+ */
+export function bindAuditUser(req: Request): void {
+  if (!req.auditContext || !req.user) return;
+  req.auditContext.userId = req.user.id;
+  req.auditContext.userName = req.user.fullName || req.user.email || undefined;
+  req.auditContext.userRole = req.user.role;
+}
+
+/**
  * Helper function to get audit context from request
  * Use this in controllers/services instead of accessing req.auditContext directly
  */

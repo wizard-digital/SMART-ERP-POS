@@ -36,6 +36,8 @@ import {
 import { decrementLocalStock, getCachedCatalog, restoreLocalStock } from '../services/offlineCatalogService';
 import { getCachedRestaurantMenu, getCachedRestaurantStations, paintRestaurantTableFreeOffline } from './restaurantOfflineCache';
 import { publishLanKdsBoardChanged } from './restaurantLanKds';
+import { resolveOfflineSaleLineAttribution } from './resolveOfflineSaleLineAttribution';
+import type { SalesDepartmentAttributionSource } from '@shared/domain/salesDepartmentAttributionSsot';
 
 /** Resolve product type for offline stock rules (menu/catalog beat a stale line stamp). */
 export function resolveOfflineProductType(
@@ -909,7 +911,33 @@ export function payRestaurantCheckOffline(
     key: generateEventKey(),
     orderId: order.orderId,
     offlineId,
-    lines: order.lines,
+    // Stamp at local finalize from offline dept caches (preserve if already stamped).
+    lines: order.lines.map((line) => {
+      const stamp = resolveOfflineSaleLineAttribution({
+        productId: line.productId,
+        kitchenStation: undefined,
+        preserved: line.salesDepartmentAttributionSource
+          ? {
+              salesDepartmentId: line.salesDepartmentId,
+              salesDepartmentCode: line.salesDepartmentCode,
+              salesDepartmentName: line.salesDepartmentName,
+              attributionSource:
+                line.salesDepartmentAttributionSource as SalesDepartmentAttributionSource,
+              productCategoryId: line.productCategoryId,
+              productCategoryName: line.productCategoryName,
+            }
+          : null,
+      });
+      return {
+        ...line,
+        salesDepartmentId: stamp.salesDepartmentId,
+        salesDepartmentCode: stamp.salesDepartmentCode,
+        salesDepartmentName: stamp.salesDepartmentName,
+        salesDepartmentAttributionSource: stamp.salesDepartmentAttributionSource,
+        productCategoryId: stamp.productCategoryId,
+        productCategoryName: stamp.productCategoryName,
+      };
+    }),
     payments,
     subtotal: totals.subtotal,
     discountAmount: 0,

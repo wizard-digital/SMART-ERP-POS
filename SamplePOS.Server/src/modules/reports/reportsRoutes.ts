@@ -257,6 +257,39 @@ export function createReportsRouter(pool: Pool) {
     asyncHandler(async (req, res) => reportsController.getSalesByCategory(req, res, p(req)))
   );
   router.get(
+    '/sales-by-department',
+    requirePermission('reports.read'),
+    asyncHandler(async (req, res) => reportsController.getSalesByDepartment(req, res, p(req)))
+  );
+  router.get(
+    '/department-category-matrix',
+    requirePermission('reports.read'),
+    asyncHandler(async (req, res) =>
+      reportsController.getDepartmentCategoryMatrix(req, res, p(req))
+    )
+  );
+  router.get(
+    '/department-profitability',
+    requirePermission('reports.read'),
+    asyncHandler(async (req, res) =>
+      reportsController.getDepartmentProfitability(req, res, p(req))
+    )
+  );
+  router.get(
+    '/sales-by-kitchen-station',
+    requirePermission('reports.read'),
+    asyncHandler(async (req, res) =>
+      reportsController.getSalesByKitchenStation(req, res, p(req))
+    )
+  );
+  router.get(
+    '/sales-by-service-channel',
+    requirePermission('reports.read'),
+    asyncHandler(async (req, res) =>
+      reportsController.getSalesByServiceChannel(req, res, p(req))
+    )
+  );
+  router.get(
     '/sales-by-payment-method',
     requirePermission('reports.read'),
     asyncHandler(async (req, res) => reportsController.getSalesByPaymentMethod(req, res, p(req)))

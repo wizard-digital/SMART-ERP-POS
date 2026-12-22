@@ -1867,6 +1867,7 @@ export const api = {
       printerName?: string | null;
       sortOrder?: number;
       isDefault?: boolean;
+      defaultSalesDepartmentId?: string | null;
     }) => apiClient.post<ApiResponse>('restaurant/stations', data),
     updateStation: (
       id: string,
@@ -1877,6 +1878,7 @@ export const api = {
         sortOrder: number;
         isActive: boolean;
         isDefault: boolean;
+        defaultSalesDepartmentId: string | null;
       }>,
     ) => apiClient.patch<ApiResponse>(`restaurant/stations/${id}`, data),
     listRecipes: () => apiClient.get<ApiResponse>('restaurant/recipes'),

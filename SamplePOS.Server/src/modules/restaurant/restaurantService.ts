@@ -67,6 +67,7 @@ import { posProductSearchService } from '../inventory/warehouse/posProductSearch
 import { printJobsService } from '../print-jobs/printJobsService.js';
 import type { PrintJobRecord } from '../print-jobs/printJobTypes.js';
 import { systemSettingsService } from '../system-settings/systemSettingsService.js';
+import { assertSalesDepartmentAssignable } from '../sales-departments/salesDepartmentAssignment.js';
 import {
   issueStockOnRestaurantKot,
   restoreStockOnRestaurantKotVoid,
@@ -1837,13 +1838,17 @@ export const restaurantService = {
       printerName?: string | null;
       sortOrder?: number;
       isDefault?: boolean;
+      defaultSalesDepartmentId?: string | null;
     },
   ): Promise<RestaurantStationRecord> {
     await assertRestaurantEnabled(pool);
     if (!data.code?.trim() || !data.name?.trim()) {
       throw new ValidationError('Station code and name are required');
     }
-    return restaurantRepository.createStation(pool, data);
+    return UnitOfWork.run(pool, async (client: PoolClient) => {
+      await assertSalesDepartmentAssignable(client, data.defaultSalesDepartmentId);
+      return restaurantRepository.createStation(client, data);
+    });
   },
 
   async updateStation(
@@ -1856,10 +1861,21 @@ export const restaurantService = {
       sortOrder: number;
       isActive: boolean;
       isDefault: boolean;
+      defaultSalesDepartmentId: string | null;
     }>,
   ): Promise<RestaurantStationRecord> {
     await assertRestaurantEnabled(pool);
-    const updated = await restaurantRepository.updateStation(pool, id, data);
+    const updated = await UnitOfWork.run(pool, async (client: PoolClient) => {
+      if (data.defaultSalesDepartmentId) {
+        const current = (await restaurantRepository.listStations(client, true)).find(
+          (s) => s.id === id
+        );
+        await assertSalesDepartmentAssignable(client, data.defaultSalesDepartmentId, {
+          currentId: current?.defaultSalesDepartmentId ?? null,
+        });
+      }
+      return restaurantRepository.updateStation(client, id, data);
+    });
     if (!updated) throw new NotFoundError('Kitchen station');
     return updated;
   },

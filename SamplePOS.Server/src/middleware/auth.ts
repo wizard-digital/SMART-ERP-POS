@@ -12,6 +12,7 @@ import { UserRole } from '../../../shared/types/user.js';
 import { pool } from '../db/pool.js';
 import logger from '../utils/logger.js';
 import { loadAuthorizationContext } from '../rbac/middleware.js';
+import { bindAuditUser } from './auditContext.js';
 
 // JWT Payload interface — must match the shape produced by generateToken()
 interface JwtPayload {
@@ -110,6 +111,7 @@ export async function authenticate(req: Request, res: Response, next: NextFuncti
       tenantId: payload.tenantId,
       tenantSlug: payload.tenantSlug,
     };
+    bindAuditUser(req);
 
     // Load RBAC authorization context (permissions + AuthorizationService) for every authenticated request
     await loadAuthorizationContext(req, res, next);
@@ -177,6 +179,7 @@ export function optionalAuth(req: Request, res: Response, next: NextFunction): v
         tenantId: decoded.tenantId,
         tenantSlug: decoded.tenantSlug,
       };
+      bindAuditUser(req);
     } catch (error) {
       // Token invalid/expired, but we don't fail - just continue without user
       logger.debug('Optional auth failed, continuing without user', { error });

@@ -194,6 +194,8 @@ export interface CreateSaleData {
   giftReason?: string | null;
   /** FOC remainder (full total for a pure gift). Billed revenue = totalAmount - giftAmount. */
   giftAmount?: number | null;
+  /** P2 Report F — service channel snapshot at finalize */
+  orderChannel?: string | null;
 }
 
 export interface CreateSaleItemData {
@@ -217,6 +219,15 @@ export interface CreateSaleItemData {
   taxRate?: number;
   isTaxable?: boolean;
   taxDetermination?: string | null;
+  /** Immutable Sales Department + category snapshots (schema 667) */
+  salesDepartmentId?: string | null;
+  salesDepartmentCode?: string | null;
+  salesDepartmentName?: string | null;
+  salesDepartmentAttributionSource?: string | null;
+  productCategoryId?: string | null;
+  productCategoryName?: string | null;
+  /** P2 Report E — kitchen/prep station snapshot (not Sales Department) */
+  kitchenStation?: string | null;
 }
 
 export const salesRepository = {
@@ -285,10 +296,10 @@ export const salesRepository = {
         payment_method, amount_paid, change_amount, cashier_id, quote_id,
         idempotency_key, offline_id, cash_register_session_id,
         tax_override_mode, tax_override_rate, tax_override_reason, tax_override_by,
-        gift_reason, gift_amount
+        gift_reason, gift_amount, order_channel
       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
-                $19, $20, $21, $22, $23, $24)
-      RETURNING 
+                $19, $20, $21, $22, $23, $24, $25)
+      RETURNING
         id,
         sale_number as "saleNumber",
         customer_id as "customerId",
@@ -306,6 +317,7 @@ export const salesRepository = {
         cashier_id as "cashierId",
         quote_id as "quoteId",
         cash_register_session_id as "cashRegisterSessionId",
+        order_channel as "orderChannel",
         created_at as "createdAt"`,
             [
               saleNumber,
@@ -332,6 +344,7 @@ export const salesRepository = {
               data.taxOverrideBy || null,
               data.giftReason || null,
               new Decimal(data.giftAmount || 0).toFixed(2),
+              data.orderChannel?.trim() || null,
             ],
           );
           await pool.query('RELEASE SAVEPOINT sp_sale_number_insert');
@@ -431,10 +444,10 @@ export const salesRepository = {
     const placeholders: string[] = [];
 
     items.forEach((item, index) => {
-      const offset = index * 20; // 20 fields (Phase 6: tax_amount/rate/is_taxable/determination)
-      placeholders.push(
-        `($${offset + 1}, $${offset + 2}, $${offset + 3}, $${offset + 4}, $${offset + 5}, $${offset + 6}, $${offset + 7}, $${offset + 8}, $${offset + 9}, $${offset + 10}, $${offset + 11}, $${offset + 12}, $${offset + 13}, $${offset + 14}, $${offset + 15}, $${offset + 16}, $${offset + 17}, $${offset + 18}, $${offset + 19}, $${offset + 20})`
-      );
+      const fieldCount = 27; // +6 dept/category (667) + kitchen_station (669)
+      const offset = index * fieldCount;
+      const ph = Array.from({ length: fieldCount }, (_, n) => `$${offset + n + 1}`).join(', ');
+      placeholders.push(`(${ph})`);
 
       // Use provided profit if available (may include discount allocation),
       // otherwise calculate from lineTotal - (costPrice * quantity)
@@ -478,13 +491,22 @@ export const salesRepository = {
         Number(item.taxRate || 0),
         item.isTaxable === true || lineTaxAmount.greaterThan(0),
         item.taxDetermination || null,
+        item.salesDepartmentId ?? null,
+        item.salesDepartmentCode ?? null,
+        item.salesDepartmentName ?? null,
+        item.salesDepartmentAttributionSource ?? null,
+        item.productCategoryId ?? null,
+        item.productCategoryName ?? null,
+        item.kitchenStation?.trim() ? String(item.kitchenStation).trim().toUpperCase() : null,
       );
     });
 
     const result = await pool.query(
       `INSERT INTO sale_items (
         sale_id, product_id, product_name, item_type, quantity, unit_price, total_price, unit_cost, profit, uom_id, discount_amount, product_type, income_account_id, base_qty, base_uom_id, conversion_factor,
-        tax_amount, tax_rate, is_taxable, tax_determination
+        tax_amount, tax_rate, is_taxable, tax_determination,
+        sales_department_id, sales_department_code, sales_department_name, sales_department_attribution_source,
+        product_category_id, product_category_name, kitchen_station
       ) VALUES ${placeholders.join(', ')}
       RETURNING *`,
       values
