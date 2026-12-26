@@ -76,6 +76,17 @@ export const docIntCatalogueLookup = {
     return r.rows[0] ? mapRow(r.rows[0]) : null;
   },
 
+  async byExactName(db: Db, description: string): Promise<DocCatalogueCandidate[]> {
+    const r = await db.query(
+      `SELECT ${COLS} ${FROM_PRODUCTS}
+       WHERE COALESCE(p.is_active, TRUE) = TRUE
+         AND LOWER(regexp_replace(BTRIM(p.name), '\\s+', ' ', 'g')) = LOWER($1)
+       ORDER BY p.id`,
+      [description.trim().replace(/\s+/g, ' ')],
+    );
+    return r.rows.map(mapRow);
+  },
+
   async descriptionCandidates(
     db: Db,
     description: string,

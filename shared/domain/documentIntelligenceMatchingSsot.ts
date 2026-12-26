@@ -17,6 +17,7 @@ export const DOC_LINE_MATCH_STATUSES = [
   'MATCHED_SKU',
   'MATCHED_SUPPLIER_CODE',
   'MATCHED_MAPPING',
+  'MATCHED_DESCRIPTION',
   'MATCHED_MANUAL',
   'AMBIGUOUS',
   'UOM_INCOMPATIBLE',
@@ -284,6 +285,7 @@ export function isAutoResolvedLineMatch(status: DocLineMatchStatus): boolean {
     status === 'MATCHED_SKU' ||
     status === 'MATCHED_SUPPLIER_CODE' ||
     status === 'MATCHED_MAPPING' ||
+    status === 'MATCHED_DESCRIPTION' ||
     status === 'MATCHED_MANUAL'
   );
 }

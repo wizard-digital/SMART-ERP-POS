@@ -19,12 +19,14 @@ import {
   normalizeProposedLots,
   tallyCodeLooksLikeExpiryDate,
 } from '../../../../../shared/domain/documentIntelligenceLotSsot.js';
-import type {
-  DocIntelligenceClassification,
-  DocIntelligenceExtractedLine,
-  DocIntelligenceProposedLot,
+import {
+  docIntLineAmountReconciles,
+  type DocIntelligenceClassification,
+  type DocIntelligenceExtractedLine,
+  type DocIntelligenceProposedLot,
 } from '../../../../../shared/domain/documentIntelligenceSsot.js';
 import { extractPhotoInvoiceLines } from './photoInvoiceParsers.js';
+import { parseAppInvoice } from './appInvoicePdfParser.js';
 import {
   filterProductLines,
   isFinancialSummaryLabel,
@@ -140,6 +142,11 @@ const MONTHS: Record<string, string> = {
 const COMPANY_HINT =
   /\b(limited|ltd\.?|llc|plc|inc\.?|company|enterprises|traders|distributors|pharmacy|pharma|supplies|wholesale|gmbh|sarl|sa\b)\b/i;
 
+/** Leading words of a line up to and including its last company suffix ("ACME PHARMA LIMITED"). */
+/** An address or contact line (P.O. Box, phone-length number, e-mail): never a company name, even when OCR merged a name into it. */
+const ADDRESS_LINE = /\bp\.?\s*o\.?\s*box\b|\bbox\s*[-:.]?\s*\d{3,}|\d{6,}|@/i;
+const COMPANY_NAME_PREFIX = new RegExp(`^([A-Z][^\\n]*\\b(?:limited|ltd\\.?|llc|plc|inc\\.?|company|enterprises|traders|distributors|pharmacy|pharma|supplies|wholesale|gmbh|sarl))(?=\\s|$)`, 'i');
+
 const KNOWN_LABELS = new Set(
   [
     'invoice no',
@@ -194,32 +201,33 @@ export function parseMoney(raw: string): number | null {
   return Number.isFinite(n) && raw.replace(/[^0-9]/g, '').length > 0 ? n : null;
 }
 
+/** A calendar date as YYYY-MM-DD, or null; unreadable text ("11712027") is never passed on as a date. */
 export function normalizeDocDate(raw: string): string | null {
   const t = raw.trim();
+  const valid = (yyyy: string, mm: string, dd: string): string | null => {
+    const iso = `${yyyy.length === 2 ? `20${yyyy}` : yyyy}-${mm.padStart(2, '0')}-${dd.padStart(2, '0')}`;
+    const d = new Date(`${iso}T00:00:00Z`);
+    return /^\d{4}-\d{2}-\d{2}$/.test(iso) && !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === iso ? iso : null;
+  };
   const mon = t.match(/^(\d{1,2})[-/\s]([A-Za-z]{3,9})[-/\s](\d{2,4})$/);
   if (mon) {
-    const dd = mon[1].padStart(2, '0');
     const mm = MONTHS[mon[2].slice(0, 3).toLowerCase()];
-    if (!mm) return t;
-    let yyyy = mon[3];
-    if (yyyy.length === 2) yyyy = `20${yyyy}`;
-    return `${yyyy}-${mm}-${dd}`;
+    return mm ? valid(mon[3], mm, mon[1]) : null;
   }
   const iso = t.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (iso) return t;
+  if (iso) return valid(iso[1], iso[2], iso[3]);
   const dmy = t.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})$/);
-  if (dmy) {
-    const dd = dmy[1].padStart(2, '0');
-    const mm = dmy[2].padStart(2, '0');
-    let yyyy = dmy[3];
-    if (yyyy.length === 2) yyyy = `20${yyyy}`;
-    return `${yyyy}-${mm}-${dd}`;
-  }
-  return t || null;
+  if (dmy) return valid(dmy[3], dmy[2], dmy[1]);
+  return null;
 }
 
 function nonEmptyLines(text: string): string[] {
   return text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.length > 0);
+}
+
+/** Page carry lines ("Total c/f", "B/F", "Carried forward") sit inside a multi-page goods table. */
+export function isCarryForwardRow(row: string): boolean {
+  return /\b(?:[cb]\s*\/\s*f[wd]?|carried\s+(?:forward|over)|brought\s+forward)\b/i.test(row);
 }
 
 function isFormLabel(line: string): boolean {
@@ -294,6 +302,7 @@ export function extractExternalNumber(text: string): string | null {
     'po number',
     'purchase order no',
     'grn no',
+    'grn number',
     'document no',
     'doc no',
   ]);
@@ -378,7 +387,8 @@ export function extractSupplierReference(text: string): string | null {
 
 export function extractGoodsReceiptReference(text: string): string | null {
   const labeled = firstLabeledRef(text, ['goods receipt', 'grn no', 'goods receipt no', 'gr no']);
-  if (labeled) return labeled;
+  // "GOODS RECEIPT NOTE" is a title, not a reference: a reference carries a number.
+  if (labeled && /\d/.test(labeled)) return labeled;
   const m = text.match(/\b(GR-\d{4}-\d+)\b/i);
   return m?.[1] ? m[1].toUpperCase() : null;
 }
@@ -388,8 +398,13 @@ export function extractPaymentStatus(text: string): string | null {
   if (labeled && /^(unpaid|paid|partially_paid|partial|overdue)$/i.test(labeled.replace(/\s+/g, '_'))) {
     return labeled.trim().toUpperCase().replace(/\s+/g, '_');
   }
-  const m = text.match(/\b(PARTIALLY_PAID|UNPAID|PAID|OVERDUE)\b/i);
-  return m?.[1] ? m[1].toUpperCase() : null;
+  for (const m of text.matchAll(/\b(PARTIALLY_PAID|UNPAID|PAID|OVERDUE)\b/gi)) {
+    // "Paid  UGX 0.00" / "Amount Paid: 0" is an amount label, not a status.
+    const after = text.slice(m.index! + m[0].length, m.index! + m[0].length + 40);
+    if (/^\s*:?\s*(?:[A-Z]{3}\s*)?-?\d[\d,]*(?:\.\d+)?/i.test(after)) continue;
+    return m[1].toUpperCase();
+  }
+  return null;
 }
 
 export function extractSupplierName(text: string): string | null {
@@ -403,6 +418,12 @@ export function extractSupplierName(text: string): string | null {
       if (next && COMPANY_HINT.test(next) && next.length <= 90) {
         return next.replace(/\s+/g, ' ').trim();
       }
+    }
+    // Two-column OCR merges the label with the right column ("SUPPLIER  Status PARTIALLY PAID");
+    // the name line below is merged the same way, so only its leading company name is taken.
+    if (/^supplier\s+\S/i.test(lines[i]) && !/^supplier\s*(?:'s\s*)?(?:ref|reference|invoice|no|number|code|id|name)\b|^supplier\s*:/i.test(lines[i])) {
+      const name = lines[i + 1]?.match(COMPANY_NAME_PREFIX)?.[1];
+      if (name && name.length >= 5) return name.replace(/\s+/g, ' ').trim();
     }
     const tinCo = lines[i].match(/^tin\s*:\s*[\d\s]+(.+)$/i);
     if (tinCo?.[1] && COMPANY_HINT.test(tinCo[1])) {
@@ -421,6 +442,7 @@ export function extractSupplierName(text: string): string | null {
     if (!afterTitle && i > 12) continue;
     if (/^e-?mail\b|^tel\b|^phone\b|^vat\b|^tin\b|^website\b/i.test(line)) continue;
     if (isFormLabel(line) || /^supplier$/i.test(line)) continue;
+    if (ADDRESS_LINE.test(line)) continue;
     if (COMPANY_HINT.test(line) && line.length >= 5 && line.length <= 90) {
       return line.replace(/\s+/g, ' ').trim();
     }
@@ -504,17 +526,17 @@ export function extractLabeledMoney(text: string, labels: string[]): number | nu
 
 export function extractGrandTotal(text: string): number | null {
   const lines = nonEmptyLines(text);
+  // A goods receipt note's total is its "Received value".
+  const label = String.raw`(?:(?:grand\s+|invoice\s+)?total|received\s+value)`;
   for (let i = lines.length - 1; i >= 0; i--) {
-    const same = lines[i].match(
-      /^(?:grand\s+|invoice\s+)?total\s+(?:[A-Z]{3}\s+)?([\d,]+(?:\.\d{1,2})?)\s*$/i,
-    );
+    const same = lines[i].match(new RegExp(String.raw`^${label}\s+(?:[A-Z]{3}\s+)?([\d,]+(?:\.\d{1,2})?)\s*$`, 'i'));
     if (same) return parseMoney(same[1]);
     // Glued pdf-parse: TotalUGX 129,000.00
     const glued = lines[i].match(
-      /^(?:grand\s+|invoice\s+)?total(?:UGX|USD|EUR|GBP|KES|TZS|RWF|ZAR|Shs)?\s*([\d,]+(?:\.\d{1,2})?)\s*$/i,
+      new RegExp(String.raw`^${label}(?:UGX|USD|EUR|GBP|KES|TZS|RWF|ZAR|Shs)?\s*([\d,]+(?:\.\d{1,2})?)\s*$`, 'i'),
     );
     if (glued) return parseMoney(glued[1]);
-    if (/^(?:grand\s+|invoice\s+)?total$/i.test(lines[i])) {
+    if (new RegExp(String.raw`^${label}$`, 'i').test(lines[i])) {
       const n = parseMoney(lines[i + 1] || '');
       if (n != null) return n;
     }
@@ -634,8 +656,10 @@ function extractFragmentedTallyLines(text: string): DocIntelligenceExtractedLine
       inTable = true;
       continue;
     }
+    if (isCarryForwardRow(row)) continue;
     if (isFinancialSummaryLabel(row)) {
-      if (out.length > 0) break;
+      // A page sub-total pauses the table; the next page's header resumes it.
+      inTable = false;
       continue;
     }
     if (/^(?:grand\s+|invoice\s+)?total$/i.test(row) || /^(?:grand\s+|invoice\s+)?total\s+[\d,]/i.test(row)) {
@@ -693,17 +717,26 @@ function extractNativeErpInvoiceLines(text: string): DocIntelligenceExtractedLin
   const rows = nonEmptyLines(text);
   const compact: DocIntelligenceExtractedLine[] = [];
   let inTable = false;
+  let paused = false;
   for (const row of rows) {
     if (/line\s*items|#\s*product\/service|product\/service\s+qty/i.test(row)) {
       inTable = true;
+      paused = false;
       continue;
     }
     if (inTable && /^(qty|unit\s*cost|unit\s*price|#)$/i.test(row)) continue;
-    if (inTable && (isFinancialSummaryLabel(row) || /^(amount\s+in\s+words|payment\s+history|notes)\b/i.test(row))) {
-      break;
+    if (inTable && isCarryForwardRow(row)) continue;
+    if (
+      inTable &&
+      (isFinancialSummaryLabel(row) ||
+        /^(amount\s+in\s+words|payment\s+history|notes)\b/i.test(row) ||
+        (compact.length > 0 && /^(?:grand\s+|invoice\s+)?total\b/i.test(row)))
+    ) {
+      inTable = false;
+      paused = true;
+      continue;
     }
-    if (inTable && compact.length > 0 && /^(?:grand\s+|invoice\s+)?total\b/i.test(row)) break;
-    if (!inTable && !NATIVE_ERP_LINE.test(row)) continue;
+    if (!inTable && (paused || !NATIVE_ERP_LINE.test(row))) continue;
     inTable = true;
     const m = row.match(NATIVE_ERP_LINE);
     if (!m) continue;
@@ -731,8 +764,15 @@ function extractNativeErpInvoiceLines(text: string): DocIntelligenceExtractedLin
     }
     if (!table) continue;
     if (/^(qty|unit\s*cost|unit\s*price|#)$/i.test(row) || isTableColumnHeaderLabel(row)) continue;
-    if (isFinancialSummaryLabel(row) || /^(amount\s+in\s+words|payment\s+history|notes)\b/i.test(row)) break;
-    if (out.length > 0 && /^(?:grand\s+|invoice\s+)?total\b/i.test(row)) break;
+    if (isCarryForwardRow(row)) continue;
+    if (
+      isFinancialSummaryLabel(row) ||
+      /^(amount\s+in\s+words|payment\s+history|notes)\b/i.test(row) ||
+      (out.length > 0 && /^(?:grand\s+|invoice\s+)?total\b/i.test(row))
+    ) {
+      table = false;
+      continue;
+    }
     if (!/^\d{1,4}$/.test(row)) continue;
     const sl = Number(row);
     let j = i + 1;
@@ -745,8 +785,9 @@ function extractNativeErpInvoiceLines(text: string): DocIntelligenceExtractedLin
     const description = rows[j] || '';
     if (!description || /^\d{1,4}$/.test(description) || isMoneyLine(description)) continue;
     if (isFinancialSummaryLabel(description)) {
-      // Summary section reached (e.g. SubtotalUGX) — stop product table.
-      break;
+      // Summary section reached (e.g. SubtotalUGX) — pause until the next page header.
+      table = false;
+      continue;
     }
     j += 1;
     let qty: number | null = null;
@@ -777,11 +818,86 @@ function extractNativeErpInvoiceLines(text: string): DocIntelligenceExtractedLin
   return filterProductLines(out);
 }
 
+const GRN_COLUMNS = ['product', 'ordered', 'received', 'unit cost', 'line total', 'batch', 'expiry'];
+const GRN_QTY = /^\d+(?:\.\d+)?$/;
+const GRN_RECEIVED = /^(\d+(?:\.\d+)?)(?:\s+(\S.{0,30}))?$/;
+const GRN_EXPIRY = /^(?:\d{1,2}\/\d{1,2}\/\d{4}|—|-)$/;
+const GRN_SUMMARY = /^(?:ordered\s+qty|received\s+qty|received\s+value)\b/i;
+const GRN_PAGE_CHROME = /^goods\s+receipt\s+note\b.*\bpage\s+\d+\s+of\s+\d+$/i;
+
+/** Wrapped Batch cell: "BATCH-20261214" + "-013" is one value. */
+function joinWrappedCell(parts: string[]): string {
+  return parts.reduce((acc, p) => (!acc ? p : /[-/.]$/.test(acc) || /^[-/.]/.test(p) ? acc + p : `${acc} ${p}`), '');
+}
+
+/**
+ * Goods receipt note table (Product | Ordered | Received | Unit Cost | Line Total | Batch | Expiry),
+ * one cell per text row. Batch and expiry come from their own columns, never from nearby text.
+ */
+function extractGoodsReceiptNoteLines(text: string): DocIntelligenceExtractedLine[] {
+  const rows = nonEmptyLines(text);
+  const isHeaderAt = (i: number) => GRN_COLUMNS.every((c, k) => (rows[i + k] || '').toLowerCase() === c);
+  const out: DocIntelligenceExtractedLine[] = [];
+  let i = rows.findIndex((_, k) => isHeaderAt(k));
+  if (i < 0) return [];
+  i += GRN_COLUMNS.length;
+  while (i < rows.length && !GRN_SUMMARY.test(rows[i])) {
+    if (isHeaderAt(i)) {
+      i += GRN_COLUMNS.length;
+      continue;
+    }
+    // Ordered is the first bare number followed by Received and two amounts; product names may wrap.
+    let k = i + 1;
+    while (
+      k + 3 < rows.length &&
+      !GRN_SUMMARY.test(rows[k]) &&
+      !(GRN_QTY.test(rows[k]) && GRN_RECEIVED.test(rows[k + 1]) && isMoneyLine(rows[k + 2]) && isMoneyLine(rows[k + 3]))
+    ) {
+      k += 1;
+    }
+    if (k + 3 >= rows.length || GRN_SUMMARY.test(rows[k])) break;
+    // Page footer, page number and the repeated column header belong to no line.
+    let start = i;
+    for (let j = i; j < k; j++) {
+      if (GRN_PAGE_CHROME.test(rows[j])) start = j + 1;
+      else if (isHeaderAt(j)) start = j + GRN_COLUMNS.length;
+    }
+    // The Batch cell is at least one row ("—" when empty); Expiry follows it.
+    let e = k + 5;
+    while (e < rows.length && !GRN_EXPIRY.test(rows[e]) && !GRN_SUMMARY.test(rows[e])) e += 1;
+    if (e >= rows.length || GRN_SUMMARY.test(rows[e])) break;
+    const received = rows[k + 1].match(GRN_RECEIVED)!;
+    const batch = joinWrappedCell(rows.slice(k + 4, e));
+    out.push({
+      sourceLineNumber: out.length + 1,
+      description: rows.slice(start, k).join(' ').replace(/\s+/g, ' ').trim(),
+      quantity: parseMoney(received[1]),
+      uom: received[2]?.trim() || null,
+      unitPrice: parseMoney(rows[k + 2]),
+      lineTotal: parseMoney(rows[k + 3]),
+      raw: {
+        layout: 'goods-receipt-note',
+        source: rows.slice(start, e + 1).join(' | '),
+        orderedQuantity: parseMoney(rows[k]),
+        lotColumns: true,
+        rowBatch: /^[—-]?$/.test(batch) ? null : batch,
+        rowExpiry: /\d/.test(rows[e]) ? rows[e] : null,
+      },
+    });
+    i = e + 1;
+  }
+  return out;
+}
+
 function scoreExtractedLines(lines: DocIntelligenceExtractedLine[]): number {
   return scoreProductLineSet(lines);
 }
 
 export function extractTallyStyleLines(text: string): DocIntelligenceExtractedLine[] {
+  const appInvoice = parseAppInvoice(text);
+  if (appInvoice) return appInvoice.lines;
+  const grn = extractGoodsReceiptNoteLines(text);
+  if (grn.length) return grn;
   const candidates = [
     extractNativeErpInvoiceLines(text),
     extractCompactTallyLines(text),
@@ -802,21 +918,80 @@ export function extractTallyStyleLines(text: string): DocIntelligenceExtractedLi
   return best;
 }
 
+interface GenericColumns {
+  batch: boolean;
+  unit: boolean;
+  tax: boolean;
+}
+
+const NUMERIC_TOKEN = /^[\d,]+(?:\.\d+)?$/;
+const ROW_BATCH_TOKEN = /^(?=.*\d)[A-Za-z0-9][A-Za-z0-9\-\/.]{2,19}$/;
+
+const reconciles = (quantity: number, unitPrice: number, lineTotal: number) =>
+  docIntLineAmountReconciles({ quantity, unitPrice, lineTotal }) === true;
+
+/**
+ * Tail numbers of a row read by arithmetic, not position: qty × rate = amount. A VAT or discount
+ * column between rate and amount must not shift the rate into the quantity.
+ */
+function readGenericTail(nums: number[]): { qty: number; rate: number; amount: number; extra: number[] } | null {
+  if (nums.length < 3) return null;
+  const amount = nums[nums.length - 1];
+  for (let i = 0; i < nums.length - 2; i++) {
+    for (let j = i + 1; j < nums.length - 1; j++) {
+      if (nums[i] > 0 && reconciles(nums[i], nums[j], amount)) {
+        return { qty: nums[i], rate: nums[j], amount, extra: nums.slice(j + 1, -1) };
+      }
+    }
+  }
+  return null;
+}
+
+/** Batch / Unit columns printed between the item name and the quantity. */
+function splitGenericHead(description: string, cols: GenericColumns, uom: string | null) {
+  const words = description.split(' ');
+  let unit = uom;
+  let batch: string | null = null;
+  if (cols.unit && !unit && words.length > 1 && /^[A-Za-z]{2,12}$/.test(words[words.length - 1])) {
+    unit = words.pop()!;
+  }
+  if (cols.batch && words.length > 1 && ROW_BATCH_TOKEN.test(words[words.length - 1])) {
+    batch = words.pop()!;
+  }
+  return { description: words.join(' '), unit, batch };
+}
+
 /** Numbered / spaced rows: 1  Description  qty  uom  rate  amount */
 function extractGenericGoodsLines(text: string): DocIntelligenceExtractedLine[] {
   const lines = nonEmptyLines(text);
   const out: DocIntelligenceExtractedLine[] = [];
   let inTable = false;
+  let paused = false;
+  let cols: GenericColumns = { batch: false, unit: false, tax: false };
   const header =
     /description|item\s*name|particulars|product|qty|quantity|amount|rate|price/i;
 
   for (const row of lines) {
-    if (header.test(row) && /qty|quantity|amount|rate|price|uom/i.test(row)) {
+    const summaryRow =
+      isFinancialSummaryLabel(row) || /^(?:grand\s+|invoice\s+|sub\s*)?total\b|amount\s+in\s+words/i.test(row);
+    if (!summaryRow && header.test(row) && /qty|quantity|amount|rate|price|uom/i.test(row)) {
       inTable = true;
+      paused = false;
+      cols = {
+        batch: /\bbatch\b/i.test(row),
+        unit: /\bunit\b(?!\s*(?:price|cost|rate))/i.test(row),
+        tax: /\b(?:vat|tax|gst)\b/i.test(row),
+      };
       continue;
     }
-    if (inTable && (isFinancialSummaryLabel(row) || /^(?:grand\s+|invoice\s+)?total\b/i.test(row))) break;
-    if (!inTable && !/^\d{1,4}[\s.).-]/.test(row)) continue;
+    if (inTable && isCarryForwardRow(row)) continue;
+    if (inTable && (isFinancialSummaryLabel(row) || /^(?:grand\s+|invoice\s+)?total\b/i.test(row))) {
+      // Numbered terms after a total are not products; only a repeated header resumes.
+      inTable = false;
+      paused = true;
+      continue;
+    }
+    if (!inTable && (paused || !/^\d{1,4}[\s.).-]/.test(row))) continue;
     inTable = true;
     if (isDocumentTitleLine(row) || isFormLabel(row) || isFinancialSummaryLabel(row)) continue;
 
@@ -824,19 +999,40 @@ function extractGenericGoodsLines(text: string): DocIntelligenceExtractedLine[] 
       /^(\d{1,4})[.)]?\s+(.+?)\s+([\d,]+(?:\.\d+)?)\s+([A-Za-z]{1,12})?\s*([\d,]+(?:\.\d{2})?)?\s*([\d,]+(?:\.\d{2})?)?\s*$/,
     );
     if (numbered && numbered[2].length >= 3) {
-      const description = numbered[2].replace(/\s+/g, ' ').trim();
+      let description = numbered[2].replace(/\s+/g, ' ').trim();
       if (isFinancialSummaryLabel(description)) continue;
-      const qty = parseMoney(numbered[3]);
-      const maybeRate = numbered[5] ? parseMoney(numbered[5]) : null;
-      const maybeAmt = numbered[6] ? parseMoney(numbered[6]) : null;
+      let qty = parseMoney(numbered[3]);
+      let uom: string | null = numbered[4] || null;
+      let maybeRate = numbered[5] ? parseMoney(numbered[5]) : null;
+      let maybeAmt = numbered[6] ? parseMoney(numbered[6]) : null;
+      let taxAmount: number | null = null;
+      const consistent = qty != null && maybeRate != null && maybeAmt != null && reconciles(qty, maybeRate, maybeAmt);
+      if (!consistent && !uom) {
+        const words = description.split(' ');
+        const tail: number[] = [];
+        while (words.length > 1 && NUMERIC_TOKEN.test(words[words.length - 1])) tail.unshift(parseMoney(words.pop()!)!);
+        const nums = [...tail, ...[numbered[3], numbered[5], numbered[6]].filter(Boolean).map((t) => parseMoney(t!)!)];
+        const read = readGenericTail(nums);
+        if (read) {
+          description = words.join(' ');
+          qty = read.qty;
+          maybeRate = read.rate;
+          maybeAmt = read.amount;
+          if (cols.tax && read.extra.length === 1) taxAmount = read.extra[0];
+        }
+      }
+      const head = splitGenericHead(description, cols, uom);
+      description = head.description;
+      uom = head.unit;
       out.push({
         sourceLineNumber: Number(numbered[1]),
         description,
         quantity: qty,
-        uom: numbered[4] || null,
+        uom,
         unitPrice: maybeRate,
         lineTotal: maybeAmt,
-        raw: { layout: 'generic', source: row },
+        ...(taxAmount != null ? { taxAmount } : {}),
+        raw: { layout: 'generic', source: row, ...(head.batch ? { rowBatch: head.batch } : {}) },
       });
     }
   }
@@ -855,7 +1051,11 @@ function extractCompactTallyLines(text: string): DocIntelligenceExtractedLine[] 
       continue;
     }
     if (!inTable) continue;
-    if (isFinancialSummaryLabel(row) || /^(?:grand\s+|invoice\s+)?total\b/i.test(row)) break;
+    if (isCarryForwardRow(row)) continue;
+    if (isFinancialSummaryLabel(row) || /^(?:grand\s+|invoice\s+)?total\b/i.test(row)) {
+      inTable = false;
+      continue;
+    }
     if (/^continued/i.test(row)) continue;
     if (/^--\s*\d+\s+of\s+\d+/i.test(row)) {
       inTable = false;
@@ -922,12 +1122,82 @@ export interface ParsedPdfFields {
   parseWarnings: string[];
 }
 
+const LEGACY_REPORT_TITLE =
+  /^(?:Purchase Orders Summary|Goods Receipts \(Item-level\)|Supplier Order History - .+|Supplier Performance - .+|PO PO-\d{4}-\d+ - Items)$/;
+
+/**
+ * Title of a report this system exported (ReportPDFGenerator: "Generated: …" under the title,
+ * "Page n of m" and "Generated by <company>" in every footer; or the Oct-2025 purchasing
+ * exports: a fixed title over a "Generated:"/📅 line). Its rows are report rows, not goods.
+ */
+export function appExportedReportTitle(text: string): string | null {
+  const lines = text
+    .split('\n')
+    .map((l) => l.replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+  const head = lines.slice(0, 5);
+  const stamp = head.findIndex((l) => /^Generated:\s+\S/.test(l));
+  if (
+    stamp > 0 &&
+    lines.some((l) => /^Generated by \S/.test(l)) &&
+    lines.some((l) => /^Page \d+ of \d+$/.test(l))
+  ) {
+    return head.slice(0, stamp).find((l) => /report|summary|list|analysis|statement/i.test(l)) ?? head[stamp - 1]!;
+  }
+  const legacy = head.findIndex((l) => LEGACY_REPORT_TITLE.test(l));
+  if (legacy >= 0 && head.slice(legacy + 1, legacy + 3).some((l) => /^(?:Ø=ÜÅ|Generated:)\s/.test(l))) {
+    return head[legacy]!;
+  }
+  return null;
+}
+
+function appReportFields(title: string): ParsedPdfFields {
+  return {
+    documentTypeHint: 'OTHER',
+    classificationMeta: {
+      classification: 'OTHER',
+      confidence: 0.95,
+      scores: [],
+      reasons: [`report exported from this system: ${title}`],
+    },
+    externalDocumentNumber: null,
+    deliveryReference: null,
+    purchaseOrderReference: null,
+    documentDate: null,
+    dueDate: null,
+    originalDocumentDateText: null,
+    originalDueDateText: null,
+    documentDateAmbiguous: false,
+    dueDateAmbiguous: false,
+    supplierName: null,
+    customerName: null,
+    currency: null,
+    total: null,
+    amountPaid: null,
+    outstandingBalance: null,
+    paymentStatus: null,
+    supplierReference: null,
+    goodsReceiptReference: null,
+    taxId: null,
+    paymentTerms: null,
+    subtotal: null,
+    taxTotal: null,
+    lines: [],
+    parseWarnings: [
+      `"${title}" is a report exported from this system, not a supplier document. No products, supplier or totals are read from it.`,
+    ],
+  };
+}
+
 export function parseEmbeddedPdfFields(text: string, filename?: string | null): ParsedPdfFields {
-  const supplierName = extractSupplierName(text);
+  const report = appExportedReportTitle(text);
+  if (report) return appReportFields(report);
+  const appInvoice = parseAppInvoice(text);
+  const supplierName = appInvoice ? appInvoice.supplierName : extractSupplierName(text);
   // Financial summary / chrome never enter product matching.
-  let lines = filterProductLines(extractTallyStyleLines(text));
-  const total = extractGrandTotal(text);
-  const externalDocumentNumber = extractExternalNumber(text);
+  let lines = appInvoice ? appInvoice.lines : filterProductLines(extractTallyStyleLines(text));
+  const total = appInvoice ? appInvoice.total : extractGrandTotal(text);
+  const externalDocumentNumber = appInvoice ? appInvoice.externalDocumentNumber : extractExternalNumber(text);
   const deliveryReference = extractDeliveryReference(text);
   const purchaseOrderReference = extractPoReference(text);
   const hasLineAmounts = lines.some((l) => l.unitPrice != null || l.lineTotal != null);
@@ -942,21 +1212,23 @@ export function parseEmbeddedPdfFields(text: string, filename?: string | null): 
     hasDeliveryReference: Boolean(deliveryReference),
     hasPurchaseOrderReference: Boolean(purchaseOrderReference),
   });
-  const subtotal = extractLabeledMoney(text, ['subtotal', 'sub total', 'net amount']);
-  const taxTotal = extractLabeledMoney(text, ['vat', 'tax', 'tax total', 'vat amount']);
-  const amountPaid = extractLabeledMoney(text, ['amount paid', 'paid']);
-  const outstandingBalance = extractLabeledMoney(text, [
+  const subtotal = appInvoice ? appInvoice.subtotal : extractLabeledMoney(text, ['subtotal', 'sub total', 'net amount']);
+  const taxTotal = appInvoice ? appInvoice.taxTotal : extractLabeledMoney(text, ['vat', 'tax', 'tax total', 'vat amount']);
+  const amountPaid = appInvoice ? appInvoice.amountPaid : extractLabeledMoney(text, ['amount paid', 'paid']);
+  const outstandingBalance = appInvoice ? appInvoice.outstandingBalance : extractLabeledMoney(text, [
     'balance due',
     'outstanding',
     'outstanding balance',
     'balance',
   ]);
-  const invoiceDate = interpretHeaderDate(text, ['invoice date', 'dated', 'quote date', 'order date']);
-  const due = interpretHeaderDate(text, ['due date', 'payment due']);
+  const invoiceDate = appInvoice
+    ? appInvoice.documentDate
+    : interpretHeaderDate(text, ['invoice date', 'dated', 'quote date', 'order date', 'received date']);
+  const due = appInvoice ? appInvoice.dueDate : interpretHeaderDate(text, ['due date', 'payment due']);
   const supplierReference = extractSupplierReference(text);
   const goodsReceiptReference = extractGoodsReceiptReference(text);
-  const paymentStatus = extractPaymentStatus(text);
-  const parseWarnings: string[] = [];
+  const paymentStatus = appInvoice ? appInvoice.paymentStatus : extractPaymentStatus(text);
+  const parseWarnings: string[] = [...(appInvoice?.warnings ?? [])];
   const lineSum = lines.reduce((s, l) => s + (l.lineTotal ?? 0), 0);
   if (total != null && lines.length > 0 && lineSum > 0 && Math.abs(lineSum - total) > 1) {
     parseWarnings.push(
@@ -976,14 +1248,17 @@ export function parseEmbeddedPdfFields(text: string, filename?: string | null): 
   if (amountPaid != null && total != null && amountPaid === total) {
     parseWarnings.push('Amount paid equals invoice total — recorded as observed, not posted as a payment.');
   }
-  const loted = applyProposedLotsToLines(text, lines, {
-    asOfDate: new Date().toISOString().slice(0, 10),
-    preferDmy: true,
-  });
+  // The app's invoice table prints no batch or expiry cells; nearby codes are product identifiers.
+  const loted = appInvoice
+    ? { lines, warnings: [] as string[] }
+    : applyProposedLotsToLines(text, lines, {
+        asOfDate: new Date().toISOString().slice(0, 10),
+        preferDmy: true,
+      });
   // Keep supplierProductCode for catalogue matching.
   // If the Tally ": CODE" is an 8-digit calendar date (DDMMYYYY), treat it as document
   // expiry so track-expiry products auto-fill — never as a typed batch/SKU echo.
-  lines = attachTallyCodeExpiryLots(loted.lines);
+  lines = appInvoice ? loted.lines : attachTallyCodeExpiryLots(loted.lines);
   parseWarnings.push(...loted.warnings);
   return {
     documentTypeHint: classificationMeta.classification,
@@ -998,8 +1273,8 @@ export function parseEmbeddedPdfFields(text: string, filename?: string | null): 
     documentDateAmbiguous: invoiceDate.ambiguous,
     dueDateAmbiguous: due.ambiguous,
     supplierName,
-    customerName: extractCustomerName(text, supplierName),
-    currency: extractCurrency(text),
+    customerName: appInvoice ? appInvoice.customerName : extractCustomerName(text, supplierName),
+    currency: appInvoice ? appInvoice.currency : extractCurrency(text),
     total,
     amountPaid,
     outstandingBalance,

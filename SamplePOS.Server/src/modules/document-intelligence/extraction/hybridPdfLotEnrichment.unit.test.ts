@@ -38,6 +38,11 @@ describe('extractionNeedsLotHeal — durable stale protection', () => {
     expect(linesNeedLotEnrichment([withoutExp])).toBe(true);
   });
 
+  it('never re-associates lots of lines read by the geometry table pass', () => {
+    const geometryLine = { ...withoutExp, raw: { photoTable: { page: 2, status: 'review' } } };
+    expect(extractionNeedsLotHeal({ lines: [geometryLine] })).toBe(false);
+  });
+
   it('does not heal when COMPLETE and lines already have DAY expiry', () => {
     expect(
       extractionNeedsLotHeal({

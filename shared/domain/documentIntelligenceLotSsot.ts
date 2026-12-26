@@ -8,11 +8,15 @@ import {
   normalizeLotDate,
 } from '../inventory-lot/lotRules.js';
 import type { ProductLotPolicy } from '../inventory-lot/lotTypes.js';
-import type {
-  DocIntelligenceExtractedLine,
-  DocIntelligenceProposedLot,
-  DocLotFlag,
-  DocLotReviewStatus,
+import type { DocLineMatchResult } from './documentIntelligenceMatchingSsot.js';
+import { reconcileMatchingRowsToExtraction, unresolvedCollisionRow } from './documentIntelligenceSummarySsot.js';
+import {
+  isTerminalDocIntelligenceStatus,
+  type DocIntelligenceExtractedLine,
+  type DocIntelligenceProposedLot,
+  type DocIntelligenceStatus,
+  type DocLotFlag,
+  type DocLotReviewStatus,
 } from './documentIntelligenceSsot.js';
 
 const MONTHS: Record<string, string> = {
@@ -479,11 +483,23 @@ function mergeSameLot(a: DocIntelligenceProposedLot, b: DocIntelligenceProposedL
 }
 
 function completeLot(lot: Partial<DocIntelligenceProposedLot>): DocIntelligenceProposedLot {
-  return emptyProposedLot({
+  const out = emptyProposedLot({
     ...lot,
     batchNumber: cleanText(lot.batchNumber) ? cleanText(lot.batchNumber) : null,
     flags: [...(lot.flags ?? [])],
   });
+  // ISO day text is never ambiguous; that flag on it is left over from an operator's edit.
+  if (out.flags.includes('AMBIGUOUS_DATE') && /^\d{4}-\d{2}-\d{2}$/.test(cleanText(out.originalExpiryText))) {
+    out.flags = out.flags.filter((f) => f !== 'AMBIGUOUS_DATE');
+    if (
+      out.reviewStatus === 'NEEDS_CONFIRMATION' &&
+      out.expiryPrecision !== 'MONTH' &&
+      !out.flags.some((f) => CONFIRMATION_FLAGS.includes(f))
+    ) {
+      out.reviewStatus = 'CONFIRMED';
+    }
+  }
+  return out;
 }
 
 export interface ProposedLotQuantityAllocation {
@@ -824,31 +840,168 @@ export function uniqueSourceLineNumbers<T extends { sourceLineNumber: number }>(
   };
 }
 
+const NUMERIC_DATE = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})$/;
+
+/**
+ * The day/month order a document proves by itself: a printed date that reads only one way
+ * (31/07/2029 is DMY, 07/31/2029 is MDY). Dates proving both orders prove nothing.
+ */
+export function documentDateOrder(
+  texts: Iterable<string | null | undefined>,
+): { order: 'DMY' | 'MDY'; evidence: string } | null {
+  let found: { order: 'DMY' | 'MDY'; evidence: string } | null = null;
+  for (const text of texts) {
+    const m = cleanText(text).match(NUMERIC_DATE);
+    if (!m) continue;
+    const a = Number(m[1]);
+    const b = Number(m[2]);
+    const order = a > 12 && b >= 1 && b <= 12 ? 'DMY' : b > 12 && a >= 1 && a <= 12 ? 'MDY' : null;
+    if (!order) continue;
+    if (found && found.order !== order) return null;
+    found ??= { order, evidence: cleanText(text) };
+  }
+  return found;
+}
+
+function dateInOrder(text: string | null | undefined, order: 'DMY' | 'MDY'): string | null {
+  const m = cleanText(text).match(NUMERIC_DATE);
+  if (!m) return null;
+  const [day, month] = order === 'DMY' ? [Number(m[1]), Number(m[2])] : [Number(m[2]), Number(m[1])];
+  const year = m[3]!.length === 2 ? `20${m[3]}` : m[3]!;
+  if (year.length !== 4) return null;
+  const iso = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  const dt = new Date(`${iso}T00:00:00Z`);
+  return !Number.isNaN(dt.getTime()) && dt.toISOString().slice(0, 10) === iso ? iso : null;
+}
+
+function lotInDocumentDateOrder(
+  lot: DocIntelligenceProposedLot,
+  order: 'DMY' | 'MDY',
+  asOfDate: string,
+): DocIntelligenceProposedLot {
+  // An operator's confirmed lot is theirs; only machine readings are settled here.
+  if (lot.reviewStatus === 'CONFIRMED' || lot.reviewStatus === 'UNREADABLE') return lot;
+  const expiry = lot.flags.includes('AMBIGUOUS_DATE') ? dateInOrder(lot.originalExpiryText, order) : null;
+  const mfg =
+    !lot.manufacturingDate && interpretLotDate(lot.originalMfgText)?.ambiguous
+      ? dateInOrder(lot.originalMfgText, order)
+      : null;
+  if (!expiry && !mfg) return lot;
+  const flags = lot.flags.filter((f) => !(expiry && f === 'AMBIGUOUS_DATE'));
+  if (!flags.includes('DATE_ORDER_INFERRED')) flags.push('DATE_ORDER_INFERRED');
+  // Same review outcome as an unambiguous date read off the same page.
+  const otherReason = flags.some((f) => CONFIRMATION_FLAGS.includes(f)) || Boolean(lot.labelAssociationNeedsConfirm);
+  const next: DocIntelligenceProposedLot = {
+    ...lot,
+    ...(expiry ? { expiryDate: expiry, expiryPrecision: 'DAY' as const } : {}),
+    ...(mfg ? { manufacturingDate: mfg } : {}),
+    flags,
+    reviewStatus: lot.reviewStatus === 'NEEDS_CONFIRMATION' && !otherReason ? 'EXTRACTED' : lot.reviewStatus,
+  };
+  return annotateProposedLot(next, asOfDate);
+}
+
+/**
+ * Settle ambiguous d/m lot dates using the order the same document proves (lot dates and
+ * header dates). No proof, or conflicting proof, leaves them for the operator.
+ */
+export function linesInDocumentDateOrder<L extends DocIntelligenceExtractedLine>(
+  lines: L[],
+  header?: { originalDocumentDateText?: string | null; originalDueDateText?: string | null } | null,
+  asOfDate: string = new Date().toISOString().slice(0, 10),
+): L[] {
+  const lots = lines.flatMap((l) => l.proposedLots ?? []);
+  if (!lots.some((l) => l.flags?.includes('AMBIGUOUS_DATE') || (!l.manufacturingDate && l.originalMfgText))) {
+    return lines;
+  }
+  const proof = documentDateOrder([
+    ...lots.flatMap((l) => [l.originalExpiryText, l.originalMfgText]),
+    header?.originalDocumentDateText,
+    header?.originalDueDateText,
+  ]);
+  if (!proof) return lines;
+  return lines.map((line) => {
+    if (!line.proposedLots?.length) return line;
+    const next = line.proposedLots.map((lot) => {
+      const complete = completeLot(lot);
+      const ordered = lotInDocumentDateOrder(complete, proof.order, asOfDate);
+      return ordered === complete ? lot : ordered;
+    });
+    return next.every((lot, i) => lot === line.proposedLots![i]) ? line : { ...line, proposedLots: next };
+  });
+}
+
 /**
  * Persist chokepoint for a staging state: unique extraction line numbers (matching rows follow
  * their extraction line by occurrence order) and normalized proposed lots on every line.
  */
 export function normalizeStateProposedLots<
   S extends {
-    extraction?: { lines?: DocIntelligenceExtractedLine[] } | null;
+    extraction?: {
+      lines?: DocIntelligenceExtractedLine[];
+      header?: { originalDocumentDateText?: string | null; originalDueDateText?: string | null } | null;
+    } | null;
     matching?: { lines?: Array<{ sourceLineNumber: number }> } | null;
+    status?: DocIntelligenceStatus;
+    linkedBusiness?: { purchaseOrderId?: string | null } | null;
   },
 >(state: S): { state: S } {
-  const lines = state.extraction?.lines;
-  if (!lines?.length) return { state };
+  const stored = state.extraction?.lines;
+  if (!stored?.length) return { state };
+  // A closed upload, or one a PO was built from, is the evidence behind it: dates stay as read.
+  const frozen =
+    (state.status !== undefined && isTerminalDocIntelligenceStatus(state.status)) ||
+    Boolean(state.linkedBusiness?.purchaseOrderId);
+  const lines = frozen ? stored : linesInDocumentDateOrder(stored, state.extraction?.header);
   const unique = uniqueSourceLineNumbers(lines);
   let matching = state.matching;
   if (unique.changed && matching?.lines?.length) {
+    const held = new Map<number, number>();
+    for (const l of lines) held.set(l.sourceLineNumber, (held.get(l.sourceLineNumber) ?? 0) + 1);
+    const rowsFor = new Map<number, Array<{ sourceLineNumber: number }>>();
+    for (const ml of matching.lines) rowsFor.set(ml.sourceLineNumber, [...(rowsFor.get(ml.sourceLineNumber) ?? []), ml]);
     const seen = new Map<number, number>();
-    matching = {
-      ...matching,
-      lines: matching.lines.map((ml) => {
-        const occurrence = seen.get(ml.sourceLineNumber) ?? 0;
-        seen.set(ml.sourceLineNumber, occurrence + 1);
-        const to = unique.renumber(ml.sourceLineNumber, occurrence);
-        return to === ml.sourceLineNumber ? ml : { ...ml, sourceLineNumber: to };
-      }),
-    };
+    const done = new Set<number>();
+    const out: Array<{ sourceLineNumber: number }> = [];
+    for (const ml of matching.lines) {
+      const n = ml.sourceLineNumber;
+      const k = held.get(n) ?? 0;
+      if (k <= 1) {
+        const occurrence = seen.get(n) ?? 0;
+        seen.set(n, occurrence + 1);
+        const to = unique.renumber(n, occurrence);
+        out.push(to === n ? ml : { ...ml, sourceLineNumber: to });
+        continue;
+      }
+      // Several extraction rows held this number: which row a match belonged to is unknown.
+      if (done.has(n)) continue;
+      done.add(n);
+      const rows = rowsFor.get(n)! as unknown as DocLineMatchResult[];
+      const agree = rows.length >= k && rows.every(
+        (r) =>
+          r.status === rows[0]!.status &&
+          r.localProductId === rows[0]!.localProductId &&
+          (r.selectedPurchaseUomId ?? null) === (rows[0]!.selectedPurchaseUomId ?? null),
+      );
+      for (let occurrence = 0; occurrence < k; occurrence++) {
+        const to = unique.renumber(n, occurrence);
+        out.push(
+          (agree
+            ? { ...rows[0]!, sourceLineNumber: to }
+            : unresolvedCollisionRow(rows[0]!, to)) as unknown as { sourceLineNumber: number },
+        );
+      }
+    }
+    matching = { ...matching, lines: out as typeof matching.lines };
+  }
+  if (matching?.lines?.length) {
+    const reconciled = reconcileMatchingRowsToExtraction(
+      matching.lines as unknown as DocLineMatchResult[],
+      unique.lines,
+    );
+    if (reconciled.length !== matching.lines.length) {
+      matching = { ...matching, lines: reconciled as unknown as typeof matching.lines };
+    }
   }
   return {
     state: {

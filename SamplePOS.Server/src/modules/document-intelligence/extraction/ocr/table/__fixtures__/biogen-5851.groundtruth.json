@@ -1,0 +1,46 @@
+{
+  "fixture": "biogen-5851-photo.jpeg",
+  "fixtureSha256Prefix": "694B7B244C5F4F3F",
+  "verifiedBy": "operator, 2026-12-23 (confirmed in chat against the photograph)",
+  "document": {
+    "supplier": "Biogen Pharma Ltd",
+    "billNo": "5851",
+    "date": "2026-12-21",
+    "time": "15:47",
+    "user": "ismail",
+    "currency": "UGX",
+    "total": 400000,
+    "cash": 400000
+  },
+  "notes": [
+    "Photo is rotated 90° counter-clockwise; upright needs a 270° clockwise turn.",
+    "Handwritten strokes through qty/rate are ticks, not deletions.",
+    "The '1.00 / 0.00 / 3.00' values and 'e 1' at the right edge belong to a different sheet.",
+    "The signature below the totals is not a line item."
+  ],
+  "marks": {
+    "verifiedBy": "operator, 2026-12-24 (confirmed in chat against the photograph)",
+    "qtyCellsCrossedByHandwriting": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17],
+    "signatures": 1,
+    "printedRules": "under the column header, above and below the Total line, under Balance; none between item rows"
+  },
+  "lines": [
+    { "description": "Salbutamol 10x10", "qty": 2, "rate": 1000, "amount": 2000 },
+    { "description": "Immodium 10x10", "qty": 3, "rate": 2000, "amount": 6000 },
+    { "description": "Torisinex 20mg 1x30 Tab", "qty": 1, "rate": 16000, "amount": 16000 },
+    { "description": "Unicast 10mg", "qty": 2, "rate": 20500, "amount": 41000 },
+    { "description": "Heligo Kit 1x7", "qty": 2, "rate": 26000, "amount": 52000 },
+    { "description": "Dexamethasone 10x10", "qty": 5, "rate": 1900, "amount": 9500 },
+    { "description": "Acepar Mr Tab", "qty": 5, "rate": 5200, "amount": 26000 },
+    { "description": "Arbitel Am 1x30", "qty": 1, "rate": 21500, "amount": 21500 },
+    { "description": "Flucap 10x10", "qty": 2, "rate": 10500, "amount": 21000 },
+    { "description": "Canditral 1x4", "qty": 2, "rate": 7000, "amount": 14000 },
+    { "description": "Jenacof Ds 200ml", "qty": 10, "rate": 4600, "amount": 46000 },
+    { "description": "Zyncet 60ml", "qty": 5, "rate": 3800, "amount": 19000 },
+    { "description": "Drez-Oint 10gr", "qty": 5, "rate": 4500, "amount": 22500 },
+    { "description": "DREZ POWDER 10 GM", "qty": 5, "rate": 5300, "amount": 26500 },
+    { "description": "M.C.G Cream", "qty": 5, "rate": 2400, "amount": 12000 },
+    { "description": "Osteocare 1x30", "qty": 1, "rate": 24000, "amount": 24000 },
+    { "description": "Osteocure 3x10", "qty": 1, "rate": 41000, "amount": 41000 }
+  ]
+}

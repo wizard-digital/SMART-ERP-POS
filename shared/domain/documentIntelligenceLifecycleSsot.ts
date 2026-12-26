@@ -521,7 +521,19 @@ export interface DocIntDuplicateMatch {
   differences: string[];
 }
 
-const normKey = (v: string | null | undefined) => (v ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+/**
+ * Whitespace class for invoice keys. Written so JavaScript and PostgreSQL ARE read it the same way
+ * (Postgres TRIM strips only spaces, and its \s alone misses no-break / zero-width spaces).
+ */
+export const DOCINT_KEY_SPACE_CLASS = String.raw`[\s\u00a0\u1680\u2000-\u200b\u2028\u2029\u202f\u205f\u3000\ufeff]+`;
+const KEY_SPACE = new RegExp(DOCINT_KEY_SPACE_CLASS, 'g');
+
+/** Case- and whitespace-insensitive key for supplier document numbers and names (duplicates, locks, SQL). */
+export function docIntDocumentNumberKey(v: string | null | undefined): string {
+  return (v ?? '').toLowerCase().replace(KEY_SPACE, ' ').trim();
+}
+
+const normKey = docIntDocumentNumberKey;
 
 /**
  * EXACT_FILE: identical bytes (SHA-256).
@@ -538,9 +550,17 @@ export function classifyDocIntDuplicate(
   const a = self.identity;
   const b = other.identity;
   if (!a.documentNumber || normKey(a.documentNumber) !== normKey(b.documentNumber)) return null;
+  const sameSupplierOnPaper = Boolean(
+    a.supplierName && b.supplierName && normKey(a.supplierName) === normKey(b.supplierName),
+  );
+  let matchedSupplierDiffers = false;
   if (a.supplierId && b.supplierId) {
-    if (a.supplierId !== b.supplierId) return null;
-  } else if (a.supplierName && b.supplierName && normKey(a.supplierName) !== normKey(b.supplierName)) {
+    if (a.supplierId !== b.supplierId) {
+      // Both papers name the same supplier → one copy was matched to the wrong supplier.
+      if (!sameSupplierOnPaper) return null;
+      matchedSupplierDiffers = true;
+    }
+  } else if (a.supplierName && b.supplierName && !sameSupplierOnPaper) {
     return null;
   }
   const differences: string[] = [];
@@ -548,7 +568,8 @@ export function classifyDocIntDuplicate(
   if (a.currency && b.currency && a.currency !== b.currency) differences.push('currency');
   if (a.total != null && b.total != null && Math.abs(a.total - b.total) > 0.005) differences.push('total');
   const supplierConfirmed = Boolean(a.supplierId && b.supplierId && a.supplierId === b.supplierId);
-  if (!supplierConfirmed) differences.unshift('supplier not confirmed');
+  if (matchedSupplierDiffers) differences.unshift('matched supplier differs');
+  else if (!supplierConfirmed) differences.unshift('supplier not confirmed');
   return { kind: supplierConfirmed && differences.length === 0 ? 'CONFIRMED_INVOICE' : 'PROBABLE_INVOICE', differences };
 }
 

@@ -2,7 +2,14 @@
  * Render PDF pages to PNG buffers for on-host OCR (hybrid DocInt).
  * Uses pdfjs-dist + @napi-rs/canvas — tenant bytes never leave the process.
  */
+import { createRequire } from 'node:module';
+import path from 'node:path';
 import { createCanvas } from '@napi-rs/canvas';
+
+// Node has no system fonts for pdf.js: without the bundled standard fonts every
+// non-embedded Helvetica/Times glyph is dropped and OCR sees a blank page.
+const STANDARD_FONT_DATA_URL =
+  path.join(path.dirname(createRequire(import.meta.url).resolve('pdfjs-dist/package.json')), 'standard_fonts').replace(/\\/g, '/') + '/';
 
 export interface PdfPageRaster {
   pageNumber: number;
@@ -12,7 +19,7 @@ export interface PdfPageRaster {
 }
 
 type PdfjsModule = {
-  getDocument: (src: { data: Uint8Array; useSystemFonts?: boolean }) => {
+  getDocument: (src: { data: Uint8Array; useSystemFonts?: boolean; standardFontDataUrl?: string }) => {
     promise: Promise<{
       numPages: number;
       getPage: (n: number) => Promise<{
@@ -44,7 +51,8 @@ export async function rasterizePdfPages(
   const data = new Uint8Array(pdfBuffer);
   const doc = await pdfjs.getDocument({
     data,
-    useSystemFonts: true,
+    useSystemFonts: false,
+    standardFontDataUrl: STANDARD_FONT_DATA_URL,
   }).promise;
 
   const scale = opts?.scale ?? 2;
@@ -67,10 +75,14 @@ export async function rasterizePdfPages(
     }).promise;
     out.push({
       pageNumber,
-      png: canvas.toBuffer('image/png'),
+      // encode() runs off the main thread; toBuffer() would hold every request for the whole encode.
+      png: await canvas.encode('png'),
       width,
       height,
     });
+    // pdf.js continues rendering through microtasks only; without a macrotask
+    // yield a multi-page PDF blocks every HTTP request until all pages finish.
+    await new Promise<void>((resolve) => setImmediate(resolve));
   }
   return out;
 }

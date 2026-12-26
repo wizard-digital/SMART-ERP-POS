@@ -56,7 +56,7 @@ export async function processDocumentIntelligenceJob(
     throw new Error('document_intelligence job missing documentId');
   }
   logger.info('DocInt extraction job start', { documentId: payload.documentId });
-  await service.processExtraction(payload.documentId);
+  await service.processExtraction(payload.documentId, undefined, { firstRunOnly: true });
   logger.info('DocInt extraction job complete', { documentId: payload.documentId });
   return undefined;
 }

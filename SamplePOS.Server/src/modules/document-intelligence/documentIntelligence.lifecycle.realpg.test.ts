@@ -175,6 +175,45 @@ describe('real PG: list filters and search', () => {
     expect(inv.length).toBeGreaterThanOrEqual(4);
     expect(inv.map((d) => d.id)).not.toContain(self);
   });
+
+  it('SQL and JavaScript agree on the key: tabs, newlines, no-break and zero-width spaces', async () => {
+    if (skip()) return;
+    const pool = A!.pool;
+    const repo = new Repo(pool);
+    const { docIntDocumentNumberKey } = await import('../../../../shared/domain/documentIntelligenceLifecycleSsot.js');
+    const stored = ['INV\t\t 9001\n', '\u00a0inv 9001\u00a0', 'INV\u200b9001', 'inv\r\n9001  '];
+    const ids = [];
+    for (const n of stored) {
+      const header = { externalDocumentNumber: n, supplierName: 'Pharma Ltd', documentDate: '2025-01-05', currency: 'UGX', total: 1 };
+      ids.push(await insertDoc(pool, userA, baseState({ extraction: { providerId: 't', extractedAt: 'x', warnings: [], header, lines: [] } })));
+    }
+    expect(new Set(stored.map((n) => docIntDocumentNumberKey(n)))).toEqual(new Set(['inv 9001']));
+    const self = await insertDoc(pool, userA, baseState());
+    for (const probe of ['inv 9001', ' INV  9001 ', 'INV\n9001']) {
+      expect((await repo.findSameDocumentNumber(probe, self)).map((d) => d.id).sort()).toEqual([...ids].sort());
+    }
+  });
+
+  it('the copy in use is returned even behind 60 cancelled copies (no LIMIT cut-off)', async () => {
+    if (skip()) return;
+    const pool = A!.pool;
+    const repo = new Repo(pool);
+    const hash = `hash-many-${randomUUID()}`;
+    const header = { externalDocumentNumber: 'INV-MANY-1', supplierName: 'Pharma Ltd', documentDate: '2025-01-05', currency: 'UGX', total: 1 };
+    const extraction = { providerId: 't', extractedAt: 'x', warnings: [], header, lines: [] };
+    const inUse = await insertDoc(pool, userA, baseState({ contentHash: hash, extraction, linkedBusiness: { purchaseOrderId: randomUUID() } }), {
+      createdAt: '2020-01-01T00:00:00Z',
+    });
+    for (let i = 0; i < 60; i++) {
+      await insertDoc(pool, userA, baseState({ contentHash: hash, extraction, status: 'CANCELLED' }));
+    }
+    const self = await insertDoc(pool, userA, baseState());
+    expect((await repo.findByContentHash(hash, self)).map((d) => d.id)).toContain(inUse);
+    expect((await repo.findSameDocumentNumber('inv-many-1', self)).map((d) => d.id)).toContain(inUse);
+    const svc = new Service(pool);
+    const copy = await insertDoc(pool, userA, baseState({ contentHash: hash, extraction }));
+    expect((await svc.get(copy)).state?.reuseBlock).toMatchObject({ otherDocumentId: inUse, match: 'SAME_FILE' });
+  });
 });
 
 describe('real PG: business dependencies', () => {

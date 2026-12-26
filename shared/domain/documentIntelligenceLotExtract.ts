@@ -14,11 +14,11 @@ import {
 const BATCH_LABEL =
   /\b(?:batch(?:\s*(?:no\.?|number|#))?|bach|lot(?:\s*(?:no\.?|number|code|#))?|b\/n|manufacturing\s*batch)\b/i;
 const EXP_LABEL =
-  /\b(?:expiry(?:\s*date)?|expiration(?:\s*date)?|expiy|expires|use\s*by|best\s*before|valid\s*until|exp(?=\s*[:.~]|\s+\d))/i;
+  /\b(?:expiry(?:\s*date)?|expiration(?:\s*date)?|expiy|expires|use\s*by|best\s*before|valid\s*until|exp\.?\s*(?:dt\.?|date)(?=\s*[:.~]|\s+\d)|exp(?=\s*[:.~]|\s+\d))/i;
 /** Regex source: OCR misreads of "Mfg Dt." ("Mig Dt.", "Mtg Dt.") — only with the "Dt" suffix. */
 export const OCR_MFG_DT_VARIANT = String.raw`m[it]g\s*dt\.?`;
 const MFG_LABEL = new RegExp(
-  String.raw`\b(?:manufactur(?:ed|ing)(?:\s*(?:on|date))?|production\s*date|date\s*of\s*manufacture|mfg(?:\s*dt\.?)?|${OCR_MFG_DT_VARIANT})\b`,
+  String.raw`\b(?:manufactur(?:ed|ing|e)(?:\s*(?:on|date|dt\.?))?|manuf\.?(?:\s*(?:dt\.?|date))?|production\s*date|date\s*of\s*(?:manufacture|mfg)|mf[gd](?:\s*(?:dt\.?|date))?|d\.?o\.?m|${OCR_MFG_DT_VARIANT})\b`,
   'i',
 );
 
@@ -47,7 +47,7 @@ function valueAfterLabel(line: string, label: RegExp): string | null {
     .replace(/^[\s:~.—\-#]+/, '');
   if (!after) return null;
   const cut = after.split(
-    /\s+(?=batch|lot\b|b\/n|exp(?:iry|iration)?|use\s+by|best\s+before|mfg|manufactur|qty|quantity)/i,
+    /\s+(?=batch|lot\b|b\/n|exp(?:iry|iration)?|use\s+by|best\s+before|mf[gd]|manuf|d\.?o\.?m\b|qty|quantity)/i,
   )[0];
   return cut
     .replace(/[,;]+$/, '')
@@ -105,6 +105,36 @@ function parseBatchDetailRow(line: string): Partial<DocIntelligenceProposedLot> 
     flags: batch.unreadable ? ['UNREADABLE'] : [],
   });
   return lot;
+}
+
+/** Flags about how the machine read a lot; an operator's save replaces that reading. */
+const READING_FLAGS = new Set([
+  'AMBIGUOUS_DATE',
+  'MONTH_PRECISION',
+  'INVALID_DATE',
+  'ASSOCIATION_AMBIGUOUS',
+  'CONFLICTING',
+  'DATE_ORDER_INFERRED',
+]);
+
+/**
+ * Lots saved from the review screen. Date flags are re-derived from the operator's text, and a
+ * lot with nothing left to review is CONFIRMED (date checks such as EXPIRED still apply).
+ */
+export function operatorReviewedLots(
+  lots: ReadonlyArray<Partial<DocIntelligenceProposedLot>>,
+  asOfDate: string,
+): DocIntelligenceProposedLot[] {
+  return lots.map((l) => {
+    const base: DocIntelligenceProposedLot = {
+      ...emptyProposedLot(),
+      ...l,
+      flags: (l.flags ?? []).filter((f) => !READING_FLAGS.has(f)),
+      reviewStatus: l.reviewStatus === 'UNREADABLE' ? 'UNREADABLE' : 'EXTRACTED',
+    };
+    const lot = annotateProposedLot(materializeProposedLotDates(base, true), asOfDate);
+    return lot.reviewStatus === 'EXTRACTED' ? { ...lot, reviewStatus: 'CONFIRMED' } : lot;
+  });
 }
 
 export function materializeProposedLotDates(
@@ -175,9 +205,9 @@ const DESC_MATCH_MAX_GAP = 2;
  * the description's tokens in order on one non-lot row (OCR spacing, stray punctuation and
  * dropped dosage-form words), closest row wins; an exact tie matches nothing.
  */
-function findDescriptionRow(rows: string[], desc: string): number {
+function findDescriptionRow(rows: string[], desc: string, claimed: ReadonlySet<number> = new Set()): number {
   const exact = desc.toLowerCase().slice(0, 24);
-  const direct = rows.findIndex((r) => r.toLowerCase().includes(exact));
+  const direct = rows.findIndex((r, i) => !claimed.has(i) && r.toLowerCase().includes(exact));
   if (direct >= 0) return direct;
   const tokens = matchTokens(desc);
   const anchor = tokens.findIndex((t) => t.length >= 3);
@@ -187,6 +217,7 @@ function findDescriptionRow(rows: string[], desc: string): number {
   let bestGap = Infinity;
   let tied = false;
   rows.forEach((row, i) => {
+    if (claimed.has(i)) return;
     if (BATCH_LABEL.test(row) || EXP_LABEL.test(row) || MFG_LABEL.test(row)) return;
     const gap = orderedTokenGap(matchTokens(row), want, DESC_MATCH_MAX_GAP);
     if (gap == null) return;
@@ -353,11 +384,46 @@ export function applyProposedLotsToLines(
   const warnings: string[] = [];
   const rows = nonEmptyLines(text);
 
-  const enriched = lines.map((line) => {
+  // Each document row starts at most one line; the most specific description claims first,
+  // so "Panadol" cannot take "Panadol Extra"'s row and repeated descriptions take successive rows.
+  const startOf = new Map<number, number>();
+  const claimed = new Set<number>();
+  [...lines.keys()]
+    .filter((k) => (lines[k].description || '').trim())
+    .sort((a, b) => (lines[b].description || '').trim().length - (lines[a].description || '').trim().length || a - b)
+    .forEach((k) => {
+      const row = findDescriptionRow(rows, (lines[k].description || '').trim(), claimed);
+      startOf.set(k, row);
+      if (row >= 0) claimed.add(row);
+    });
+  const startRows = [...claimed].sort((a, b) => a - b);
+
+  const enriched = lines.map((line, lineIdx) => {
     const desc = (line.description || '').trim();
     if (!desc) return line;
+    // Batch / Expiry table columns are the line's lot; nearby text ("BATCH-…" read as a label) is not.
+    if (line.raw?.lotColumns === true) {
+      const cell = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+      const lot = annotateProposedLot(
+        materializeProposedLotDates(
+          {
+            ...emptyProposedLot(),
+            batchNumber: cell(line.raw.rowBatch),
+            originalExpiryText: cell(line.raw.rowExpiry),
+            uom: line.uom ?? null,
+            reviewStatus: 'EXTRACTED',
+            fieldConfidence: 0.8,
+          },
+          preferDmy,
+        ),
+        asOf,
+      );
+      return { ...line, proposedLots: detectedLotSignals(lot).detected ? [lot] : [] };
+    }
     const lots: DocIntelligenceProposedLot[] = [];
-    const start = findDescriptionRow(rows, desc);
+    const start = startOf.get(lineIdx) ?? -1;
+    // Another line's product row ends this line's lot block.
+    const end = startRows.find((r) => r > start) ?? rows.length;
 
     const consider = (row: string, page: number | null) => {
       const part = parseBatchDetailRow(row);
@@ -382,7 +448,7 @@ export function applyProposedLotsToLines(
 
     if (start >= 0) {
       consider(rows[start], pageOfLineIndex(rows, start));
-      for (let i = start + 1; i < rows.length; i++) {
+      for (let i = start + 1; i < end; i++) {
         const row = rows[i];
         if (/^--\s*\d+\s+of\s+\d+/i.test(row)) continue;
         if (looksLikeProductHeader(row) && !BATCH_LABEL.test(row) && !EXP_LABEL.test(row) && i > start + 1) {
@@ -393,7 +459,26 @@ export function applyProposedLotsToLines(
       }
     }
 
-    const unique = coalesceSparseLots(lots);
+    let unique = coalesceSparseLots(lots);
+    // A Batch column on the product row fills the line's one lot; it never adds a second lot
+    // and never overrides a batch read from the lot block.
+    const rowBatch = typeof line.raw?.rowBatch === 'string' ? line.raw.rowBatch.trim() : '';
+    if (rowBatch) {
+      const signalled = unique.filter((l) => detectedLotSignals(l).detected);
+      if (!signalled.length) {
+        unique = [
+          annotateProposedLot(
+            materializeProposedLotDates(
+              { ...emptyProposedLot(), batchNumber: rowBatch, uom: line.uom ?? null, reviewStatus: 'EXTRACTED', fieldConfidence: 0.65 },
+              preferDmy,
+            ),
+            asOf,
+          ),
+        ];
+      } else if (signalled.length === 1 && !(signalled[0].batchNumber || '').trim()) {
+        unique = [annotateProposedLot({ ...signalled[0], batchNumber: rowBatch }, asOf)];
+      }
+    }
 
     // Page-level OCR confidence must not wipe field-level successes.
     // Keep readable batch/expiry text; flag for confirmation only.
@@ -440,9 +525,32 @@ export function applyProposedLotsToLines(
   return { lines: withConflicts, warnings };
 }
 
+const LABEL_FILENAME = /label|sticker|carton|pack(age)?/;
+
+/**
+ * A reconstructed table with several rows whose quantity × rate equals the amount is a commercial
+ * document, even when OCR missed the word "invoice". Product labels print batch and expiry too.
+ */
+export function isProductLabelInsteadOfTable(
+  text: string,
+  filename: string | null | undefined,
+  lines: ReadonlyArray<Pick<DocIntelligenceExtractedLine, 'quantity' | 'unitPrice' | 'lineTotal' | 'raw'>>,
+): boolean {
+  if (!looksLikeProductLabelDocument(text, filename)) return false;
+  if (LABEL_FILENAME.test((filename || '').toLowerCase())) return true;
+  const priced = lines.filter(
+    (l) =>
+      (l.raw as { photoTable?: { status?: string } } | undefined)?.photoTable?.status === 'confirmed' &&
+      l.quantity != null &&
+      l.unitPrice != null &&
+      l.lineTotal != null,
+  ).length;
+  return priced < 2;
+}
+
 export function looksLikeProductLabelDocument(text: string, filename?: string | null): boolean {
   const f = (filename || '').toLowerCase();
-  if (/label|sticker|carton|pack(age)?/.test(f)) return true;
+  if (LABEL_FILENAME.test(f)) return true;
   const t = text.toLowerCase();
   const batchHits = (t.match(BATCH_LABEL) || []).length;
   const expHits = (t.match(EXP_LABEL) || []).length;

@@ -281,6 +281,26 @@ router.get(
   }),
 );
 
+const PdfPageParamSchema = z.object({ page: z.coerce.number().int().min(1).max(40) });
+
+/** A PDF page rendered as the table reader saw it, for drawing source regions on. */
+router.get(
+  '/:id/page/:page',
+  requireAnyPermission([...READ_PERMS]),
+  asyncHandler(async (req, res) => {
+    const { id } = DocIntelligenceIdParamSchema.parse(req.params);
+    const { page } = PdfPageParamSchema.parse(req.params);
+    try {
+      const png = await serviceOf(req).renderPdfPage(id, page, actorOf(req));
+      res.setHeader('Content-Type', 'image/png');
+      res.setHeader('Cache-Control', 'private, max-age=300');
+      res.send(png);
+    } catch (err) {
+      httpError(err);
+    }
+  }),
+);
+
 router.post(
   '/:id/process',
   requireAnyPermission([...WRITE_PERMS]),
@@ -288,6 +308,7 @@ router.post(
     const { id } = DocIntelligenceIdParamSchema.parse(req.params);
     try {
       await serviceOf(req).reprocess(id, actorOf(req));
+      // Extraction continues in the background; the screen polls while status is PROCESSING.
       const data = await serviceOf(req).get(id);
       res.json({ success: true, data });
     } catch (err) {

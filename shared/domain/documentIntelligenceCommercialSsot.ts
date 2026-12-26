@@ -7,7 +7,7 @@
  */
 import Decimal from 'decimal.js';
 import { normalizeIdentifier, uomNamesCompatible } from '../cross-tenant-transfer/rules.js';
-import type { DocIntelligenceExtractedLine } from './documentIntelligenceSsot.js';
+import { docIntLineAmountReconciles, type DocIntelligenceExtractedLine } from './documentIntelligenceSsot.js';
 import type { DocLineMatchResult } from './documentIntelligenceMatchingSsot.js';
 
 /** Recognized document UoM families (open-ended — unknown text is still preserved). */
@@ -171,26 +171,34 @@ export function resolveDocumentUomAgainstErp(
 }
 
 /**
- * qty × unitCost − discount ≈ lineTotal (exact Decimal). Returns null when not enough data.
+ * qty × unitCost − discount vs lineTotal, shown when the line does not reconcile under the same
+ * rule that blocks Ready (`docIntLineAmountReconciles`). Null when it does or data is missing.
  */
 export function documentLineAmountDiscrepancy(input: {
   quantity?: number | null;
   unitCost?: number | null;
   discount?: number | null;
+  taxAmount?: number | null;
+  taxRate?: number | null;
   lineTotal?: number | null;
-  /** Absolute money tolerance (default 0.01). */
-  tolerance?: number;
 }): DocLineAmountDiscrepancy | null {
   const qty = asFiniteNumber(input.quantity);
   const unitCost = asFiniteNumber(input.unitCost);
   const lineTotal = asFiniteNumber(input.lineTotal);
   if (qty == null || unitCost == null || lineTotal == null) return null;
   const discount = asFiniteNumber(input.discount) ?? 0;
+  const reconciles = docIntLineAmountReconciles({
+    quantity: qty,
+    unitPrice: unitCost,
+    lineTotal,
+    discount,
+    taxAmount: asFiniteNumber(input.taxAmount),
+    taxRate: asFiniteNumber(input.taxRate),
+  });
+  if (reconciles) return null;
   const expected = new Decimal(qty).mul(unitCost).minus(discount);
   const documented = new Decimal(lineTotal);
   const delta = documented.minus(expected);
-  const tol = new Decimal(input.tolerance ?? 0.01);
-  if (delta.abs().lte(tol)) return null;
   return {
     expectedLineTotal: expected.toNumber(),
     documentLineTotal: documented.toNumber(),
@@ -258,6 +266,8 @@ export function documentLineCommercialSnapshot(
       quantity,
       unitCost,
       discount,
+      taxAmount,
+      taxRate,
       lineTotal,
     }),
   };

@@ -4,6 +4,7 @@ import {
   matchDocIntelligenceLine,
   matchDocIntelligenceSupplier,
   needsMatchingReview,
+  uomNamesCompatible,
   type DocCatalogueCandidate,
   type DocIntelligenceMatchingState,
   type DocLineMatchResult,
@@ -120,9 +121,32 @@ async function matchOneLine(
   const barcodeMatches = line.barcode?.trim()
     ? await docIntCatalogueLookup.byBarcode(pool, line.barcode)
     : [];
-  const skuMatches = line.sku?.trim()
+  let skuMatches = line.sku?.trim()
     ? await docIntCatalogueLookup.bySku(pool, line.sku)
     : [];
+  let sku = line.sku ?? null;
+  if (line.raw?.layout === 'app-invoice') {
+    const normalize = (s: string | null | undefined) => (s ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+    // Another issuer's code can coincide with a local SKU. Require the printed product name too.
+    skuMatches = skuMatches.filter((c) => normalize(c.name) === normalize(line.description));
+    const printed = typeof line.raw.printedCode === 'string' ? line.raw.printedCode.trim() : '';
+    if (!sku && printed && /^\d+$/.test(printed)) {
+      const hits = (await docIntCatalogueLookup.bySku(pool, printed))
+        .filter((c) => normalize(c.name) === normalize(line.description));
+      if (hits.length) {
+        sku = printed;
+        skuMatches = hits;
+      }
+    }
+    if (printed && line.raw.printedCodeTruncated !== true && !skuMatches.length && !barcodeMatches.length) {
+      const hits = (await docIntCatalogueLookup.byBarcode(pool, printed))
+        .filter((c) => normalize(c.name) === normalize(line.description));
+      if (hits.length) {
+        sku = printed;
+        skuMatches = hits;
+      }
+    }
+  }
   const supplierCodeMatches = line.supplierProductCode?.trim()
     ? await docIntCatalogueLookup.bySupplierProductCode(pool, line.supplierProductCode)
     : [];
@@ -140,10 +164,10 @@ async function matchOneLine(
       .slice(0, 8);
   }
 
-  return matchDocIntelligenceLine({
+  const result = matchDocIntelligenceLine({
     sourceLineNumber: line.sourceLineNumber,
     barcode: line.barcode,
-    sku: line.sku ?? null,
+    sku: line.sku?.trim() ? line.sku : sku,
     supplierProductCode: line.supplierProductCode,
     description: line.description,
     brand: line.brand,
@@ -155,6 +179,51 @@ async function matchOneLine(
     supplierCodeMatches,
     descriptionCandidates,
   });
+
+  // ERP invoices print the full product name even when the code column is truncated.
+  // Only a unique, complete name match is selected automatically; similar names remain candidates.
+  if (
+    line.raw?.layout === 'app-invoice' &&
+    line.description?.trim() &&
+    !result.localProductId &&
+    (result.status === 'MISSING' || (result.status === 'AMBIGUOUS' && result.candidates.every((c) => c.matchedOn === 'DESCRIPTION')))
+  ) {
+    const exact = await docIntCatalogueLookup.byExactName(pool, line.description);
+    if (exact.length > 1) {
+      return {
+        sourceLineNumber: line.sourceLineNumber,
+        status: 'AMBIGUOUS',
+        localProductId: null,
+        matchedOn: null,
+        candidates: exact.slice(0, 10).map((c) => ({ ...c, matchedOn: 'DESCRIPTION' as const })),
+        reason: `${exact.length} catalogue products have this exact name — select the correct product`,
+        uomCompatible: null,
+      };
+    }
+    if (exact.length === 1) {
+      const hit = exact[0]!;
+      const printed = typeof line.raw.printedCode === 'string' ? line.raw.printedCode.trim() : '';
+      const prefix = line.raw.printedCodeTruncated === true ? printed.replace(/(?:…|\.\.\.)$/, '').toLowerCase() : '';
+      const prefixMatches = !prefix || [hit.sku, hit.barcode ?? ''].some((v) => v.toLowerCase().startsWith(prefix));
+      if (prefixMatches) {
+        const compatible =
+          !line.uom ||
+          (!hit.baseUomName && !hit.purchaseUomName) ||
+          Boolean(hit.baseUomName && uomNamesCompatible(line.uom, hit.baseUomName)) ||
+          Boolean(hit.purchaseUomName && uomNamesCompatible(line.uom, hit.purchaseUomName));
+        return {
+          sourceLineNumber: line.sourceLineNumber,
+          status: compatible ? 'MATCHED_DESCRIPTION' : 'UOM_INCOMPATIBLE',
+          localProductId: compatible ? hit.productId : null,
+          matchedOn: 'DESCRIPTION',
+          candidates: [{ ...hit, score: 1, matchedOn: 'DESCRIPTION' }],
+          reason: compatible ? null : `Extracted UoM "${line.uom}" incompatible with product UoM`,
+          uomCompatible: compatible,
+        };
+      }
+    }
+  }
+  return result;
 }
 
 /**

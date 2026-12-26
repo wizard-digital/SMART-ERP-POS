@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@jest/globals';
-import { parseEmbeddedPdfFields } from './pdfEmbeddedTextParsers.js';
+import { normalizeDocDate, parseEmbeddedPdfFields } from './pdfEmbeddedTextParsers.js';
 
 /** Text as extracted from a Tally-style Pharmacure tax invoice (2 pages). */
 const PHARMACURE_TEXT = `
@@ -286,5 +286,41 @@ describe('pdfEmbeddedTextParsers — native ERP supplier invoice PDF', () => {
       quantity: 2,
       lineTotal: 40000,
     });
+  });
+});
+
+describe('pdfEmbeddedTextParsers — supplier name from noisy page OCR', () => {
+  it('never takes an address line (P.O. Box, phone number) as the supplier, even with a company word merged in', () => {
+    const header = ['Complex Shop 16,17,18,19', 'eV Sale Henber Ph ; . x', '- J Pa Box-768711 MCAmemis: a Derry Ltd', 'Tel-0778791556/0750702052'].join('\n');
+    expect(parseEmbeddedPdfFields(header).supplierName).toBeNull();
+  });
+
+  it('still takes a company name line above the address', () => {
+    const header = ['TAX INVOICE', 'Salud Pharmacy Limited', 'P.O. Box 30840 Kampala', 'Tel 0740540640'].join('\n');
+    expect(parseEmbeddedPdfFields(header).supplierName).toBe('Salud Pharmacy Limited');
+  });
+});
+
+describe('pdfEmbeddedTextParsers — header dates and two-column OCR', () => {
+  it('a date is YYYY-MM-DD or null, never unreadable text passed on as a date', () => {
+    expect(normalizeDocDate('21-12-2026')).toBe('2026-12-21');
+    expect(normalizeDocDate('2026-12-08')).toBe('2026-12-08');
+    expect(normalizeDocDate('8 Dec 26')).toBe('2026-12-08');
+    expect(normalizeDocDate('11712027')).toBeNull();
+    expect(normalizeDocDate('31/02/2026')).toBeNull();
+    expect(normalizeDocDate('2026-13-01')).toBeNull();
+    expect(normalizeDocDate('12 Foo 2026')).toBeNull();
+    expect(normalizeDocDate('')).toBeNull();
+    const garbled = parseEmbeddedPdfFields('ACME LTD\nINVOICE\nDue Date 11712027');
+    expect(garbled.dueDate).toBeNull();
+    expect(garbled.originalDueDateText).toBe('11712027');
+  });
+
+  it('supplier from a "SUPPLIER" label merged with the right column; reference labels do not count', () => {
+    const merged = 'SUPPLIER INVOICE\nnoise : RMACURE COMPANY LIMITE\nSUPPLIER Status PARTIALLY PAID\nPHARMACURE COMPANY LIMITED Supplier Ref INV-GR-2026-1926';
+    expect(parseEmbeddedPdfFields(merged).supplierName).toBe('PHARMACURE COMPANY LIMITED');
+    expect(parseEmbeddedPdfFields('SUPPLIER\nACME TRADERS LTD').supplierName).toBe('ACME TRADERS LTD');
+    // "Supplier Ref" is a reference label, not the supplier block.
+    expect(parseEmbeddedPdfFields('ACME TRADERS LTD\nTAX INVOICE\nSupplier Ref INV-1\nBETA PHARMA LTD Batch 12').supplierName).toBe('ACME TRADERS LTD');
   });
 });

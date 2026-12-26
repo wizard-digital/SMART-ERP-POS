@@ -66,8 +66,18 @@ Total 354,000.00
       expect(result.warnings.some((w) => /No embedded text on .* enable local OCR/i.test(w))).toBe(
         false,
       );
-      // Must not collapse a multi-row invoice into a single product line.
-      expect(result.lines.length).toBeGreaterThanOrEqual(8);
+      // The production path must use the table pass: 42 products, 23 on page 1 and 19 on page 2.
+      expect(result.warnings.join('\n')).not.toMatch(/lines come from page text/);
+      expect(result.lines).toHaveLength(42);
+      expect(result.lines.map((l) => l.sourceLineNumber)).toEqual(Array.from({ length: 42 }, (_, i) => i + 1));
+      expect(result.lines.map((l) => (l.raw as { photoTable?: { page?: number } } | undefined)?.photoTable?.page)).toEqual([
+        ...Array(23).fill(1),
+        ...Array(19).fill(2),
+      ]);
+      expect(
+        result.lines.filter((l) => /\b(?:batch|baich|expiry)\s*[:;.]/i.test(l.description ?? '')).map((l) => l.description),
+      ).toEqual([]);
+      expect(result.warnings.some((w) => w.startsWith('Printed invoice total not read.')) || result.header.total === 1136800).toBe(true);
       expect(result.header.documentTypeHint).toBe('SUPPLIER_TAX_INVOICE');
       // Duplicate low-confidence spam must be aggregated away.
       const lowConfHits = result.warnings.filter((w) =>

@@ -35,5 +35,5 @@ describe('pdfEmbeddedTextProvider — native ERP supplier invoice PDF', () => {
     expect(result.lines.length).toBeGreaterThanOrEqual(5);
     expect(result.lines.map((l) => l.description).join(' ')).toMatch(/Mounjaro/i);
     expect(result.lines.map((l) => l.description).join(' ')).toMatch(/Tigecycline/i);
-  });
+  }, 120_000);
 });

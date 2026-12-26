@@ -3,7 +3,7 @@
  * (cancellation, archive/restore, legal hold, retention, duplicates). Rules live in
  * @shared/domain/documentIntelligenceLifecycleSsot; the server re-checks every action.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   DOC_INT_LIFECYCLE_FILTERS,
   docIntActiveArchive,
@@ -106,6 +106,17 @@ export function DocIntReasonDialog({
 }) {
   const [reason, setReason] = useState('');
   const [date, setDate] = useState('');
+  // `busy` arrives a render late; a double click must not send the action twice.
+  const submitting = useRef(false);
+  const submit = async () => {
+    if (!request || submitting.current) return;
+    submitting.current = true;
+    try {
+      await request.run({ reason: reason.trim(), date });
+    } finally {
+      submitting.current = false;
+    }
+  };
   useEffect(() => {
     setReason('');
     setDate('');
@@ -160,7 +171,7 @@ export function DocIntReasonDialog({
             className={request?.destructive ? 'bg-red-700 hover:bg-red-800' : undefined}
             disabled={busy || !reasonOk || !dateOk}
             data-docint-reason-confirm
-            onClick={() => request && void request.run({ reason: reason.trim(), date })}
+            onClick={() => void submit()}
           >
             {busy ? 'Saving…' : request?.confirmLabel}
           </Button>

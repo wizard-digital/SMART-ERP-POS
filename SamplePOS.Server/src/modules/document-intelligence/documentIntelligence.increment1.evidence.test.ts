@@ -72,10 +72,11 @@ describe('DocInt Increment 1–4 evidence', () => {
     expect(serviceText).not.toMatch(/status:\s*'COMMITTED'/);
     const commits = serviceText.match(/'COMMITTED',\s*\n\s*\{ by: null, note: `goods-received:/g) ?? [];
     expect(commits).toHaveLength(1);
-    const healStart = serviceText.indexOf('private async ensureUsageCurrent(');
-    const healEnd = serviceText.indexOf('private async findReuseBlock(');
+    const healStart = serviceText.indexOf('private async ensureLinkCurrent(');
+    expect(healStart).toBeGreaterThan(-1);
+    const healEnd = serviceText.indexOf('\n  private ', healStart + 1);
     const heal = serviceText.slice(healStart, healEnd);
-    expect(heal).toMatch(/if \(gr\?\.status !== 'COMPLETED'\) return state;/);
+    expect(heal).toMatch(/if \(gr\?\.status === 'COMPLETED'\) \{/);
     expect(heal).toMatch(/'COMMITTED'/);
     expect(serviceText.slice(0, healStart) + serviceText.slice(healEnd)).not.toMatch(/'COMMITTED',\s*\n?\s*\{/);
   });

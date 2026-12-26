@@ -1,0 +1,40 @@
+{
+  "fixture": "medstate-2page-invoice.pdf",
+  "fixtureSha256Prefix": "197DCCB8F2DD7183",
+  "verifiedBy": "transcribed from the printed invoice pages rendered at 3x (both pages), not from any OCR output",
+  "document": { "total": 1249045.75, "taxTotal": 8351.05, "dateOrder": "DMY" },
+  "notes": [
+    "Line 8 is printed qty 5 × 6,500.00 = 32,500.00. An earlier version of this file said qty 3; that value came from an OCR reading of the upload, not from the print.",
+    "Batch and expiry are printed in one column: the code on the item's line, 'exp dd/mm/yyyy' under it. Dates such as 31/07/2029 show the invoice prints day/month.",
+    "Descriptions are compared letters and digits only (spacing and punctuation ignored)."
+  ],
+  "lines": [
+    { "description": "Dynapar Tabs", "qty": 2, "rate": 10500, "amount": 21000, "unit": "Packet", "batch": "2AY26001", "expiry": "2029-12-01" },
+    { "description": "Amlodac 10mgs", "qty": 2, "rate": 11000, "amount": 22000, "unit": "Packet", "batch": "GA0209A", "expiry": "2028-05-01" },
+    { "description": "Postinor 2", "qty": 5, "rate": 8500, "amount": 42500, "unit": "Packet", "batch": "T64474A", "expiry": "2031-04-01" },
+    { "description": "Safetelmi-H 80/12.5mg Tabs", "qty": 1, "rate": 22800, "amount": 22800, "unit": "Box", "batch": "BRG08074A", "expiry": "2029-07-31" },
+    { "description": "Ampiclox (Medicloamp) Syp 100ml", "qty": 10, "rate": 3400, "amount": 34000, "unit": "Bottle", "batch": "261425", "expiry": "2028-06-30" },
+    { "description": "LOSACAR H", "qty": 4, "rate": 11000, "amount": 44000, "unit": "Box", "batch": "GB0594A", "expiry": "2029-03-01" },
+    { "description": "Syringes 10ml", "qty": 100, "rate": 350, "amount": 35000, "unit": "Bottle", "batch": "1026122", "expiry": "2031-04-30" },
+    { "description": "Eco Check HIV Strips(2s)", "qty": 5, "rate": 6500, "amount": 32500, "unit": "Piece", "batch": "26050601", "expiry": "2028-05-06" },
+    { "description": "Trinerve Caps", "qty": 5, "rate": 10949.15, "amount": 54745.75, "unit": "Box", "batch": "26510055", "expiry": "2027-12-31" },
+    { "description": "Pen V 250mg Tabs", "qty": 5, "rate": 8500, "amount": 42500, "unit": "Pack", "batch": "261443", "expiry": "2029-06-30" },
+    { "description": "Nana Herbal Mouth Wash", "qty": 10, "rate": 4800, "amount": 48000, "unit": "Bottle", "batch": "123", "expiry": "2028-01-01" },
+    { "description": "DOXYCYCLINE 100MG CAPS", "qty": 10, "rate": 5500, "amount": 55000, "unit": "Pack", "batch": "2725", "expiry": "2028-10-30" },
+    { "description": "Magnesium Sulphate Inj", "qty": 25, "rate": 4000, "amount": 100000, "unit": "Ampoule", "batch": "6544", "expiry": "2028-04-30" },
+    { "description": "Trap", "qty": 5, "rate": 25500, "amount": 127500, "unit": "Packet", "batch": "GB0682A", "expiry": "2028-04-01" },
+    { "description": "Terbinafine Tabs 250mgs", "qty": 1, "rate": 21000, "amount": 21000, "unit": "Packet", "batch": "G291E503", "expiry": "2027-08-01" },
+    { "description": "Unicast 10mg Tablet", "qty": 1, "rate": 24000, "amount": 24000, "unit": "Packet", "batch": "518K", "expiry": "2027-10-02" },
+    { "description": "Minoxyqure-F Topical Spray 60ml", "qty": 1, "rate": 38500, "amount": 38500, "unit": "Bottle", "batch": "1254", "expiry": "2027-12-31" },
+    { "description": "Flucamox IV", "qty": 5, "rate": 17000, "amount": 85000, "unit": "Vial", "batch": "526545", "expiry": "2029-04-01" },
+    { "description": "Caffeine inj 60mg/2ml", "qty": 5, "rate": 22000, "amount": 110000, "unit": "Piece", "batch": "010726", "expiry": "2029-07-01" },
+    { "description": "Eco Check HIV Complete Test Kits 1s", "qty": 5, "rate": 3800, "amount": 19000, "unit": "Piece", "batch": "26050701", "expiry": "2028-05-01" },
+    { "description": "Misoclear 200mgs", "qty": 2, "rate": 7500, "amount": 15000, "unit": "Packet", "batch": "MCL2505053", "expiry": "2027-04-01" },
+    { "description": "Nebilong H", "qty": 5, "rate": 32000, "amount": 160000, "unit": "Packet", "batch": "NBHY0059", "expiry": "2027-05-01" },
+    { "description": "Crepe Bandages 10cm", "qty": 5, "rate": 1400, "amount": 7000, "unit": "Piece", "batch": "25990804", "expiry": "2030-07-31" },
+    { "description": "Salbutamol Inhlar ( O )", "qty": 1, "rate": 6500, "amount": 6500, "unit": "Piece", "batch": "MB04789B", "expiry": "2028-05-31" },
+    { "description": "Isoryn Pead Nasal Drops", "qty": 5, "rate": 5400, "amount": 27000, "unit": "Bottle", "batch": "260558", "expiry": "2029-02-20" },
+    { "description": "Isoryn Adult Nasal Drops", "qty": 5, "rate": 5300, "amount": 26500, "unit": "Bottle", "batch": "251486", "expiry": "2028-06-30" },
+    { "description": "Arbital 80 H 30’S Tabs", "qty": 1, "rate": 28000, "amount": 28000, "unit": "Packet", "batch": "TKTP0046", "expiry": "2028-04-30" }
+  ]
+}

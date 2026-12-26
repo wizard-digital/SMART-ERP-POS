@@ -130,6 +130,10 @@ const purgeObj = (d: StoredDoc) => di(d).lifecycle?.purge;
 const isObj = (v: unknown) => v != null && typeof v === 'object';
 
 function makeService() {
+  return makeHarnessService();
+}
+
+function makeHarnessService() {
   const svc = new DocumentIntelligenceService({} as never);
   const docNoKey = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ');
   (svc as unknown as { repo: unknown }).repo = {
@@ -144,6 +148,13 @@ function makeService() {
         })
         .map((d) => structuredClone(d)),
     findGoodsReceiptStatus: async () => null,
+    findPurchaseOrderStatus: async () => null,
+    updateMetadataIfUnchanged: async (id: string, expected: Record<string, unknown>, metadata: Record<string, unknown>) => {
+      const doc = store.get(id);
+      if (!doc || JSON.stringify(doc.metadata) !== JSON.stringify(expected)) return false;
+      store.set(id, { ...doc, metadata: structuredClone(metadata) });
+      return true;
+    },
     findRetentionPolicyOverride: async () => policyOverride,
     findBusinessDependencies: async (id: string) => deps.get(id) ?? [],
     findOtherFileReferences: async (p: string, excludeId: string) =>
@@ -639,15 +650,150 @@ describe('duplicates across lifecycle stages', () => {
     for (let i = 0; i < 2; i++) expect((await svc.get('maybe')).state?.reuseBlock ?? null).toBeNull();
   });
 
-  it('same invoice number from a different confirmed supplier is not a duplicate', async () => {
+  it('same invoice number from a different supplier (on paper and confirmed) is not a duplicate', async () => {
     const svc = makeService();
     put('used', makeState({ linkedBusiness: { purchaseOrderId: 'po-1' } }));
     const other = makeState({ contentHash: 'hash-z' });
     (other.matching as any).supplier.supplierId = 'sup-2';
+    // Same paper supplier with a different match is a probable duplicate (reuseGuard suite).
+    (other.extraction as any).header.supplierName = 'Mukwano Distributors';
     put('other', other);
     const res = await svc.get('other');
     expect(res.state?.duplicateMatches ?? []).toEqual([]);
     expect(res.state?.reuseBlock ?? null).toBeNull();
+  });
+});
+
+describe('linked goods receipt read live', () => {
+  const linked = {
+    purchaseOrderId: 'po-1',
+    purchaseOrderNumber: 'PO-1',
+    goodsReceiptId: 'gr-1',
+    goodsReceiptNumber: 'GR-0025',
+    grPreparedAt: '2026-12-18T08:00:00.000Z',
+    grPreparedBy: ADMIN,
+  };
+  const serviceWithGr = (grStatus: string) => {
+    const svc = makeService();
+    const repo = (svc as unknown as { repo: Record<string, unknown> }).repo;
+    repo.findGoodsReceiptStatus = async () => ({ status: grStatus, receiptNumber: 'GR-0025' });
+    repo.findPurchaseOrderStatus = async () => ({ status: 'PENDING', orderNumber: 'PO-1' });
+    return svc;
+  };
+
+  it('a cancelled draft receipt is released; the PO link stays and repeated opens are stable', async () => {
+    put('d1', makeState({ status: 'READY_FOR_ADAPTER', linkedBusiness: linked }));
+    const svc = serviceWithGr('CANCELLED');
+    const res = await svc.get('d1');
+    expect(res.state?.status).toBe('READY_FOR_ADAPTER');
+    expect(stateOf('d1').linkedBusiness).toEqual({ purchaseOrderId: 'po-1', purchaseOrderNumber: 'PO-1' });
+    const stored = JSON.stringify(store.get('d1')!.metadata);
+    await svc.get('d1');
+    await svc.get('d1');
+    expect(JSON.stringify(store.get('d1')!.metadata)).toBe(stored);
+  });
+
+  it('a draft receipt still open keeps its link', async () => {
+    put('d1', makeState({ status: 'READY_FOR_ADAPTER', linkedBusiness: linked }));
+    await serviceWithGr('DRAFT').get('d1');
+    expect(stateOf('d1').linkedBusiness).toEqual(linked);
+  });
+});
+
+describe('product-region rule changes and evidence behind a PO', () => {
+  const withFooter = (linkedBusiness: Record<string, unknown> | null) => {
+    const s = makeState({ status: 'READY_FOR_ADAPTER', linkedBusiness });
+    (s.extraction as any).lines = [
+      { sourceLineNumber: 1, description: 'Dynapar Tabs', quantity: 2, unitPrice: 6750, lineTotal: 13500 },
+      { sourceLineNumber: 2, description: 'shillings and seventy-five cents only VAT VAT', quantity: null, unitPrice: 1, lineTotal: 1 },
+    ];
+    (s.extraction as any).productRegion = { revision: 1, at: '2026-12-01T00:00:00.000Z' };
+    return s;
+  };
+
+  it('an upload already on a PO keeps its stored extraction untouched', async () => {
+    put('d1', withFooter({ purchaseOrderId: 'po-1', purchaseOrderNumber: 'PO-1' }));
+    const before = JSON.stringify(stateOf('d1').extraction);
+    await makeService().get('d1');
+    expect(JSON.stringify(stateOf('d1').extraction)).toBe(before);
+  });
+
+  it('an upload still in review is healed once and stays stable', async () => {
+    put('d1', withFooter(null));
+    const svc = makeService();
+    await svc.get('d1');
+    expect(stateOf('d1').extraction.lines.map((l: { description: string }) => l.description)).toEqual(['Dynapar Tabs']);
+    const stored = JSON.stringify(store.get('d1')!.metadata);
+    await svc.get('d1');
+    expect(JSON.stringify(store.get('d1')!.metadata)).toBe(stored);
+  });
+});
+
+describe('photo values flagged for review must be confirmed before ready', () => {
+  // Matched lines look their product up; no rows means no catalogue enrichment.
+  const makeService = () => {
+    const svc = makeHarnessService();
+    (svc as unknown as { pool: unknown }).pool = { query: async () => ({ rows: [], rowCount: 0 }) };
+    return svc;
+  };
+  const photoState = () => {
+    const s = makeState();
+    const photo = (status: string) => ({ photoTable: { status, quantity: { basis: status === 'review' ? 'derived' : 'read' } } });
+    (s.extraction as any).header.total = 13500;
+    (s.extraction as any).lines = [
+      { sourceLineNumber: 1, description: 'Salbutamol 10x10', quantity: 2, unitPrice: 2000, lineTotal: 4000, raw: photo('confirmed') },
+      { sourceLineNumber: 2, description: 'Canditral 1x4', quantity: 2, unitPrice: 4750, lineTotal: 9500, raw: photo('review') },
+    ];
+    (s.matching as any).lines = [1, 2].map((n) => ({ sourceLineNumber: n, status: 'MATCHED_MANUAL', localProductId: `p${n}` }));
+    return s;
+  };
+
+  it('blocks ready with the line numbers; an audited confirm unblocks it; repeat confirm records nothing', async () => {
+    put('d1', photoState());
+    const svc = makeService();
+    const before = await svc.get('d1');
+    const gate = docIntelligenceWorkbench(before.state as never).actions.markReady;
+    expect(gate.allowed).toBe(false);
+    expect(gate.reason).toMatch(/^Line 2: values read from the photo were not all printed clearly/);
+    await expect(svc.markReadyForAdapter('d1', actor as never)).rejects.toMatchObject({ statusCode: 409, message: expect.stringMatching(/^Line 2: values read/) });
+    expect(stateOf('d1').status).toBe('NEEDS_REVIEW');
+
+    await expect(svc.correct('d1', 'lineNo.2.reviewConfirmed', 'yes', actor as never)).rejects.toMatchObject({ statusCode: 400 });
+    await svc.correct('d1', 'lineNo.2.reviewConfirmed', true, actor as never, 'Checked against the photo');
+    expect(stateOf('d1').extraction.lines[1]).toMatchObject({ reviewConfirmed: true, quantity: 2, unitPrice: 4750, lineTotal: 9500 });
+    expect(stateOf('d1').corrections).toEqual([
+      expect.objectContaining({ path: 'lineNo.2.reviewConfirmed', previousValue: null, newValue: true, correctedBy: ADMIN, reason: 'Checked against the photo' }),
+    ]);
+    expect(logAction).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ newValues: expect.objectContaining({ path: 'lineNo.2.reviewConfirmed', newValue: true }) }),
+      expect.anything(),
+    );
+    await svc.correct('d1', 'lineNo.2.reviewConfirmed', true, actor as never);
+    expect(stateOf('d1').corrections).toHaveLength(1);
+
+    // Repeated opens keep the confirmation (no rebuild of the lines drops it).
+    for (let i = 0; i < 2; i++) expect((await svc.get('d1')).state?.extraction?.lines[1]?.reviewConfirmed).toBe(true);
+    expect(docIntelligenceWorkbench((await svc.get('d1')).state as never).actions.markReady.allowed).toBe(true);
+    const ready = await svc.markReadyForAdapter('d1', actor as never);
+    expect(ready.state?.status).toBe('READY_FOR_ADAPTER');
+  });
+
+  it('a wrong figure still blocks after confirm (the totals check runs first)', async () => {
+    const s = photoState();
+    (s.extraction as any).lines[1].reviewConfirmed = true;
+    (s.extraction as any).lines[1].lineTotal = 9000;
+    put('d1', s);
+    const svc = makeService();
+    await expect(svc.markReadyForAdapter('d1', actor as never)).rejects.toMatchObject({ statusCode: 409, message: expect.stringMatching(/^Line 2 \(Canditral 1x4\): 2 × 4,750/) });
+  });
+
+  it('lines that are not photo review lines need no confirm', async () => {
+    const s = photoState();
+    (s.extraction as any).lines[1].raw = { photoTable: { status: 'confirmed' } };
+    put('d1', s);
+    const ready = await makeService().markReadyForAdapter('d1', actor as never);
+    expect(ready.state?.status).toBe('READY_FOR_ADAPTER');
   });
 });
 

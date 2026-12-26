@@ -106,4 +106,30 @@ describe('document intelligence workbench', () => {
     const state = reviewed();
     expect(docIntelligenceWorkbench(state).actions.cancel.allowed).toBe(true);
   });
+
+  it('a reuse-blocked copy shows its lines locked, as the server refuses the edits', () => {
+    const state = reviewed();
+    state.reuseBlock = {
+      otherDocumentId: 'doc-used',
+      otherFilename: 'supplier-invoice-SBILL-2026-1908.pdf',
+      match: 'SAME_FILE',
+      otherReceived: true,
+      purchaseOrderNumber: null,
+      goodsReceiptNumber: 'GR-2026-0026',
+    };
+    state.matching!.lines.push({
+      sourceLineNumber: 2,
+      status: 'MISSING',
+      localProductId: null,
+      reason: null,
+      candidates: [],
+    });
+    for (const line of state.matching!.lines) {
+      const view = docIntLinePresentation(state, line);
+      expect(view).toMatchObject({ productLocked: true, lotsLocked: true });
+      expect(() => assertDocIntelligenceAction(state, 'editProduct')).toThrow(/already used/i);
+      expect(() => assertDocIntelligenceAction(state, 'editLots')).toThrow(/already used/i);
+    }
+    expect(docIntelligenceWorkbench(state).actions.cancel.allowed).toBe(true);
+  });
 });

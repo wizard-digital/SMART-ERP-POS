@@ -33,6 +33,9 @@ function clampByte(n: number): number {
   return Math.max(0, Math.min(255, n | 0));
 }
 
+/** Let queued requests run between full-page pixel passes (each pass is one blocking loop). */
+const yieldToEventLoop = () => new Promise<void>((resolve) => setImmediate(resolve));
+
 /**
  * Estimate rotation via projection variance heuristic (0 / 90 / 180 / 270).
  * Returns degrees clockwise to apply before OCR when confidence is clear.
@@ -91,7 +94,7 @@ async function rotatePngBuffer(png: Buffer, degrees: number): Promise<Buffer> {
   ctx.translate(w / 2, h / 2);
   ctx.rotate((degrees * Math.PI) / 180);
   ctx.drawImage(img, -img.width / 2, -img.height / 2);
-  return out.toBuffer('image/png');
+  return out.encode('png');
 }
 
 /**
@@ -141,6 +144,7 @@ export async function preprocessImageForOcr(
     }
     gray[p] = clampByte(0.299 * r + 0.587 * g + 0.114 * b);
   }
+  await yieldToEventLoop();
 
   // Percentile stretch to lift shadow / reduce glare washout.
   const hist = new Uint32Array(256);
@@ -175,6 +179,7 @@ export async function preprocessImageForOcr(
   for (let i = 0; i < gray.length; i++) {
     stretched[i] = clampByte(((gray[i] - lo) * 255) / span);
   }
+  await yieldToEventLoop();
 
   // Mild unsharp mask (3x3) to help thin printed glyphs / batch-expiry text.
   const sharp = new Uint8Array(stretched.length);
@@ -201,6 +206,7 @@ export async function preprocessImageForOcr(
       sharp[i] = clampByte(stretched[i] + 0.75 * (stretched[i] - blur));
     }
   }
+  await yieldToEventLoop();
 
   for (let i = 0, p = 0; i < data.length; i += 4, p++) {
     const v = sharp[p];
@@ -210,9 +216,10 @@ export async function preprocessImageForOcr(
     data[i + 3] = 255;
   }
   ctx.putImageData(imageData, 0, 0);
+  await yieldToEventLoop();
 
   const rot = estimateCardinalRotationDegrees(width, height, sharp);
-  let png = canvas.toBuffer('image/png');
+  let png = await canvas.encode('png');
   if (rot !== 0) {
     png = await rotatePngBuffer(png, rot);
     warnings.push(`OCR preprocess: auto-rotated ${rot}° on derived page image (source unchanged).`);
@@ -268,7 +275,7 @@ export async function cropGoodsTableBand(
     'OCR preprocess: cropped to goods-table band for clearer product names (source unchanged).',
   );
   return {
-    png: canvas.toBuffer('image/png'),
+    png: await canvas.encode('png'),
     width,
     height,
     warnings,

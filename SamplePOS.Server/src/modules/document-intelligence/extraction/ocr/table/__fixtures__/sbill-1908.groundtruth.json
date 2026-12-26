@@ -1,0 +1,31 @@
+{
+  "fixture": "sbill-1908-screen-photo.jpeg",
+  "fixtureSha256Prefix": "F03657EDCDC84637",
+  "verifiedBy": "operator, 2026-12-24 (confirmed in chat against the photograph)",
+  "document": {
+    "title": "SUPPLIER INVOICE",
+    "number": "SBILL-2026-1908",
+    "supplier": "PHARMACURE COMPANY LIMITED",
+    "supplierRef": "INV-GR-2026-1926",
+    "invoiceDate": "2026-12-08",
+    "dueDate": "2027-01-07",
+    "currency": "UGX",
+    "subtotal": 1429000,
+    "total": 1429000,
+    "paid": 1250000,
+    "balance": 179000
+  },
+  "notes": [
+    "Phone photo of a monitor showing the app's own supplier invoice PDF; upright, slight perspective, screen moire.",
+    "Column headings are '# | PRODUCT/SERVICE | QTY | UNIT COST | TOTAL'; quantities carry the unit 'EA'.",
+    "The mouse pointer covers the last digits of the Total line (printed 1,429,000.00).",
+    "The summary panel at the top right (Total / Paid / Balance) and the payment history are not line items."
+  ],
+  "lines": [
+    { "description": "Mounjaro(tirzepatide 5mg/0.6ml inj)", "qty": 1, "rate": 1250000, "amount": 1250000 },
+    { "description": "Tigecycline 50mg Injection IV", "qty": 2, "rate": 20000, "amount": 40000 },
+    { "description": "Lidocaine spray (xylocaine)", "qty": 2, "rate": 40000, "amount": 80000 },
+    { "description": "Budesonide Nebules 20s", "qty": 20, "rate": 1750, "amount": 35000 },
+    { "description": "Hypertonic saline 3% (Pulmoclear 3%)", "qty": 6, "rate": 4000, "amount": 24000 }
+  ]
+}

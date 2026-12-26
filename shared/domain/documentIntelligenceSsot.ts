@@ -77,7 +77,7 @@ export type DocIntelligenceClassification = (typeof DOC_INTELLIGENCE_CLASSIFICAT
 const ALLOWED_TRANSITIONS: Record<DocIntelligenceStatus, readonly DocIntelligenceStatus[]> = {
   UPLOADED: ['QUEUED', 'PROCESSING', 'FAILED', 'CANCELLED'],
   QUEUED: ['PROCESSING', 'FAILED', 'CANCELLED'],
-  PROCESSING: ['EXTRACTED', 'NEEDS_REVIEW', 'FAILED'],
+  PROCESSING: ['EXTRACTED', 'NEEDS_REVIEW', 'FAILED', 'CANCELLED'],
   EXTRACTED: ['NEEDS_REVIEW', 'READY_FOR_ADAPTER', 'CANCELLED', 'PROCESSING'],
   NEEDS_REVIEW: ['EXTRACTED', 'NEEDS_REVIEW', 'READY_FOR_ADAPTER', 'CANCELLED', 'PROCESSING'],
   READY_FOR_ADAPTER: ['NEEDS_REVIEW', 'COMMITTED', 'CANCELLED', 'PROCESSING'],
@@ -175,6 +175,8 @@ export const DOC_LOT_FLAGS = [
   'ASSOCIATION_AMBIGUOUS',
   /** Several lots on one line whose quantities are missing or do not add up to the line quantity. */
   'QUANTITY_UNCONFIRMED',
+  /** A d/m date read in the day/month order the same document's unambiguous dates prove. */
+  'DATE_ORDER_INFERRED',
 ] as const;
 export type DocLotFlag = (typeof DOC_LOT_FLAGS)[number];
 
@@ -226,6 +228,8 @@ export interface DocIntelligenceExtractedLine {
    * One product may have several lots; each stays a distinct proposed lot.
    */
   proposedLots?: DocIntelligenceProposedLot[];
+  /** Operator checked this line's values against the source (required for photo lines flagged for review). */
+  reviewConfirmed?: boolean;
   raw?: Record<string, unknown>;
   provenance?: DocIntelligenceProvenance[];
 }
@@ -506,6 +510,7 @@ export function isDocIntReviewBlockingWarning(warning: string): boolean {
   if (w.includes('all pages were read')) return false;
   if (w.includes('photograph treated as product')) return false;
   if (w.startsWith('ocr engine:')) return false;
+  if (w.startsWith('photo geometry:')) return false;
   if (w.startsWith('ocr preprocess:')) return false;
   if (w.startsWith('ocr multi-psm')) return false;
   if (w.includes('used local ocr') || w.includes('used local tesseract')) return false;
@@ -519,7 +524,263 @@ export function isDocIntReviewBlockingWarning(warning: string): boolean {
   return true;
 }
 
+const DOCINT_HEADER_TEXT_FIELDS = [
+  'supplierName',
+  'customerName',
+  'externalDocumentNumber',
+  'documentDate',
+  'dueDate',
+  'currency',
+  'purchaseOrderReference',
+  'deliveryReference',
+  'taxId',
+  'paymentStatus',
+  'supplierReference',
+  'goodsReceiptReference',
+  'paymentTerms',
+] as const;
+const DOCINT_HEADER_NUMBER_FIELDS = [
+  'subtotal',
+  'discountTotal',
+  'freight',
+  'taxTotal',
+  'total',
+  'amountPaid',
+  'outstandingBalance',
+] as const;
+const DOCINT_LINE_TEXT_FIELDS = [
+  'sku',
+  'supplierProductCode',
+  'manufacturerCode',
+  'barcode',
+  'description',
+  'brand',
+  'packSize',
+  'uom',
+] as const;
+const DOCINT_LINE_NUMBER_FIELDS = ['quantity', 'unitPrice', 'discount', 'taxRate', 'taxAmount', 'lineTotal'] as const;
+
+export type DocIntCorrectionTarget =
+  | { kind: 'header'; field: string; value: string | number | null; path: string }
+  | { kind: 'line'; index: number; sourceLineNumber: number; field: string; value: unknown; path: string };
+
+function correctionValue(field: string, numeric: boolean, raw: unknown): string | number | null {
+  if (raw === null || raw === undefined || (typeof raw === 'string' && raw.trim() === '')) return null;
+  if (numeric) {
+    const n = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw.replace(/,/g, '').trim()) : NaN;
+    if (!Number.isFinite(n)) throw new Error(`${field} must be a number`);
+    return n;
+  }
+  if (typeof raw !== 'string' && typeof raw !== 'number') throw new Error(`${field} must be text`);
+  const s = String(raw).trim();
+  if (s.length > 500) throw new Error(`${field} is too long`);
+  return s;
+}
+
+/**
+ * The only fields an operator may correct. Lines are addressed by printed line number
+ * (`lineNo.<n>.<field>`) — `lines.<index>.<field>` is accepted for existing rows only.
+ * Line numbers themselves are never editable: matching, PO and GR rows are keyed by them.
+ */
+export function resolveDocIntCorrection(
+  path: string,
+  rawValue: unknown,
+  lines: ReadonlyArray<Pick<DocIntelligenceExtractedLine, 'sourceLineNumber'>>,
+): DocIntCorrectionTarget {
+  const header = /^header\.([A-Za-z]+)$/.exec(path);
+  if (header) {
+    const field = header[1]!;
+    const numeric = (DOCINT_HEADER_NUMBER_FIELDS as readonly string[]).includes(field);
+    if (!numeric && !(DOCINT_HEADER_TEXT_FIELDS as readonly string[]).includes(field)) {
+      throw new Error(`header.${field} cannot be corrected`);
+    }
+    return { kind: 'header', field, value: correctionValue(field, numeric, rawValue), path };
+  }
+  const line = /^(lineNo|lines)\.(\d{1,6})\.([A-Za-z]+)$/.exec(path);
+  if (!line) throw new Error(`Unsupported correction path: ${path}`);
+  const [, mode, ref, field] = line as unknown as [string, string, string, string];
+  const index =
+    mode === 'lineNo' ? lines.findIndex((l) => Number(l.sourceLineNumber) === Number(ref)) : Number(ref);
+  if (index < 0 || index >= lines.length) throw new Error(`No extraction line ${mode === 'lineNo' ? 'numbered' : 'at index'} ${ref}`);
+  const sourceLineNumber = Number(lines[index]!.sourceLineNumber);
+  const canonical = `lineNo.${sourceLineNumber}.${field}`;
+  if (field === 'proposedLots') {
+    if (!Array.isArray(rawValue)) throw new Error('proposedLots must be an array');
+    return { kind: 'line', index, sourceLineNumber, field, value: rawValue, path: canonical };
+  }
+  if (field === 'reviewConfirmed') {
+    if (typeof rawValue !== 'boolean') throw new Error('reviewConfirmed must be true or false');
+    return { kind: 'line', index, sourceLineNumber, field, value: rawValue, path: canonical };
+  }
+  const numeric = (DOCINT_LINE_NUMBER_FIELDS as readonly string[]).includes(field);
+  if (!numeric && !(DOCINT_LINE_TEXT_FIELDS as readonly string[]).includes(field)) {
+    throw new Error(`Line field ${field} cannot be corrected`);
+  }
+  return { kind: 'line', index, sourceLineNumber, field, value: correctionValue(field, numeric, rawValue), path: canonical };
+}
+
+const finiteOrNull = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+
+/**
+ * qty × price (less the line's discount, plus its tax) = the line amount, within the rounding the
+ * printed figures allow. Null when the line lacks a quantity, price or amount.
+ */
+export function docIntLineAmountReconciles(
+  l: Pick<DocIntelligenceExtractedLine, 'quantity' | 'unitPrice' | 'lineTotal' | 'discount' | 'taxAmount' | 'taxRate'>,
+): boolean | null {
+  const q = finiteOrNull(l.quantity);
+  const p = finiteOrNull(l.unitPrice);
+  const amount = finiteOrNull(l.lineTotal);
+  if (q == null || p == null || amount == null) return null;
+  const base = q * p;
+  const discount = finiteOrNull(l.discount) ?? 0;
+  const tax = finiteOrNull(l.taxAmount) ?? 0;
+  const rate = finiteOrNull(l.taxRate);
+  const readings = [base, base - discount, base + tax, base - discount + tax];
+  if (rate != null) readings.push(base * (1 + rate / 100), (base - discount) * (1 + rate / 100));
+  const tolerance =
+    Math.abs(q) * (Number.isInteger(p) ? 0.5 : 0.005) + (Number.isInteger(amount) ? 0.5 : 0) + 0.01;
+  return readings.some((r) => Math.abs(r - amount) <= tolerance);
+}
+
+function lineArithmeticMismatch(lines: DocIntelligenceExtractedLine[]): string | null {
+  const fmt = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 2 });
+  const bad = lines.filter((l) => docIntLineAmountReconciles(l) === false);
+  if (!bad.length) return null;
+  const l = bad[0];
+  const others = bad.length > 1 ? ` (${bad.length - 1} more line${bad.length > 2 ? 's' : ''} also do not add up)` : '';
+  return `Line ${l.sourceLineNumber}${l.description ? ` (${l.description})` : ''}: ${fmt(l.quantity!)} × ${fmt(l.unitPrice!)} = ${fmt(l.quantity! * l.unitPrice!)} but the line amount is ${fmt(l.lineTotal!)} — quantity or price misread${others}. Correct the line.`;
+}
+
+/**
+ * Amounts that do not reconcile: a line whose quantity × price is not its amount, or lines vs
+ * printed totals (a missing or duplicated product row). Accepts any legitimate reading of the
+ * header (pre-/post-tax, discount, freight); null when it reconciles or cannot be checked.
+ */
+export function docIntTotalsMismatch(state: Pick<DocIntelligenceState, 'extraction'>): string | null {
+  const lines = state.extraction?.lines ?? [];
+  const perLine = lineArithmeticMismatch(lines);
+  if (perLine) return perLine;
+  const h = state.extraction?.header;
+  const subtotal = finiteOrNull(h?.subtotal);
+  const total = finiteOrNull(h?.total);
+  if (!lines.length || (subtotal == null && total == null)) return null;
+  let sum = 0;
+  for (const l of lines) {
+    const amount =
+      finiteOrNull(l.lineTotal) ??
+      (finiteOrNull(l.quantity) != null && finiteOrNull(l.unitPrice) != null ? l.quantity! * l.unitPrice! : null);
+    if (amount == null) return null;
+    sum += amount;
+  }
+  const tax = finiteOrNull(h?.taxTotal) ?? 0;
+  const discount = finiteOrNull(h?.discountTotal) ?? 0;
+  const freight = finiteOrNull(h?.freight) ?? 0;
+  const readings = [
+    subtotal,
+    subtotal != null ? subtotal - discount : null,
+    total,
+    total != null ? total - tax : null,
+    total != null ? total - tax - freight + discount : null,
+  ].filter((v): v is number => v != null);
+  const tolerance = 0.01 * lines.length + 0.01;
+  if (readings.some((r) => Math.abs(r - sum) <= tolerance)) return null;
+  const printed = subtotal ?? total!;
+  const fmt = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 2 });
+  return `Line amounts add up to ${fmt(sum)} but the document shows ${subtotal != null ? 'subtotal' : 'total'} ${fmt(printed)} — a row may be missing, duplicated or misread. Correct the lines or the printed total.`;
+}
+
+const STORED_TOTALS_WARNING = /^Line totals \(.*\) do not equal document total \(/i;
+const STORED_SUMMARY = /^(?:Some fields need review\.|Extraction summary:)\s/i;
+
+function liveSummary(summary: string, lines: DocIntelligenceExtractedLine[]): string {
+  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+  const withLots = lines.filter((l) =>
+    (l.proposedLots ?? []).some((p) => p.batchNumber || p.expiryDate || p.originalExpiryText),
+  ).length;
+  const needConfirm = lines.reduce(
+    (n, l) =>
+      n +
+      (l.proposedLots ?? []).filter(
+        (p) =>
+          p.reviewStatus === 'NEEDS_CONFIRMATION' ||
+          p.flags.includes('AMBIGUOUS_DATE') ||
+          p.flags.includes('ASSOCIATION_AMBIGUOUS'),
+      ).length,
+    0,
+  );
+  let s = summary.replace(/\b\d+ product lines? extracted/, `${plural(lines.length, 'product line')} extracted`);
+  s = withLots
+    ? s.replace(/\b\d+ with batch\/expiry/, `${withLots} with batch/expiry`)
+    : s.replace(/;\s*\d+ with batch\/expiry/, '');
+  s = needConfirm
+    ? s.replace(/\b\d+ batch\/expiry values? need confirmation/, `${plural(needConfirm, 'batch/expiry value')} need confirmation`)
+    : s.replace(/;?\s*\d+ batch\/expiry values? need confirmation/, '');
+  if (!needConfirm && !/photo\/OCR confidence/i.test(s)) s = s.replace(/^Some fields need review\./i, 'Extraction summary:');
+  return s;
+}
+
+/**
+ * Extraction warnings as the operator should see them now. Counts and totals written at parse
+ * time go stale once lines change (product-region heal, lot scan, corrections), so they are
+ * always read live from the current lines.
+ */
+export function docIntDisplayWarnings(state: Pick<DocIntelligenceState, 'extraction'>): string[] {
+  const lines = state.extraction?.lines ?? [];
+  // A photo line the operator confirmed no longer needs its reader's review note.
+  const checked = lines
+    .filter((l) => docIntPhotoReviewLine(l) && l.reviewConfirmed === true)
+    .map((l) => `Line ${l.sourceLineNumber} (`);
+  const stored = (state.extraction?.warnings ?? [])
+    .filter((w) => !STORED_TOTALS_WARNING.test(w))
+    .filter((w) => !checked.some((prefix) => w.startsWith(prefix)))
+    .map((w) => (STORED_SUMMARY.test(w) ? liveSummary(w, lines) : STORED_PHOTO_SUMMARY.test(w) ? livePhotoSummary(state) : w));
+  const totals = docIntTotalsMismatch(state);
+  const unconfirmed = docIntUnconfirmedValues(state);
+  return [...stored, ...(totals ? [totals] : []), ...(unconfirmed ? [unconfirmed] : [])];
+}
+
+const STORED_PHOTO_SUMMARY = /^Photo table: \d+ line\(s\) read, /;
+
+function livePhotoSummary(state: Pick<DocIntelligenceState, 'extraction'>): string {
+  const lines = state.extraction?.lines ?? [];
+  const photo = lines.filter((l) => (l.raw as { photoTable?: unknown } | undefined)?.photoTable != null);
+  const review = photo.filter((l) => docIntPhotoReviewLine(l));
+  const checked = review.filter((l) => l.reviewConfirmed === true).length;
+  let s =
+    `Photo table: ${photo.length} line(s) read, ${photo.length - review.length} confirmed by qty × rate = amount, ` +
+    `${review.length - checked} need review${checked ? `, ${checked} checked by you` : ''}.`;
+  const total = finiteOrNull(state.extraction?.header?.total);
+  const allAmounts = lines.every(
+    (l) => finiteOrNull(l.lineTotal) != null || (finiteOrNull(l.quantity) != null && finiteOrNull(l.unitPrice) != null),
+  );
+  if (total != null && lines.length && allAmounts && !docIntTotalsMismatch(state)) {
+    s += ` Line amounts match the printed total ${total}.`;
+  }
+  return s;
+}
+
+/** Photo-read lines the reader flagged for review (a value computed, unreadable or ambiguous). */
+export function docIntPhotoReviewLine(l: Pick<DocIntelligenceExtractedLine, 'raw'>): boolean {
+  const photo = (l.raw as { photoTable?: { status?: unknown } } | undefined)?.photoTable;
+  return photo?.status === 'review';
+}
+
+/** Photo lines flagged for review that the operator has not confirmed; null when none. */
+export function docIntUnconfirmedValues(state: Pick<DocIntelligenceState, 'extraction'>): string | null {
+  const open = (state.extraction?.lines ?? []).filter((l) => docIntPhotoReviewLine(l) && l.reviewConfirmed !== true);
+  if (!open.length) return null;
+  const nums = open.map((l) => l.sourceLineNumber).join(', ');
+  return `Line${open.length > 1 ? 's' : ''} ${nums}: values read from the photo were not all printed clearly. Check ${open.length > 1 ? 'each line' : 'the line'} against the photo, correct any wrong value, then confirm.`;
+}
+
+/** First reason the document cannot be marked ready on its figures; null when they are settled. */
+export function docIntReviewBlocker(state: Pick<DocIntelligenceState, 'extraction'>): string | null {
+  return docIntTotalsMismatch(state) ?? docIntUnconfirmedValues(state);
+}
+
 export function isReadyForAdapter(state: DocIntelligenceState): boolean {
+  if (docIntReviewBlocker(state)) return false;
   if (state.classification === 'UNKNOWN') return false;
   if (!state.matching?.supplier?.supplierId) return false;
   const lines = state.matching.lines ?? [];
@@ -531,5 +792,8 @@ export function isReadyForAdapter(state: DocIntelligenceState): boolean {
   }
   // PDF quotation with no lines cannot draft PO lines — not ready
   if (lines.length === 0) return false;
+  // Every extracted product row needs a matching row (matched or skipped) — none silently left out.
+  const covered = new Set(lines.map((l) => l.sourceLineNumber));
+  if ((state.extraction?.lines ?? []).some((e) => !covered.has(e.sourceLineNumber))) return false;
   return true;
 }

@@ -13,10 +13,10 @@ import type {
   DocIntProductRegionMeta,
   DocIntelligenceState,
 } from './documentIntelligenceSsot.js';
-import type { DocIntelligenceMatchingState } from './documentIntelligenceMatchingSsot.js';
+import type { DocIntelligenceMatchingState, DocLineMatchResult } from './documentIntelligenceMatchingSsot.js';
 
 /** Bump when product-region sanitisation rules change — triggers one durable heal. */
-export const DOCINT_PRODUCT_REGION_REVISION = 1;
+export const DOCINT_PRODUCT_REGION_REVISION = 2;
 
 export type { DocIntProductRegionMeta };
 
@@ -92,6 +92,16 @@ export function isTableColumnHeaderLabel(text: string): boolean {
   );
 }
 
+const NUMBER_WORD =
+  /\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion)\b/gi;
+
+/** "… thousand shillings and seventy-five cents only" — the total written out, not a product. */
+export function isAmountInWords(text: string): boolean {
+  const t = String(text || '');
+  if (/\b(?:shillings?|cents?|dollars?|euros?|pounds?)\b/i.test(t) && /\bonly\b/i.test(t)) return true;
+  return (t.match(NUMBER_WORD)?.length ?? 0) >= 3 && /\b(?:and|only|shillings?|cents?)\b/i.test(t);
+}
+
 /**
  * True when a candidate product line is actually financial summary chrome.
  * A monetary value alone is not enough to keep a summary label as a product.
@@ -110,6 +120,7 @@ export function isFinancialSummaryProductCandidate(
   }
   if (isTableColumnHeaderLabel(desc) && line.quantity == null) return true;
   if (/^page\s+\d+(\s+of\s+\d+)?$/i.test(chrome)) return true;
+  if (isAmountInWords(chrome)) return true;
   if (/^(?:tin|vat|pin|tax\s*id)\b/i.test(chrome) && line.quantity == null) return true;
 
   return false;
@@ -182,14 +193,18 @@ export function sanitizeExtractionProductLines(
 } {
   const before = extraction.lines ?? [];
   const goods = filterProductLines(before);
+  // Removal is per row: a summary row printed with a product's line number is still removed,
+  // and that number stays with the product (it is not reported as removed).
+  const goodRows = new Set(goods);
+  const removedRows = before.filter((l) => !goodRows.has(l));
   const kept = new Set(goods.map((l) => l.sourceLineNumber));
-  const removedSourceLineNumbers = before
-    .filter((l) => !kept.has(l.sourceLineNumber))
-    .map((l) => l.sourceLineNumber);
+  const removedSourceLineNumbers = [...new Set(removedRows.map((l) => l.sourceLineNumber))].filter(
+    (n) => !kept.has(n),
+  );
   const revisionStale =
     !extraction.productRegion ||
     extraction.productRegion.revision !== DOCINT_PRODUCT_REGION_REVISION;
-  const changed = removedSourceLineNumbers.length > 0 || revisionStale;
+  const changed = removedRows.length > 0 || revisionStale;
   if (!changed) {
     return {
       extraction: extraction as DocIntelligenceExtractionResult & {
@@ -203,11 +218,67 @@ export function sanitizeExtractionProductLines(
     extraction: {
       ...extraction,
       lines: goods,
-      productRegion: buildProductRegionMeta(removedSourceLineNumbers.length),
+      productRegion: buildProductRegionMeta(removedRows.length),
     },
     changed: true,
     removedSourceLineNumbers,
   };
+}
+
+export const DOCINT_LINE_COLLISION_REASON =
+  'Several rows shared this line number. Confirm the product for this line.';
+
+/** Same product decision on every row → which row it belonged to does not matter. */
+function sameDecision(rows: ReadonlyArray<DocLineMatchResult>): boolean {
+  return rows.every(
+    (r) =>
+      r.status === rows[0]!.status &&
+      r.localProductId === rows[0]!.localProductId &&
+      (r.selectedPurchaseUomId ?? null) === (rows[0]!.selectedPurchaseUomId ?? null),
+  );
+}
+
+export function unresolvedCollisionRow(template: DocLineMatchResult, sourceLineNumber: number): DocLineMatchResult {
+  return {
+    ...template,
+    sourceLineNumber,
+    status: 'UNRESOLVED',
+    localProductId: null,
+    matchedOn: null,
+    selectedPurchaseUomId: null,
+    reason: DOCINT_LINE_COLLISION_REASON,
+  };
+}
+
+/**
+ * Matching rows carry no description, so when a number has more matching rows than extraction
+ * rows the owner of each match is unknown. Agreeing rows collapse; disagreeing rows are reset
+ * to UNRESOLVED (review must confirm) — a product match is never moved onto another line.
+ */
+export function reconcileMatchingRowsToExtraction(
+  matchingLines: DocLineMatchResult[],
+  extractionLines: ReadonlyArray<Pick<DocIntelligenceExtractedLine, 'sourceLineNumber'>>,
+): DocLineMatchResult[] {
+  const extractionCount = new Map<number, number>();
+  for (const l of extractionLines) extractionCount.set(l.sourceLineNumber, (extractionCount.get(l.sourceLineNumber) ?? 0) + 1);
+  const byNumber = new Map<number, DocLineMatchResult[]>();
+  for (const m of matchingLines) byNumber.set(m.sourceLineNumber, [...(byNumber.get(m.sourceLineNumber) ?? []), m]);
+  const out: DocLineMatchResult[] = [];
+  const emitted = new Set<number>();
+  for (const m of matchingLines) {
+    const n = m.sourceLineNumber;
+    if (emitted.has(n)) continue;
+    emitted.add(n);
+    const rows = byNumber.get(n)!;
+    const want = extractionCount.get(n) ?? 0;
+    if (want === 0 || rows.length <= want) {
+      out.push(...rows);
+      continue;
+    }
+    if (sameDecision(rows)) out.push(...rows.slice(0, want));
+    else for (let i = 0; i < want; i++) out.push(unresolvedCollisionRow(rows[0]!, n));
+  }
+  return out;
 }
 
 /** Drop matching rows whose extraction lines were removed as non-products. */
@@ -241,7 +312,10 @@ export function sanitizeDocIntelligenceProductRegion(state: DocIntelligenceState
     state.extraction as DocIntelligenceExtractionResult,
   );
   if (!changed) return { state, changed: false };
-  const matching = pruneMatchingForRemovedProductLines(state.matching, removedSourceLineNumbers);
+  const pruned = pruneMatchingForRemovedProductLines(state.matching, removedSourceLineNumbers);
+  const matching = pruned?.lines?.length
+    ? { ...pruned, lines: reconcileMatchingRowsToExtraction(pruned.lines, extraction.lines) }
+    : pruned;
   return {
     state: {
       ...state,

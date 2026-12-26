@@ -214,7 +214,11 @@ function filenameHints(
  */
 export function classifyDocument(input: ClassifySignals): ClassifyDocumentResult {
   const text = input.text || '';
-  const t = text.toLowerCase();
+  // "It is not a supplier invoice" and "Supplier Bill: SBILL-…" (a referenced document) are not this document's type.
+  const t = text
+    .toLowerCase()
+    .replace(/\bnot\s+an?\s+(?:supplier\s+|tax\s+|vat\s+)?(?:invoice|bill)\b[^.\n]*/g, ' ')
+    .replace(/\bsupplier\s+bill\s*[:.]?\s*sbill-\d{4}-\d+/g, ' ');
   const lines = nonEmptyLines(text);
   const bag = new Map<DocIntelligenceClassification, { score: number; reasons: string[] }>();
 
@@ -253,6 +257,9 @@ export function classifyDocument(input: ClassifySignals): ClassifyDocumentResult
     'body: generated invoice',
   );
   body('SUPPLIER_TAX_INVOICE', /\binvoice\s*(no|number|#)\b/, 3, 'body: invoice number label');
+  // Till bills print "Bill No" and a tender line instead of the word "invoice"; without priced lines neither decides.
+  body('SUPPLIER_TAX_INVOICE', /\bbill\s*(no|number|#)\b/, 2, 'body: bill number label');
+  body('SUPPLIER_TAX_INVOICE', /\b(?:cash|amount)\s+tendered\b|\bchange\s+due\b/, 1, 'body: till payment line');
   // Photographed invoices often OCR "INVOICE" + Batch/Expiry under goods without clean titles.
   const batchLabelHits = (t.match(/\bbatch\s*[:.]/gi) || []).length;
   const expiryLabelHits = (t.match(/\bexpir(?:y|ation)?\s*[:.]/gi) || []).length;

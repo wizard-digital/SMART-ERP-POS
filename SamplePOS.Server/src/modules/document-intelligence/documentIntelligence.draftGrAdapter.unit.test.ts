@@ -19,6 +19,12 @@ const noOtherUploads = {
   findRetentionPolicyOverride: async () => null,
   findBusinessDependencies: async () => [],
   findGoodsReceiptStatus: async () => null,
+  findPurchaseOrderStatus: async () => null,
+  // Heal writes land in the same simulated storage as plain writes.
+  updateMetadataIfUnchanged: async (id: string, _expected: unknown, metadata: unknown) => {
+    await (updateDocumentMetadata as (id: string, meta: unknown) => Promise<unknown>)(id, metadata);
+    return true;
+  },
 };
 const logAction = jest.fn(async () => undefined);
 
@@ -220,6 +226,54 @@ describe('DocInt draft GR adapter', () => {
       docIntelligence: { linkedBusiness: { goodsReceiptId: string } };
     };
     expect(persisted.docIntelligence.linkedBusiness.goodsReceiptId).toBe('gr-1');
+  });
+
+  it('two document lines of one product: each PO item gets only its own line (GR total = document total)', async () => {
+    const lot = (batch: string, qty: number) => ({
+      batchNumber: batch,
+      manufacturingDate: null,
+      expiryDate: '2027-08-31',
+      expiryPrecision: 'DAY',
+      originalExpiryText: '2027-08-31',
+      originalMfgText: null,
+      quantity: qty,
+      uom: 'EA',
+      sourcePage: 1,
+      fieldConfidence: 0.9,
+      reviewStatus: 'EXTRACTED',
+      flags: [],
+    });
+    const base = makeDoc();
+    const st = base.metadata.docIntelligence as Record<string, any>;
+    st.extraction.lines = [
+      { sourceLineNumber: 1, quantity: 10, unitPrice: 100, proposedLots: [lot('A', 10)] },
+      { sourceLineNumber: 2, quantity: 5, unitPrice: 100, proposedLots: [lot('B', 5)] },
+    ];
+    st.matching.lines = [1, 2].map((n) => ({
+      sourceLineNumber: n,
+      status: 'MATCHED_MANUAL',
+      localProductId: 'prod-1',
+      matchedOn: 'MANUAL',
+      reason: null,
+      uomCompatible: true,
+      candidates: [],
+    }));
+    const poItems = [
+      { id: 'poi-1', productId: 'prod-1', productName: 'Widget', quantity: 10, unitCost: 100, uomId: null },
+      { id: 'poi-2', productId: 'prod-1', productName: 'Widget', quantity: 5, unitCost: 100, uomId: null },
+    ];
+    getPOById.mockResolvedValue({ po: { id: 'po-1', status: 'PENDING', poNumber: 'PO-1' }, items: poItems } as never);
+    findById.mockResolvedValue(base as never);
+    const svc = new DocumentIntelligenceService({} as never);
+    (svc as unknown as { repo: unknown }).repo = { findById, ...noOtherUploads };
+
+    await svc.prepareDraftGoodsReceipt('doc-1', actor as never);
+    const items = (createGR.mock.calls[0]?.[1] as { items: Array<Record<string, unknown>> }).items;
+    expect(items.map((i) => [i.poItemId, i.receivedQuantity, i.batchNumber])).toEqual([
+      ['poi-1', 10, 'A'],
+      ['poi-2', 5, 'B'],
+    ]);
+    expect(items.reduce((s, i) => s + Number(i.receivedQuantity), 0)).toBe(15);
   });
 
   it('reuses existing draft GR without createGR', async () => {
@@ -483,6 +537,58 @@ describe('DocInt draft GR adapter', () => {
     expect(items.map((i) => [i.batchNumber, i.receivedQuantity])).toEqual([
       ['A', 1],
       ['B', 2],
+    ]);
+  });
+
+  it('an ambiguous expiry typed and saved by the operator reaches the draft GR; saving it again writes nothing', async () => {
+    const ambiguous = oracureLot({
+      batchNumber: '241786',
+      expiryDate: null,
+      originalExpiryText: '01/12/2029',
+      reviewStatus: 'NEEDS_CONFIRMATION',
+      flags: ['AMBIGUOUS_DATE'],
+    });
+    getPOById.mockResolvedValue(oracurePo as never);
+    latestDoc(oracureDoc([ambiguous]));
+    const svc = new DocumentIntelligenceService({} as never);
+    (svc as unknown as { repo: unknown }).repo = { findById, ...noOtherUploads };
+    // The review screen sends the old lot back with only the date fields changed.
+    const typed = { ...ambiguous, expiryDate: '2029-12-01', originalExpiryText: '2029-12-01', expiryPrecision: 'DAY' };
+    await svc.correct('doc-1', 'lines.0.proposedLots', [typed], actor as never, 'lot-review');
+    const saved = (updateDocumentMetadata.mock.calls.at(-1)?.[1] as {
+      docIntelligence: { extraction: { lines: Array<{ proposedLots: Array<{ flags: string[]; reviewStatus: string; expiryDate: string }> }> } };
+    }).docIntelligence.extraction.lines[0].proposedLots;
+    expect(saved).toEqual([expect.objectContaining({ expiryDate: '2029-12-01', reviewStatus: 'CONFIRMED', flags: [] })]);
+
+    const writes = updateDocumentMetadata.mock.calls.length;
+    await svc.correct('doc-1', 'lines.0.proposedLots', [typed], actor as never, 'lot-review');
+    expect(updateDocumentMetadata.mock.calls.length).toBe(writes);
+
+    await svc.prepareDraftGoodsReceipt('doc-1', actor as never);
+    expect((createGR.mock.calls[0]?.[1] as { items: unknown[] }).items).toEqual([
+      expect.objectContaining({ receivedQuantity: 3, batchNumber: '241786', expiryDate: '2029-12-01' }),
+    ]);
+  });
+
+  it('a lot stored by the old save (typed ISO date still flagged ambiguous) seeds its expiry on the draft GR', async () => {
+    getPOById.mockResolvedValue(oracurePo as never);
+    latestDoc(
+      oracureDoc([
+        oracureLot({
+          batchNumber: '241786',
+          expiryDate: '2029-12-01',
+          originalExpiryText: '2029-12-01',
+          expiryPrecision: 'DAY',
+          reviewStatus: 'NEEDS_CONFIRMATION',
+          flags: ['AMBIGUOUS_DATE'],
+        }),
+      ]),
+    );
+    const svc = new DocumentIntelligenceService({} as never);
+    (svc as unknown as { repo: unknown }).repo = { findById, ...noOtherUploads };
+    await svc.prepareDraftGoodsReceipt('doc-1', actor as never);
+    expect((createGR.mock.calls[0]?.[1] as { items: unknown[] }).items).toEqual([
+      expect.objectContaining({ receivedQuantity: 3, batchNumber: '241786', expiryDate: '2029-12-01' }),
     ]);
   });
 

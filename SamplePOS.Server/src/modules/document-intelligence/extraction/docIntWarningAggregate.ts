@@ -18,7 +18,12 @@ export interface WarningAggregateInput {
   lineCount?: number;
   lotsNeedingConfirm?: number;
   lotsWithBatchOrExpiry?: number;
+  /** Document-level findings that must survive the cap on detail warnings. */
+  preserveDocumentWarnings?: boolean;
 }
+
+const DOCUMENT_WARNING =
+  /^(?:Printed invoice total not read\.|The line amounts add up to |All \d+ pages: line amounts add up to |Page \d+ shows document number |No line items read on page|Page \d+: table pass skipped|Image-only PDF: (?:the page table pass did not complete|table pass failed))/;
 
 /**
  * Build a short status summary + unique actionable details (no duplicate spam).
@@ -83,9 +88,12 @@ export function aggregateDocIntWarnings(input: WarningAggregateInput): string[] 
     out.push('Some fields need review — confirm extracted values; nothing was invented.');
   }
 
+  const details = input.preserveDocumentWarnings
+    ? [...kept.filter((k) => DOCUMENT_WARNING.test(k)), ...kept.filter((k) => !DOCUMENT_WARNING.test(k))]
+    : kept;
   // Cap detail noise; summary already covers volume.
-  for (const k of kept) {
-    if (out.length >= 8) break;
+  for (const k of details) {
+    if (out.length >= 8 && !(input.preserveDocumentWarnings && DOCUMENT_WARNING.test(k))) continue;
     // Skip verbose "identified as" when we already summarize lines — keep classification once.
     out.push(k);
   }

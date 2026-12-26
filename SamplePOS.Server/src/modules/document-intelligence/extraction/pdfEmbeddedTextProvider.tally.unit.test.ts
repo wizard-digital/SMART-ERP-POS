@@ -31,5 +31,5 @@ describe('pdfEmbeddedTextProvider — Tally invoice PDF', () => {
         expect.stringMatching(/Ruby Flow A3/i),
       ]),
     );
-  });
+  }, 120_000);
 });

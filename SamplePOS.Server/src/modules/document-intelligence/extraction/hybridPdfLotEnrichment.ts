@@ -82,6 +82,10 @@ export function extractionNeedsLotHeal(
   extraction: Pick<DocIntelligenceExtractionResult, 'lines' | 'lotEnrichment'> | null | undefined,
 ): boolean {
   if (!extraction?.lines?.length) return false;
+  // Lines read by the geometry table pass carry batch/expiry from under their own item; matching
+  // page text by description would re-associate them.
+  if (extraction.lines.some((l) => (l.raw as { photoTable?: unknown } | null | undefined)?.photoTable)) return false;
+  if (extraction.lines.every((l) => l.raw?.layout === 'app-invoice' && l.raw?.textOnlyAppInvoice === true)) return false;
   const meta = extraction.lotEnrichment;
   const linesIncomplete = linesNeedLotEnrichment(extraction.lines);
   if (!meta || meta.revision !== DOCINT_LOT_ENRICHMENT_REVISION) {
@@ -152,6 +156,52 @@ function mergeLotOntoLine(
   };
 }
 
+/** OCR confusables folded (0/o, 1/l/i, 5/s) so `Amoxici11in 5OOmg` reads as `Amoxicillin 500mg`. */
+function ocrFold(token: string): string {
+  return token.replace(/o/g, '0').replace(/[il]/g, '1').replace(/s/g, '5');
+}
+
+/**
+ * Token overlap tolerant of OCR misreads and abbreviations (`caps` ~ `capsules`), 0–100.
+ * Used to pair OCR rows with text-layer rows — a shared printed line number is not evidence.
+ */
+function descTokens(s: string): { raw: string[]; folded: string[] } {
+  const raw = normalizeDesc(s).split(' ').filter((w) => w.length > 2);
+  return { raw, folded: raw.map(ocrFold) };
+}
+
+/** Strength / pack tokens (60mg vs 30mg) name different products, however similar the words. */
+function strengthsConflict(a: string, b: string): boolean {
+  const strengths = ({ raw, folded }: { raw: string[]; folded: string[] }) => folded.filter((_, i) => /\d/.test(raw[i]));
+  const da = strengths(descTokens(a));
+  const db = strengths(descTokens(b));
+  const [few, many] = da.length <= db.length ? [da, db] : [db, da];
+  return few.some((t) => !many.includes(t));
+}
+
+export function ocrDescriptionScore(a: string, b: string): number {
+  const ta = descTokens(a).folded;
+  const tb = descTokens(b).folded;
+  if (!ta.length || !tb.length) return 0;
+  if (ta.join(' ') === tb.join(' ')) return 100;
+  if (strengthsConflict(a, b)) return 0;
+  const same = (x: string, y: string) =>
+    x === y || (Math.min(x.length, y.length) >= 4 && (x.startsWith(y) || y.startsWith(x)));
+  const used = new Set<number>();
+  let hit = 0;
+  for (const x of ta) {
+    const j = tb.findIndex((y, k) => !used.has(k) && same(x, y));
+    if (j >= 0) {
+      used.add(j);
+      hit += 1;
+    }
+  }
+  return Math.round((hit / Math.max(ta.length, tb.length)) * 90);
+}
+
+/** Minimum description evidence before an OCR row's lots attach to a text-layer row. */
+const OCR_PAIR_MIN_DESC = 45;
+
 /**
  * Associate OCR-derived lot lines onto embedded commercial lines by
  * description / batch / source line number — never assign expiries sequentially
@@ -174,26 +224,28 @@ export function associateOcrLotsToProductLines(
     for (let i = 0; i < ocrLines.length; i++) {
       if (usedOcr.has(i)) continue;
       const o = ocrLines[i];
-      let score = descMatchScore(line.description || '', o.description || '');
-      if (
-        line.sourceLineNumber != null &&
-        o.sourceLineNumber != null &&
-        line.sourceLineNumber === o.sourceLineNumber
-      ) {
-        score += 40;
-      }
+      const desc = strengthsConflict(line.description || '', o.description || '')
+        ? 0
+        : Math.max(
+            descMatchScore(line.description || '', o.description || ''),
+            ocrDescriptionScore(line.description || '', o.description || ''),
+          );
       const oBatches = (o.proposedLots ?? [])
         .map((p) => (p.batchNumber || '').trim().toLowerCase())
         .filter(Boolean);
-      if (code && oBatches.includes(code)) score += 50;
-      if (lineBatch.some((b) => oBatches.includes(b))) score += 50;
+      const idEvidence =
+        (code && oBatches.includes(code) ? 50 : 0) + (lineBatch.some((b) => oBatches.includes(b)) ? 50 : 0);
+      // A shared printed number only breaks ties between rows that already match on evidence.
+      if (desc < OCR_PAIR_MIN_DESC && idEvidence === 0) continue;
+      let score = desc + idEvidence;
+      if (line.sourceLineNumber != null && line.sourceLineNumber === o.sourceLineNumber) score += 10;
       if (score > bestScore) {
         bestScore = score;
         bestIdx = i;
       }
     }
 
-    if (bestIdx < 0 || bestScore < 35) return line;
+    if (bestIdx < 0) return line;
     usedOcr.add(bestIdx);
     return mergeLotOntoLine(line, ocrLines[bestIdx], asOf);
   });
@@ -203,8 +255,12 @@ export function associateOcrLotsToProductLines(
     if (usedOcr.has(i)) continue;
     const o = ocrLines[i];
     if (!(o.proposedLots ?? []).some((p) => detectedLotSignals(p).detected)) continue;
-    // Skip if description already present.
-    const dup = out.some((l) => descMatchScore(l.description || '', o.description || '') >= 80);
+    // Skip if the product is already present (OCR misreads and abbreviations included).
+    const dup = out.some(
+      (l) =>
+        descMatchScore(l.description || '', o.description || '') >= 100 ||
+        ocrDescriptionScore(l.description || '', o.description || '') >= 60,
+    );
     if (dup) continue;
     out.push(
       normalizeLineProposedLots({
@@ -280,10 +336,22 @@ export async function ocrEntirePdfToText(
   }
 
   // Higher scale for phone photos — sharper product names / qty / rate glyphs.
-  const pages = await rasterizePdfPages(pdfBuffer, {
-    maxPages: opts?.maxPages ?? 40,
-    scale: opts?.scale ?? 3.2,
-  });
+  let pages: Awaited<ReturnType<typeof rasterizePdfPages>>;
+  try {
+    pages = await rasterizePdfPages(pdfBuffer, {
+      maxPages: opts?.maxPages ?? 40,
+      scale: opts?.scale ?? 3.2,
+    });
+  } catch (err) {
+    return {
+      text: '',
+      warnings: [
+        `The PDF pages could not be drawn for reading (${err instanceof Error ? err.message : String(err)}). The file may be damaged; upload it again or a photo of each page.`,
+      ],
+      pageCount: 0,
+      meanConfidence: null,
+    };
+  }
   const pageTexts: string[] = [];
   let meanSum = 0;
   let meanN = 0;

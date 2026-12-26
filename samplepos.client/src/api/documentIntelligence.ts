@@ -225,6 +225,18 @@ const documentIntelligenceApi = {
     const blob = await response.blob();
     return URL.createObjectURL(blob);
   },
+
+  /** One PDF page rendered as the table reader read it (regions are drawn on this image). */
+  async fetchPdfPageObjectUrl(id: string, page: number): Promise<string> {
+    const token = getAccessToken();
+    const response = await fetch(`/api/document-intelligence/${id}/page/${page}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!response.ok) {
+      throw new Error(`Could not load page ${page}`);
+    }
+    return URL.createObjectURL(await response.blob());
+  },
 };
 
 export default documentIntelligenceApi;

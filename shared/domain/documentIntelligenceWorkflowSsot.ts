@@ -5,6 +5,7 @@
 import {
   canReprocessDocIntelligence,
   docIntReuseBlockMessage,
+  docIntReviewBlocker,
   isReadyForAdapter,
   isTerminalDocIntelligenceStatus,
   type DocIntelligenceState,
@@ -62,6 +63,7 @@ export function docIntelligenceWorkbench(state: DocIntelligenceState): {
   const reviewable =
     status === 'EXTRACTED' || status === 'NEEDS_REVIEW' || status === 'READY_FOR_ADAPTER';
   const ready = reviewable && isReadyForAdapter(state);
+  const totalsMismatch = docIntReviewBlocker(state);
   // Another upload of the same file/invoice is already used — this one may only be cancelled.
   const reuse = !po && !gr && state.reuseBlock ? docIntReuseBlockMessage(state.reuseBlock) : null;
 
@@ -90,12 +92,16 @@ export function docIntelligenceWorkbench(state: DocIntelligenceState): {
   set(
     'markReady',
     (status === 'EXTRACTED' || status === 'NEEDS_REVIEW') && ready && !po,
-    ready ? 'Review is complete' : 'Supplier, document type, and every line must be matched',
+    ready ? 'Review is complete' : totalsMismatch ?? 'Supplier, document type, and every line must be matched',
   );
   set(
     'draftPo',
     reviewable && ready && !po && !closed,
-    po ? 'Draft purchase order already linked' : ready ? 'Create one draft purchase order' : 'Finish matching before a draft PO',
+    po
+      ? 'Draft purchase order already linked'
+      : ready
+        ? 'Create one draft purchase order'
+        : totalsMismatch ?? 'Finish matching before a draft PO',
   );
   set(
     'draftGr',
@@ -202,8 +208,10 @@ export function docIntLinePresentation(
     };
   }
   if (skipped) return { productLocked: true, lotsLocked: true, statusLabel: 'Skipped' };
-  if (matched) return { productLocked: false, lotsLocked: false, statusLabel: 'Matched — not yet on a PO' };
-  return { productLocked: false, lotsLocked: false, statusLabel: 'Needs a product match' };
+  // Same gates the server enforces (e.g. a reuse-blocked copy may only be cancelled).
+  const locks = { productLocked: !work.actions.editProduct.allowed, lotsLocked: !work.actions.editLots.allowed };
+  if (matched) return { ...locks, statusLabel: 'Matched — not yet on a PO' };
+  return { ...locks, statusLabel: 'Needs a product match' };
 }
 
 export function assertDocIntelligenceAction(

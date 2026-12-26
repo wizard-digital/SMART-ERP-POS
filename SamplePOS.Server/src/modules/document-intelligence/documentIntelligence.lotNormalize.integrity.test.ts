@@ -429,15 +429,21 @@ describe('line identity — unique sourceLineNumber', () => {
     expect(numbers(lines).every((n) => Number.isInteger(n) && n > 0)).toBe(true);
   });
 
-  it('heals a stored state: matching rows follow their extraction line by occurrence, saved matches kept', () => {
-    const extraction = { lines: erShape() };
+  it('heals a stored state: unique lines keep saved matches, collided lines are never guessed by position', () => {
+    const input = erShape();
+    const collided = new Set(
+      input.filter((l) => input.filter((x) => x.sourceLineNumber === l.sourceLineNumber).length > 1).map((l) => l.description),
+    );
+    expect(collided.size).toBeGreaterThan(0);
+    const extraction = { lines: input };
     const matching = {
       lines: extraction.lines.map((l) => ({
         sourceLineNumber: l.sourceLineNumber,
+        status: 'MATCHED',
         localProductId: `p-${l.description}`,
       })),
     };
-    const { state } = normalizeStateProposedLots({ extraction, matching });
+    const { state } = normalizeStateProposedLots({ extraction, matching } as never);
     const ext = state.extraction!.lines!;
     const match = state.matching!.lines!;
     expect(new Set(numbers(ext)).size).toBe(83);
@@ -445,7 +451,12 @@ describe('line identity — unique sourceLineNumber', () => {
     for (const line of ext) {
       const m = match.filter((x) => x.sourceLineNumber === line.sourceLineNumber);
       expect(m).toHaveLength(1);
-      expect(m[0].localProductId).toBe(`p-${line.description}`);
+      if (collided.has(line.description)) {
+        expect(m[0].localProductId).toBeNull();
+        expect(m[0].status).toBe('UNRESOLVED');
+      } else {
+        expect(m[0].localProductId).toBe(`p-${line.description}`);
+      }
     }
     const again = normalizeStateProposedLots(state).state;
     expect(again.extraction).toEqual(state.extraction);

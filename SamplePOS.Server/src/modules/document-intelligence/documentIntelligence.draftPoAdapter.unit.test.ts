@@ -19,6 +19,12 @@ const noOtherUploads = {
   findRetentionPolicyOverride: async () => null,
   findBusinessDependencies: async () => [],
   findGoodsReceiptStatus: async () => null,
+  findPurchaseOrderStatus: async () => null,
+  // Heal writes land in the same simulated storage as plain writes.
+  updateMetadataIfUnchanged: async (id: string, _expected: unknown, metadata: unknown) => {
+    await (updateDocumentMetadata as (id: string, meta: unknown) => Promise<unknown>)(id, metadata);
+    return true;
+  },
 };
 const byId = jest.fn(async () => ({ id: 'prod-1', name: 'Widget' }));
 const logAction = jest.fn(async () => undefined);

@@ -43,6 +43,26 @@ ${stream}endstream
     const { text } = salvagePdfText(Buffer.from(body, 'latin1'));
     expect(text).toMatch(/HENBER PHARMACY/);
   });
+
+  it('stays fast on large binary image data with stray brackets (no quadratic scan)', () => {
+    const noise = Buffer.alloc(3 * 1024 * 1024);
+    for (let i = 0; i < noise.length; i++) noise[i] = i % 97 === 0 ? 0x5b : i % 89 === 0 ? 0x28 : 0x41 + (i % 23);
+    const text = `BT\n(BATCH B123) Tj\n[(EXP ) 120 (12/2027)] TJ\nET\n`;
+    const body = Buffer.concat([
+      Buffer.from('%PDF-1.4\n1 0 obj\n<< /Type /XObject /Subtype /Image /Length 1 >>\nstream\n', 'latin1'),
+      noise,
+      Buffer.from(`\nendstream\nendobj\n2 0 obj\n<< /Length ${text.length} >>\nstream\n${text}endstream\nendobj\n%%EOF\n`, 'latin1'),
+    ]);
+    const started = Date.now();
+    const out = salvagePdfText(body);
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(out.text.split('\n')).toEqual(['BATCH B123', 'EXP 12/2027']);
+  });
+
+  it('keeps a literal containing ] inside a TJ array', () => {
+    const body = `%PDF-1.4\nstream\nBT\n[(Pack [x10]) 0 (tabs)] TJ\nET\nendstream\n%%EOF\n`;
+    expect(salvagePdfText(Buffer.from(body, 'latin1')).text).toBe('Pack [x10]tabs');
+  });
 });
 
 describe('pdfEmbeddedTextProvider — broken xref PDF', () => {

@@ -1,10 +1,11 @@
 import { createRequire } from 'module';
-import type {
-  DocIntelligenceExtractionResult,
-  DocIntelligenceProvenance,
+import {
+  docIntLineAmountReconciles,
+  type DocIntelligenceExtractionResult,
+  type DocIntelligenceProvenance,
 } from '../../../../../shared/domain/documentIntelligenceSsot.js';
 import type { DocumentExtractionProvider, ExtractionInput } from './types.js';
-import { parseEmbeddedPdfFields, type ParsedPdfFields } from './pdfEmbeddedTextParsers.js';
+import { appExportedReportTitle, parseEmbeddedPdfFields, type ParsedPdfFields } from './pdfEmbeddedTextParsers.js';
 import { localOcr } from './ocr/localOcr.js';
 import { salvagePdfText } from './salvagePdfText.js';
 import {
@@ -17,16 +18,25 @@ import {
   salvageTextLooksUsable,
 } from './docIntWarningAggregate.js';
 import { sanitizeExtractionProductLines } from '../../../../../shared/domain/documentIntelligenceSummarySsot.js';
+import { isProductLabelInsteadOfTable } from '../../../../../shared/domain/documentIntelligenceLotExtract.js';
+import { extractImagePdfTable, type PdfTableResult } from './ocr/table/pdfPhotoTable.js';
+import { isAppInvoiceLines, parseAppInvoice } from './appInvoicePdfParser.js';
 
 const require = createRequire(import.meta.url);
 // Import lib entry to avoid pdf-parse debug side-effect when main is executed as script.
 const pdfParse = require('pdf-parse/lib/pdf-parse.js') as (
-  data: Buffer,
+  data: Uint8Array,
   options?: { pagerender?: (pageData: { getTextContent: () => Promise<{ items: Array<{ str?: string }> }> }) => Promise<string> },
 ) => Promise<{ text?: string; numpages?: number; info?: Record<string, unknown> }>;
 
+function pdfHasImages(buffer: Buffer): boolean {
+  const latin = buffer.toString('latin1');
+  // Compressed object streams can hide image dictionaries; keep visual OCR in that case.
+  return /\/Subtype\s*\/Image\b|\/ObjStm\b/.test(latin);
+}
+
 const PROVIDER_ID = 'pdf-embedded-text';
-const PROVIDER_VERSION = '1.6.0';
+const PROVIDER_VERSION = '1.7.0';
 
 /**
  * Split pdf-parse text by form-feed page breaks when present; otherwise one block.
@@ -52,6 +62,7 @@ export const pdfEmbeddedTextProvider: DocumentExtractionProvider = {
     let text = '';
     let pageCount = 0;
     let parserError: string | null = null;
+    let pdfInfo: Record<string, unknown> | undefined;
 
     const score = (src: string) => {
       const f = parseEmbeddedPdfFields(src, input.originalFilename);
@@ -60,10 +71,12 @@ export const pdfEmbeddedTextProvider: DocumentExtractionProvider = {
       const withMoney = f.lines.filter(
         (l) => (l.unitPrice != null && l.unitPrice > 0) || (l.lineTotal != null && l.lineTotal > 0),
       ).length;
+      const reconciled = f.lines.filter((l) => docIntLineAmountReconciles(l) === true).length;
       return (
         f.lines.length * 2 +
         withQty * 3 +
         withMoney * 3 +
+        reconciled * 3 +
         (f.externalDocumentNumber ? 2 : 0) +
         (f.total != null ? 2 : 0) +
         (f.supplierName ? 1 : 0) +
@@ -80,11 +93,38 @@ export const pdfEmbeddedTextProvider: DocumentExtractionProvider = {
     }
 
     try {
-      const parsed = await pdfParse(input.buffer);
+      // pdf.js 1.10 (inside pdf-parse) builds sub-streams from `bytes.buffer` and ignores
+      // byteOffset, and its worker clone turns a Buffer back into a pooled Buffer. A Node
+      // Buffer under 4 KB lives inside a shared pool, so pdf.js would read other bytes
+      // ("bad XRef entry"). A plain Uint8Array owns exactly the PDF bytes.
+      const parsed = await pdfParse(new Uint8Array(input.buffer));
       const parsedText = String(parsed.text || '').trim();
       pageCount = Number(parsed.numpages || 0);
+      pdfInfo = parsed.info;
+      const appInvoice = text ? parseAppInvoice(text) : null;
+      let separatedAppInvoice = false;
+      if (
+        !appInvoice &&
+        /#\s*DESCRIPTION\s*QTY\s*UNIT\s*PRICE\s*TOTAL/i.test(parsedText) &&
+        /BILL\s*TO/i.test(parsedText)
+      ) {
+        // Preserve each drawn cell when the stream recovery cannot read the PDF's fonts.
+        const separated = await pdfParse(new Uint8Array(input.buffer), {
+          pagerender: async (page) => {
+            const content = await page.getTextContent();
+            return content.items.map((item) => item.str ?? '').filter((s) => s.trim()).join('\n') + '\n';
+          },
+        });
+        const separatedText = String(separated.text || '').trim();
+        if (parseAppInvoice(separatedText)) {
+          text = separatedText;
+          separatedAppInvoice = true;
+        }
+      }
       // Prefer salvage on ties — pdf-parse often glues SubtotalUGX / product columns.
-      if (parsedText && (!text || score(parsedText) > score(text))) {
+      if (appInvoice || separatedAppInvoice) {
+        // Keep the cell boundaries of the ERP invoice table.
+      } else if (parsedText && (!text || score(parsedText) > score(text))) {
         text = parsedText;
       } else if (text && salvageTextLooksUsable(salvaged.text) && parsedText) {
         warnings.push(
@@ -108,6 +148,36 @@ export const pdfEmbeddedTextProvider: DocumentExtractionProvider = {
       null;
     let pageOcrText: string | null = null;
     let pageOcrMeanConf: number | null = null;
+    // Image-only PDF: read each page's table by geometry (rows, columns, item attributes) first.
+    let table: PdfTableResult | null = null;
+    if (!text) {
+      try {
+        const t = await extractImagePdfTable(input.buffer, {
+          providerId: PROVIDER_ID,
+          providerVersion: PROVIDER_VERSION,
+          extractedAt,
+          maxPages: Math.min(pageCount || 40, 40) || 40,
+        });
+        const pageWords = t.pages.map((p) => `${p.headerText}\n${p.pageText}`).join('\n');
+        if (t.lines.length > 0 && !isProductLabelInsteadOfTable(pageWords, input.originalFilename, t.lines)) table = t;
+        else if (t.lines.length > 0) warnings.push('Image-only PDF: treated as product label(s); lines come from page text.');
+        else if (t.pages.length) {
+          const failed = t.pages.flatMap((p) => (!p.outcome.ok ? [`page ${p.page}: ${p.outcome.reason}`] : []));
+          warnings.push(
+            failed.length
+              ? `Image-only PDF: the page table pass did not complete (${failed.join('; ')}); lines come from page text. Check every line against the document.`
+              : 'Image-only PDF: no line-item table found by the page table pass; lines come from page text.',
+          );
+        }
+      } catch (err) {
+        warnings.push(`Image-only PDF table pass failed (${err instanceof Error ? err.message : String(err)}); lines come from page text.`);
+      }
+    }
+    if (table) {
+      pageCount = table.pages.length;
+      text = table.pages.map((p) => `${p.headerText}\n${p.pageText}`).join('\f');
+      pageOcrText = text;
+    }
     if (!text) {
       // Image-only / WhatsApp / scanned PDFs: tesseract.js cannot read raw PDF bytes.
       // Rasterize pages → OCR PNGs (same engine as hybrid lot OCR).
@@ -179,10 +249,53 @@ export const pdfEmbeddedTextProvider: DocumentExtractionProvider = {
       lines: [],
       parseWarnings: [],
     };
-    const fields = text ? parseEmbeddedPdfFields(text, input.originalFilename) : emptyFields;
-    warnings.push(...(fields.parseWarnings ?? []));
+    const fields = table
+      ? parseEmbeddedPdfFields(`${table.pages[0]!.headerText}\n${table.pages[0]!.pageText}`, input.originalFilename)
+      : text
+        ? parseEmbeddedPdfFields(text, input.originalFilename)
+        : emptyFields;
+    if (isAppInvoiceLines(fields.lines) && pdfInfo) {
+      const author = typeof pdfInfo.Author === 'string' ? pdfInfo.Author.trim() : '';
+      const title = typeof pdfInfo.Title === 'string' ? pdfInfo.Title.trim() : '';
+      if (author && title === `INVOICE ${fields.externalDocumentNumber}`) {
+        fields.supplierName = author;
+      }
+    }
+    // The page-text line sum is about lines the table replaces; the table checks its own total.
+    warnings.push(...(fields.parseWarnings ?? []).filter((w) => !(table && /^Line totals \(/.test(w))));
+    if (table) {
+      fields.lines = table.lines;
+      warnings.unshift(...table.warnings);
+      // One invoice across pages: a later page naming another document number is flagged, not merged silently.
+      for (const p of table.pages.slice(1)) {
+        const other = parseEmbeddedPdfFields(p.headerText, input.originalFilename).externalDocumentNumber;
+        if (other && fields.externalDocumentNumber && other !== fields.externalDocumentNumber) {
+          warnings.push(`Page ${p.page} shows document number ${other}; page 1 shows ${fields.externalDocumentNumber}. Check that the pages belong to one invoice.`);
+        }
+      }
+      const last = table.pages[table.pages.length - 1]!;
+      const lastFields = table.pages.length > 1 ? parseEmbeddedPdfFields(`${last.headerText}\n${last.pageText}`, input.originalFilename) : fields;
+      // The totals block is printed once, after the last item.
+      if (lastFields !== fields) {
+        for (const k of ['subtotal', 'taxTotal', 'amountPaid', 'outstandingBalance', 'paymentStatus'] as const) {
+          if (lastFields[k] != null) (fields as Record<typeof k, unknown>)[k] = lastFields[k];
+        }
+      }
+      // A printed total the line amounts add up to outranks a total parsed from page text.
+      fields.total = table.totalMatchesLines ? table.total : (table.total ?? lastFields.total ?? fields.total);
+      const sum = Math.round(table.lines.reduce((s, l) => s + (l.lineTotal ?? 0), 0) * 100) / 100;
+      if (fields.total == null) {
+        warnings.push(`Printed invoice total not read. The line amounts add up to ${sum}; confirm the total against the document.`);
+      } else if (!table.totalMatchesLines && Math.abs(sum - fields.total) >= 0.01) {
+        warnings.push(`The line amounts add up to ${sum}, but the printed total reads ${fields.total}. Lines marked for review need checking.`);
+      }
+      if (table.pagesWithLines.length < table.pages.length) {
+        const empty = table.pages.filter((p) => p.lineCount === 0).map((p) => p.page);
+        warnings.push(`No line items read on page(s) ${empty.join(', ')}. Check those pages for items.`);
+      }
+    }
     // Prefer layout-OCR lines when they recover a fuller goods table than text-only parse.
-    if (scannedLayoutLines?.length) {
+    if (scannedLayoutLines?.length && !table) {
       const textLineCount = fields.lines.length;
       const layoutScore =
         scannedLayoutLines.length * 2 +
@@ -209,7 +322,15 @@ export const pdfEmbeddedTextProvider: DocumentExtractionProvider = {
     // Hybrid: selectable product rows + image-drawn Batch/Mfg/Expiry → page OCR for lots only.
     // When full-page OCR already ran, reuse that text (no redundant re-scan).
     let lotEnrichment = buildLotEnrichmentMeta('SKIPPED_COMPLETE', 0);
-    if (text && fields.lines.length > 0) {
+    if (table) {
+      lotEnrichment = buildLotEnrichmentMeta('SKIPPED_COMPLETE', table.pages.length);
+    } else if (text && isAppInvoiceLines(fields.lines) && !pdfHasImages(input.buffer)) {
+      // This generated invoice is entirely text and its table has no lot columns.
+      lotEnrichment = buildLotEnrichmentMeta('SKIPPED_COMPLETE', 0);
+      for (const line of fields.lines) {
+        line.raw = { ...line.raw, textOnlyAppInvoice: true };
+      }
+    } else if (text && fields.lines.length > 0) {
       const hybrid = await enrichPdfLinesWithPageOcr({
         pdfBuffer: input.buffer,
         embeddedText: text,
@@ -239,7 +360,7 @@ export const pdfEmbeddedTextProvider: DocumentExtractionProvider = {
         `Document type needs confirmation: ${(fields.classificationMeta?.reasons ?? []).join('; ') || 'uncertain'}`,
       );
     }
-    if (text && fields.lines.length === 0) {
+    if (text && fields.lines.length === 0 && !appExportedReportTitle(text)) {
       warnings.push(
         'No line items parsed. Tally-style, numbered goods tables, and qty/rate/amount rows are attempted; other layouts may need review.',
       );
@@ -266,6 +387,7 @@ export const pdfEmbeddedTextProvider: DocumentExtractionProvider = {
       lineCount: fields.lines.length,
       lotsNeedingConfirm,
       lotsWithBatchOrExpiry,
+      preserveDocumentWarnings: true,
     });
 
     const baseProv = (
@@ -320,7 +442,8 @@ export const pdfEmbeddedTextProvider: DocumentExtractionProvider = {
 
     const extractedLines = fields.lines.map((line, idx) => ({
       ...line,
-      provenance: [
+      // Table lines carry per-value page regions; the generic page-1 provenance would hide them.
+      provenance: table && line.provenance?.length ? line.provenance : [
         baseProv(
           `lines.${idx}.description`,
           1,

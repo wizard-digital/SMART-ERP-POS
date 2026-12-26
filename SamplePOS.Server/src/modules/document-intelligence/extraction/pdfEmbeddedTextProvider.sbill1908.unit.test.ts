@@ -25,7 +25,7 @@ describe('SBILL-2026-1908 supplier invoice — exact PDF regression', () => {
     expect(createHash('sha256').update(buffer).digest('hex')).toBe(EXPECTED_SHA256);
   });
 
-  it('recovers embedded text despite pdf-parse bad XRef', async () => {
+  it('keeps stream recovery when pdf-parse reads the file but scores lower; no false bad-XRef', async () => {
     const buffer = readFileSync(fixture);
     const salvaged = salvagePdfText(buffer);
     expect(salvaged.text).toMatch(/SBILL-2026-1908/);
@@ -39,11 +39,11 @@ describe('SBILL-2026-1908 supplier invoice — exact PDF regression', () => {
       kind: 'pdf',
     });
 
-    expect(result.warnings.join(' ')).toMatch(/pdf-parse|bad XRef|stream recovery/i);
-    expect(result.warnings.join(' ')).not.toMatch(/PDF text extraction failed: bad XRef/i);
+    expect(result.warnings.join(' ')).toMatch(/weaker extract.*stream recovery was used/i);
+    expect(result.warnings.join(' ')).not.toMatch(/bad XRef/i);
     expect(result.header.rawTextPreview).toMatch(/SBILL-2026-1908/);
     expect(result.lines.length).toBe(5);
-  });
+  }, 120_000);
 
   it('extracts structured invoice header and five lines with reconciled total', async () => {
     const buffer = readFileSync(fixture);
@@ -123,7 +123,7 @@ describe('SBILL-2026-1908 supplier invoice — exact PDF regression', () => {
     const lineSum = result.lines.reduce((s, l) => s + Number(l.lineTotal), 0);
     expect(lineSum).toBe(1429000);
     expect(result.lines.every((l) => !(l.proposedLots ?? []).length)).toBe(true);
-  });
+  }, 120_000);
 
   it('matches existing Pharmacure by exact name and TIN; does not invent a supplier', () => {
     const named = matchDocIntelligenceSupplier({

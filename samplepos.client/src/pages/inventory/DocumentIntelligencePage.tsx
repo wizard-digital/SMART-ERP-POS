@@ -7,6 +7,7 @@ import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
 import {
   DOC_INTELLIGENCE_CLASSIFICATIONS,
+  docIntDisplayWarnings,
   docIntReuseBlockMessage,
   isDocIntReviewBlockingWarning,
   type DocIntelligenceClassification,
@@ -16,6 +17,7 @@ import {
   type DocIntelligenceStatus,
 } from '@shared/domain/documentIntelligenceSsot';
 import { isFinancialSummaryProductCandidate } from '@shared/domain/documentIntelligenceSummarySsot';
+import { uomNamesCompatible } from '@shared/domain/documentIntelligenceMatchingSsot';
 import {
   docIntLinePresentation,
   docIntelligenceWorkbench,
@@ -49,6 +51,10 @@ import {
   type ReasonDialogRequest,
 } from './DocumentIntelligenceGovernance';
 import { toastApiError } from '../../utils/errorHandler';
+import { docIntDialogStaleAfter } from './docIntActionErrors';
+import { basisLabel, photoLineEvidence, type PhotoField } from './docIntPhotoEvidence';
+import { PdfPageHighlight, PhotoLineReview, SourceHighlightImage } from './DocIntPhotoReview';
+import { DOCINT_LIST_POLL_MS, docIntListRowProcessing } from './docIntListPolling';
 import { useCanAccess } from '../../components/auth/ProtectedRoute';
 import { useSuppliers } from '../../hooks/useSuppliers';
 import {
@@ -105,6 +111,7 @@ type LineMatch = {
   matchedOn: string | null;
   reason: string | null;
   uomCompatible: boolean | null;
+  selectedPurchaseUomId?: string | null;
   candidates: MatchCandidate[];
 };
 
@@ -172,6 +179,8 @@ type DocRow = {
   } | null;
   /** Present on single-document reads (not on list rows). */
   governance?: DocIntGovernanceView | null;
+  /** Single-document reads: the PDF batch/expiry scan is running in the background. */
+  lotScanPending?: boolean;
 };
 
 function rowStage(row: DocRow) {
@@ -328,6 +337,13 @@ export default function DocumentIntelligencePage() {
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [detailTab, setDetailTab] = useState<'preview' | 'data' | 'history'>('data');
+  const [highlight, setHighlight] = useState<{ lineNo: number; field: PhotoField | null } | null>(null);
+  const selectedId = selected?.document.id ?? null;
+  const loadPdfPage = useCallback(
+    (page: number) =>
+      selectedId ? documentIntelligenceApi.fetchPdfPageObjectUrl(selectedId, page) : Promise.reject(new Error('No document')),
+    [selectedId],
+  );
   const [classifyValue, setClassifyValue] = useState<DocIntelligenceClassification>('UNKNOWN');
   const [correctPath, setCorrectPath] = useState('header.externalDocumentNumber');
   const [correctValue, setCorrectValue] = useState('');
@@ -343,8 +359,9 @@ export default function DocumentIntelligencePage() {
     name: string;
   }>;
 
-  const refresh = useCallback(async () => {
-    setLoading(true);
+  const refresh = useCallback(async (opts?: { silent?: boolean }) => {
+    const silent = opts?.silent === true;
+    if (!silent) setLoading(true);
     try {
       const data = await documentIntelligenceApi.list({
         status: statusFilter || undefined,
@@ -354,15 +371,23 @@ export default function DocumentIntelligencePage() {
       });
       setItems(data.items ?? []);
     } catch (err) {
-      toastApiError(err, 'Failed to load documents');
+      if (!silent) toastApiError(err, 'Failed to load documents');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [statusFilter, lifecycleFilter, search]);
 
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  // Uploads in the list are still being read: keep their status current until they finish.
+  const listProcessing = items.some((r) => docIntListRowProcessing(r.state?.status));
+  useEffect(() => {
+    if (!listProcessing) return;
+    const timer = window.setInterval(() => void refresh({ silent: true }), DOCINT_LIST_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [listProcessing, refresh]);
 
   useEffect(() => {
     return () => {
@@ -389,6 +414,25 @@ export default function DocumentIntelligencePage() {
     }, 2500);
     return () => window.clearInterval(timer);
   }, [selected?.document.id, selected?.state?.status]);
+
+  // Background PDF lot scan: refresh the open document once it finishes (inputs are kept).
+  useEffect(() => {
+    if (!selected?.lotScanPending) return;
+    const id = selected.document.id;
+    const timer = window.setInterval(() => {
+      void (async () => {
+        try {
+          const data = (await documentIntelligenceApi.get(id)) as DocRow;
+          if (!data.lotScanPending) {
+            setSelected((cur) => (cur?.document.id === id ? data : cur));
+          }
+        } catch {
+          /* keep polling */
+        }
+      })();
+    }, 10000);
+    return () => window.clearInterval(timer);
+  }, [selected?.document.id, selected?.lotScanPending]);
 
   const stats = useMemo(() => {
     const all = items;
@@ -451,6 +495,7 @@ export default function DocumentIntelligencePage() {
       const data = (await documentIntelligenceApi.get(id)) as DocRow;
       setSelected(data);
       restoreDraftBuffer(data);
+      setHighlight(null);
       setMobileShowDetail(true);
       setPreviewLoading(true);
       if (previewUrl) URL.revokeObjectURL(previewUrl);
@@ -493,12 +538,25 @@ export default function DocumentIntelligencePage() {
     }
   };
 
+  /** A refused or failed action means the screen may be stale: show the server's current document. */
+  const reloadSelected = async (id: string) => {
+    try {
+      const data = (await documentIntelligenceApi.get(id)) as DocRow;
+      setSelected((cur) => (cur?.document.id === id ? data : cur));
+    } catch {
+      /* the action's own error toast already explains the failure */
+    }
+    await refresh();
+  };
+
   const runAction = async (key: string, fn: () => Promise<void>) => {
+    const id = selected?.document.id;
     setBusyAction(key);
     try {
       await fn();
     } catch (err) {
       toastApiError(err, 'Could not update this document');
+      if (id) await reloadSelected(id);
     } finally {
       setBusyAction(null);
     }
@@ -548,6 +606,8 @@ export default function DocumentIntelligencePage() {
           toast.success(req.done);
         } catch (err) {
           toastApiError(err, 'Could not update this document');
+          if (docIntDialogStaleAfter(err)) setReasonRequest(null);
+          await reloadSelected(id);
         } finally {
           setBusyAction(null);
         }
@@ -944,6 +1004,15 @@ export default function DocumentIntelligencePage() {
                   </Alert>
                 ) : null}
 
+                {selected.lotScanPending ? (
+                  <Alert data-docint-lot-scan-pending>
+                    <AlertDescription>
+                      Reading batch and expiry details from the PDF pages. This can take a few
+                      minutes; the lines update here when it finishes.
+                    </AlertDescription>
+                  </Alert>
+                ) : null}
+
                 {selected.state?.reuseBlock &&
                 !selected.state.linkedBusiness?.purchaseOrderId &&
                 !selected.state.linkedBusiness?.goodsReceiptId ? (
@@ -1259,17 +1328,52 @@ export default function DocumentIntelligencePage() {
                       (selected.document.mimeType.includes('pdf') ||
                         selected.document.mimeType.startsWith('image/')) ? (
                       selected.document.mimeType.includes('pdf') ? (
+                        (() => {
+                          const ext = highlight
+                            ? selected.state?.extraction?.lines?.find((l) => Number(l.sourceLineNumber) === highlight.lineNo)
+                            : null;
+                          const evidence = photoLineEvidence(ext);
+                          if (!highlight || !evidence) return null;
+                          const value = evidence.values.find((v) => v.field === highlight.field) ?? null;
+                          return (
+                            <PdfPageHighlight
+                              loadPage={loadPdfPage}
+                              page={evidence.page}
+                              alt={`${selected.document.originalName} page ${evidence.page}`}
+                              evidence={evidence}
+                              field={highlight.field}
+                              caption={`Line ${highlight.lineNo}${value ? ` · ${value.label}: ${value.field === 'description' ? 'read' : basisLabel(value)}${value.originalText ? ` (OCR text “${value.originalText}”)` : ''}` : ''}. Dashed red: handwriting crossing the line.`}
+                              onShowWholeDocument={() => setHighlight(null)}
+                            />
+                          );
+                        })() ?? (
                         <iframe
                           title="Document preview"
                           src={previewUrl}
                           className="w-full h-[28rem] rounded-md border border-stone-200 bg-stone-50"
                         />
+                        )
                       ) : (
-                        <img
-                          src={previewUrl}
-                          alt={selected.document.originalName}
-                          className="max-h-[28rem] w-full object-contain rounded-md border border-stone-200 bg-stone-50"
-                        />
+                        (() => {
+                          const ext = highlight
+                            ? selected.state?.extraction?.lines?.find((l) => Number(l.sourceLineNumber) === highlight.lineNo)
+                            : null;
+                          const evidence = photoLineEvidence(ext);
+                          const value = evidence?.values.find((v) => v.field === highlight?.field) ?? null;
+                          return (
+                            <SourceHighlightImage
+                              src={previewUrl}
+                              alt={selected.document.originalName}
+                              evidence={evidence}
+                              field={highlight?.field ?? null}
+                              caption={
+                                highlight && evidence
+                                  ? `Line ${highlight.lineNo}${value ? ` · ${value.label}: ${value.field === 'description' ? 'read' : basisLabel(value)}${value.originalText ? ` (OCR text “${value.originalText}”)` : ''}` : ''}. Dashed red: handwriting crossing the line.`
+                                  : null
+                              }
+                            />
+                          );
+                        })()
                       )
                     ) : (
                       <Card>
@@ -1294,24 +1398,30 @@ export default function DocumentIntelligencePage() {
 
                   <TabsContent value="data" className="mt-3 space-y-3">
                     {(() => {
-                      const all = selected.state?.extraction?.warnings ?? [];
+                      const all = selected.state ? docIntDisplayWarnings(selected.state as DocIntelligenceState) : [];
                       if (!all.length) return null;
                       // Prefer one concise summary; expand details only when needed.
                       const summary =
                         all.find((w) =>
-                          /^(Some fields need review\.|Extraction summary:)/i.test(w),
+                          /^(Some fields need review\.|Extraction summary:|Photo table:)/i.test(w),
                         ) ?? null;
                       const blocking = all.filter(isDocIntReviewBlockingWarning);
                       const uniqueBlocking = [...new Set(blocking)].filter(
                         (w) => w !== summary,
                       );
-                      const shown = summary
-                        ? [summary, ...uniqueBlocking.slice(0, 2)]
-                        : uniqueBlocking.slice(0, 3);
-                      if (!shown.length) return null;
+                      if (!summary && !uniqueBlocking.length) return null;
                       return (
                         <Alert>
-                          <AlertDescription>{shown.join(' ')}</AlertDescription>
+                          <AlertDescription>
+                            {summary ? <p>{summary}</p> : null}
+                            {uniqueBlocking.length ? (
+                              <ul className="mt-1 list-disc space-y-0.5 pl-4" data-docint-review-warnings={uniqueBlocking.length}>
+                                {uniqueBlocking.map((w) => (
+                                  <li key={w}>{w}</li>
+                                ))}
+                              </ul>
+                            ) : null}
+                          </AlertDescription>
                         </Alert>
                       );
                     })()}
@@ -1495,7 +1605,11 @@ export default function DocumentIntelligencePage() {
                       <h3 className="text-sm font-semibold text-stone-900">Line matches</h3>
                       {!lineMatches.length ? (
                         <p className="text-xs text-stone-500">
-                          No line items extracted. Try a CSV/Excel file, or a PDF with embedded text.
+                          {(selected.state?.classification && selected.state.classification !== 'UNKNOWN'
+                            ? selected.state.classification
+                            : selected.state?.extraction?.header?.documentTypeHint) === 'OTHER'
+                            ? 'Not a supplier goods document — there are no product lines to receive.'
+                            : 'No line items extracted. Try a CSV/Excel file, or a PDF with embedded text.'}
                         </p>
                       ) : null}
                       {lineMatches.map((line) => {
@@ -1550,10 +1664,22 @@ export default function DocumentIntelligencePage() {
                               const matchedCand = line.localProductId
                                 ? line.candidates.find((c) => c.productId === line.localProductId)
                                 : null;
-                              const erpUom =
-                                matchedCand?.purchaseUomName ||
-                                matchedCand?.baseUomName ||
-                                null;
+                              const appInvoiceLine =
+                                (ext?.raw as { layout?: string } | undefined)?.layout === 'app-invoice';
+                              const erpUom = appInvoiceLine && matchedCand
+                                ? line.selectedPurchaseUomId
+                                  ? matchedCand.purchaseUomName || matchedCand.baseUomName || null
+                                  : !commercial.documentUom ||
+                                      (matchedCand.baseUomName &&
+                                        uomNamesCompatible(commercial.documentUom, matchedCand.baseUomName))
+                                    ? matchedCand.baseUomName || null
+                                    : matchedCand.purchaseUomName &&
+                                        uomNamesCompatible(commercial.documentUom, matchedCand.purchaseUomName)
+                                      ? matchedCand.purchaseUomName
+                                      : `Check unit (${commercial.documentUom})`
+                                : matchedCand?.purchaseUomName ||
+                                  matchedCand?.baseUomName ||
+                                  null;
                               const money = (n: number | null | undefined) =>
                                 n == null || Number.isNaN(Number(n))
                                   ? '—'
@@ -1643,11 +1769,43 @@ export default function DocumentIntelligencePage() {
                                   ) : null}
                                   {!line.localProductId && commercial.unitCost != null ? (
                                     <p className="text-[11px] text-stone-600">
-                                      Supplier unit cost is kept even though the product is not in
-                                      your catalogue yet.
+                                      {line.candidates?.length
+                                        ? 'Supplier unit cost is kept from the document.'
+                                        : 'Supplier unit cost is kept even though the product is not in your catalogue yet.'}
                                     </p>
                                   ) : null}
                                 </div>
+                              );
+                            })()}
+                            {(() => {
+                              const evidence = photoLineEvidence(ext);
+                              if (!evidence) return null;
+                              const lineNo = line.sourceLineNumber;
+                              return (
+                                <PhotoLineReview
+                                  lineNo={lineNo}
+                                  evidence={evidence}
+                                  source={selected.document.mimeType.includes('pdf') ? 'page' : 'photo'}
+                                  disabled={busyAction !== null || !allow('correctFields')}
+                                  onShow={(field) => {
+                                    setHighlight({ lineNo, field });
+                                    setDetailTab('preview');
+                                  }}
+                                  onConfirm={() =>
+                                    void runAction(`confirm-${lineNo}`, async () => {
+                                      const data = await documentIntelligenceApi.correct(
+                                        selected.document.id,
+                                        `lineNo.${lineNo}.reviewConfirmed`,
+                                        true,
+                                        'photo-values-checked',
+                                      );
+                                      await applySelected(data);
+                                      toast.success(
+                                        `Line ${lineNo} checked against ${selected.document.mimeType.includes('pdf') ? `page ${evidence.page}` : 'the photo'}`,
+                                      );
+                                    })
+                                  }
+                                />
                               );
                             })()}
                             <LotReviewBlock
@@ -1683,14 +1841,9 @@ export default function DocumentIntelligencePage() {
                               lots={(ext?.proposedLots as ReviewLot[] | undefined) ?? []}
                               onSaveLots={(next) =>
                                 void runAction(`lots-${line.sourceLineNumber}`, async () => {
-                                  const idx =
-                                    selected.state?.extraction?.lines?.findIndex(
-                                      (l) => Number(l.sourceLineNumber) === line.sourceLineNumber,
-                                    ) ?? -1;
-                                  if (idx < 0) return;
                                   const data = await documentIntelligenceApi.correct(
                                     selected.document.id,
-                                    `lines.${idx}.proposedLots`,
+                                    `lineNo.${line.sourceLineNumber}.proposedLots`,
                                     next,
                                     'lot-review',
                                   );
@@ -1710,7 +1863,7 @@ export default function DocumentIntelligencePage() {
                                 })
                               }
                             />
-                            {!!line.candidates?.length && !lineView.productLocked && editingLine === line.sourceLineNumber && (
+                            {!!line.candidates?.length && !lineView.productLocked && (editingLine === line.sourceLineNumber || uncertain) && (
                               <ul className="space-y-1">
                                 {line.candidates.map((c) => (
                                   <li
@@ -1727,8 +1880,11 @@ export default function DocumentIntelligencePage() {
                                       type="button"
                                       size="sm"
                                       variant="outline"
-                                      disabled={!isUuid(c.productId)}
-                                      onClick={() => assignProduct(line.sourceLineNumber, c.productId || '')}
+                                      disabled={!isUuid(c.productId) || busyAction !== null}
+                                      onClick={() => {
+                                        setEditingLine(null);
+                                        assignProduct(line.sourceLineNumber, c.productId || '');
+                                      }}
                                     >
                                       Select
                                     </Button>
@@ -1757,7 +1913,9 @@ export default function DocumentIntelligencePage() {
                               {uncertain ? (
                                 <div className="space-y-1">
                                   <p className="text-xs font-medium text-amber-900">
-                                    Product not found in your catalogue.
+                                    {line.candidates?.length
+                                      ? 'Select the matching catalogue product above, or search for another product.'
+                                      : 'Product not found in your catalogue.'}
                                   </p>
                                   {canCreateProduct ? (
                                     <Button
@@ -2109,7 +2267,7 @@ function LotReviewBlock({
     onSaveLots(review.autoSaveLots);
   }, [review, disabled, manualEntry, onSaveLots]);
 
-  const draftHasDocumentExpiry = draft.some(
+  const draftHasDocumentExpiry = review.draft.some(
     (l) =>
       (Boolean(l.expiryDate) && l.expiryPrecision === 'DAY') ||
       Boolean(l.originalExpiryText && l.expiryDate),
@@ -2204,10 +2362,12 @@ function LotReviewBlock({
         const showExpiry = true;
         const showMfg = vis.showManualEntry || sig.hasMfg;
         const showQty = vis.showManualEntry || vis.showQtyPerBatch || lot.quantity != null || requireExpiryEntry;
+        // Decided from the saved lot: a field the operator is typing in stays editable until Save.
+        const saved = review.draft[i];
         const expiryFromDocument = Boolean(
           (productTracksExpiry && documentExpiryAuto) ||
-            (lot.expiryDate && lot.expiryPrecision === 'DAY') ||
-            Boolean(lot.originalExpiryText && lot.expiryDate),
+            (saved?.expiryDate && saved.expiryPrecision === 'DAY') ||
+            Boolean(saved?.originalExpiryText && saved?.expiryDate),
         );
         const expiryValue = String(
           (productTracksExpiry && documentExpiryAuto) || expiryFromDocument

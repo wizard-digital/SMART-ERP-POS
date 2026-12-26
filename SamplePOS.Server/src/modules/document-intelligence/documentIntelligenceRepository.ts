@@ -5,9 +5,11 @@ import {
   type DocIntelligenceClassification,
   type DocIntelligenceStatus,
 } from '../../../../shared/domain/documentIntelligenceSsot.js';
-import type {
-  DocIntLifecycleFilter,
-  DocIntRetentionPolicy,
+import {
+  DOCINT_KEY_SPACE_CLASS,
+  docIntDocumentNumberKey,
+  type DocIntLifecycleFilter,
+  type DocIntRetentionPolicy,
 } from '../../../../shared/domain/documentIntelligenceLifecycleSsot.js';
 import { tableHasColumn } from '../../db/schemaColumnCache.js';
 import type { Document } from '../documents/documentRepository.js';
@@ -58,6 +60,15 @@ const SELECT_COLS = `
  * Query helpers for DocInt staging rows stored in documents + metadata.
  * Does not introduce a parallel attachment table.
  */
+/**
+ * Duplicate lookups are capped, so uploads holding a PO / goods receipt sort first: the copy in use
+ * (the one that blocks reuse) is never cut off by many cancelled copies.
+ */
+const DUPLICATE_LOOKUP_LIMIT = 50;
+const IN_USE_FIRST = `(COALESCE(metadata->'${DOC_INTELLIGENCE_METADATA_KEY}'->'linkedBusiness'->>'purchaseOrderId', '') <> ''
+   OR COALESCE(metadata->'${DOC_INTELLIGENCE_METADATA_KEY}'->'linkedBusiness'->>'goodsReceiptId', '') <> ''
+   OR metadata->'${DOC_INTELLIGENCE_METADATA_KEY}'->>'status' = 'COMMITTED') DESC`;
+
 export class DocumentIntelligenceRepository {
   constructor(private pool: Pool) {}
 
@@ -85,76 +96,7 @@ export class DocumentIntelligenceRepository {
       params.push(excludeId);
       sql += ` AND id <> $${params.length}`;
     }
-    sql += ' ORDER BY created_at DESC LIMIT 20';
-    const result = await this.pool.query(sql, params);
-    return result.rows.map(mapRow);
-  }
-
-  /**
-   * Business-document duplicates (not physical hash).
-   * Prefer fingerprint (supplier|doc#|currency); fall back to doc# + optional supplier/currency filters.
-   */
-  async findBusinessDuplicateHints(
-    criteria: {
-      fingerprint?: string | null;
-      externalDocumentNumber?: string | null;
-      supplierId?: string | null;
-      supplierName?: string | null;
-      currency?: string | null;
-    },
-    excludeId?: string,
-  ): Promise<Document[]> {
-    const fingerprint = criteria.fingerprint?.trim();
-    const docNo = criteria.externalDocumentNumber?.trim();
-    if (!fingerprint && !docNo) return [];
-
-    const params: unknown[] = [DOC_INTELLIGENCE_ENTITY_TYPE];
-    const where = [`is_active = true`, `entity_type = $1`];
-
-    if (fingerprint) {
-      params.push(fingerprint);
-      where.push(
-        `metadata->'${DOC_INTELLIGENCE_METADATA_KEY}'->>'businessFingerprint' = $${params.length}`,
-      );
-    } else {
-      params.push(docNo);
-      where.push(
-        `metadata->'${DOC_INTELLIGENCE_METADATA_KEY}'->'extraction'->'header'->>'externalDocumentNumber' = $${params.length}`,
-      );
-      if (criteria.supplierId?.trim()) {
-        params.push(criteria.supplierId.trim());
-        where.push(
-          `(metadata->'${DOC_INTELLIGENCE_METADATA_KEY}'->'matching'->'supplier'->>'supplierId' = $${params.length}
-            OR metadata->'${DOC_INTELLIGENCE_METADATA_KEY}'->'matching'->'supplier'->>'supplierId' IS NULL)`,
-        );
-      } else if (criteria.supplierName?.trim()) {
-        params.push(criteria.supplierName.trim().toLowerCase());
-        where.push(
-          `(LOWER(COALESCE(metadata->'${DOC_INTELLIGENCE_METADATA_KEY}'->'extraction'->'header'->>'supplierName','')) = $${params.length}
-            OR COALESCE(metadata->'${DOC_INTELLIGENCE_METADATA_KEY}'->'extraction'->'header'->>'supplierName','') = '')`,
-        );
-      }
-      if (criteria.currency?.trim()) {
-        params.push(criteria.currency.trim().toLowerCase());
-        where.push(
-          `(LOWER(COALESCE(metadata->'${DOC_INTELLIGENCE_METADATA_KEY}'->'extraction'->'header'->>'currency','')) = $${params.length}
-            OR COALESCE(metadata->'${DOC_INTELLIGENCE_METADATA_KEY}'->'extraction'->'header'->>'currency','') = '')`,
-        );
-      }
-    }
-
-    if (excludeId) {
-      params.push(excludeId);
-      where.push(`id <> $${params.length}`);
-    }
-
-    const sql = `
-      SELECT ${SELECT_COLS}
-      FROM documents
-      WHERE ${where.join(' AND ')}
-      ORDER BY created_at DESC
-      LIMIT 20
-    `;
+    sql += ` ORDER BY ${IN_USE_FIRST}, created_at DESC LIMIT ${DUPLICATE_LOOKUP_LIMIT}`;
     const result = await this.pool.query(sql, params);
     return result.rows.map(mapRow);
   }
@@ -162,23 +104,23 @@ export class DocumentIntelligenceRepository {
   /**
    * Uploads (any lifecycle stage, including purged evidence) carrying the same supplier document
    * number — case- and whitespace-insensitive. Supplier/date/amount comparison is done by the
-   * shared duplicate classifier, so a different supplier with the same number is not a duplicate.
+   * shared duplicate classifier (a different supplier with the same number is not a duplicate).
    */
   async findSameDocumentNumber(externalDocumentNumber: string, excludeId: string): Promise<Document[]> {
-    const key = externalDocumentNumber.trim().toLowerCase().replace(/\s+/g, ' ');
+    const key = docIntDocumentNumberKey(externalDocumentNumber);
     if (!key) return [];
     const di = `metadata->'${DOC_INTELLIGENCE_METADATA_KEY}'`;
     const result = await this.pool.query(
       `SELECT ${SELECT_COLS}
        FROM documents
        WHERE is_active = true AND entity_type = $1
-         AND regexp_replace(LOWER(TRIM(COALESCE(
+         AND BTRIM(regexp_replace(LOWER(COALESCE(
                ${di}->'extraction'->'header'->>'externalDocumentNumber',
-               ${di}->'lifecycle'->'purge'->'evidence'->'identity'->>'documentNumber'))), '\\s+', ' ', 'g') = $2
+               ${di}->'lifecycle'->'purge'->'evidence'->'identity'->>'documentNumber', '')), $4, ' ', 'g')) = $2
          AND id <> $3
-       ORDER BY created_at ASC
-       LIMIT 20`,
-      [DOC_INTELLIGENCE_ENTITY_TYPE, key, excludeId],
+       ORDER BY ${IN_USE_FIRST}, created_at ASC
+       LIMIT ${DUPLICATE_LOOKUP_LIMIT}`,
+      [DOC_INTELLIGENCE_ENTITY_TYPE, key, excludeId, DOCINT_KEY_SPACE_CLASS],
     );
     return result.rows.map(mapRow);
   }
@@ -323,6 +265,34 @@ export class DocumentIntelligenceRepository {
       `SELECT document_retention_policy AS p FROM system_settings LIMIT 1`,
     );
     return result.rows[0]?.p ?? null;
+  }
+
+  /**
+   * Compare-and-set metadata write: applies only while the row still holds `expected`.
+   * Background heals use this so a slow read-modify-write never overwrites a newer change.
+   */
+  async updateMetadataIfUnchanged(
+    id: string,
+    expected: Record<string, unknown>,
+    metadata: Record<string, unknown>,
+  ): Promise<boolean> {
+    const result = await this.pool.query(
+      `UPDATE documents SET metadata = $3::jsonb, updated_at = NOW()
+        WHERE id = $1 AND is_active = true AND entity_type = $4 AND metadata = $2::jsonb`,
+      [id, JSON.stringify(expected), JSON.stringify(metadata), DOC_INTELLIGENCE_ENTITY_TYPE],
+    );
+    return (result.rowCount ?? 0) > 0;
+  }
+
+  /** Light status read of a purchase order (no items). */
+  async findPurchaseOrderStatus(
+    purchaseOrderId: string,
+  ): Promise<{ status: string; orderNumber: string | null } | null> {
+    const result = await this.pool.query(
+      `SELECT status, order_number AS "orderNumber" FROM purchase_orders WHERE id = $1`,
+      [purchaseOrderId],
+    );
+    return result.rows[0] ?? null;
   }
 
   /** Light status read of a goods receipt (no items). */

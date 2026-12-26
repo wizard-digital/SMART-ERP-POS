@@ -15,10 +15,21 @@ const logAction = jest.fn(async () => undefined);
 type StoredDoc = { id: string; originalName: string; mimeType: string; metadata: Record<string, unknown> };
 const store = new Map<string, StoredDoc>();
 const grStatus = new Map<string, { status: string; receiptNumber: string }>();
+const poStatus = new Map<string, { status: string; orderNumber: string }>();
 const updateDocumentMetadata = jest.fn(async (id: string, metadata: Record<string, unknown>) => {
   const doc = store.get(id);
   if (doc) store.set(id, { ...doc, metadata: structuredClone(metadata) });
 });
+/** Mirrors the SQL compare-and-set: writes only while the stored metadata equals `expected`. */
+const updateMetadataIfUnchanged = jest.fn(
+  async (id: string, expected: Record<string, unknown>, metadata: Record<string, unknown>) => {
+    const doc = store.get(id);
+    if (!doc || JSON.stringify(doc.metadata) !== JSON.stringify(expected)) return false;
+    store.set(id, { ...doc, metadata: structuredClone(metadata) });
+    return true;
+  },
+);
+const writeCount = () => updateDocumentMetadata.mock.calls.length + updateMetadataIfUnchanged.mock.calls.length;
 
 jest.unstable_mockModule('../purchase-orders/purchaseOrderService.js', () => ({
   purchaseOrderService: { createPO, submitPO },
@@ -167,6 +178,8 @@ function makeService() {
         )
         .map((d) => structuredClone(d)),
     findGoodsReceiptStatus: async (grId: string) => grStatus.get(grId) ?? null,
+    findPurchaseOrderStatus: async (poId: string) => poStatus.get(poId) ?? null,
+    updateMetadataIfUnchanged,
     findRetentionPolicyOverride: async () => null,
     findBusinessDependencies: async () => [],
   };
@@ -185,10 +198,12 @@ const RECEIVED_LINK = {
 beforeEach(() => {
   store.clear();
   grStatus.clear();
+  poStatus.clear();
   createPO.mockReset();
   createGR.mockReset();
   submitPO.mockReset();
   updateDocumentMetadata.mockClear();
+  updateMetadataIfUnchanged.mockClear();
   logAction.mockClear();
 });
 
@@ -241,10 +256,10 @@ describe('DocInt: received document is never used again', () => {
       to: 'COMMITTED',
       note: 'goods-received:GR-2026-0001',
     });
-    const writes = updateDocumentMetadata.mock.calls.length;
+    const writes = writeCount();
 
     for (let i = 0; i < 3; i++) await svc.get('doc-1');
-    expect(updateDocumentMetadata.mock.calls.length).toBe(writes);
+    expect(writeCount()).toBe(writes);
     expect(stateOf('doc-1').statusHistory.filter((h: { to: string }) => h.to === 'COMMITTED')).toHaveLength(1);
   });
 
@@ -297,13 +312,34 @@ describe('DocInt: received document is never used again', () => {
     expect(stateOf('doc-2').reuseBlock).toMatchObject({ match: 'SAME_INVOICE' });
   });
 
-  it('same invoice number from a different supplier is not blocked', async () => {
+  it('same invoice number from a different supplier (different supplier on the paper) is not blocked', async () => {
     put('doc-1', makeState({ linkedBusiness: RECEIVED_LINK }));
     const other = makeState({ contentHash: 'hash-other' });
     (other.matching as { supplier: { supplierId: string } }).supplier.supplierId = 'sup-2';
+    (other.extraction as { header: Record<string, unknown> }).header.supplierName = 'Other Supplier Co';
     put('doc-2', other);
     const res = await makeService().get('doc-2');
     expect(res.state?.reuseBlock ?? null).toBeNull();
+  });
+
+  it('a copy of the same paper invoice matched to the wrong supplier is blocked as a probable duplicate', async () => {
+    put('doc-1', makeState({ linkedBusiness: RECEIVED_LINK }));
+    grStatus.set('gr-1', { status: 'COMPLETED', receiptNumber: 'GR-2026-0001' });
+    const copy = makeState({ contentHash: 'hash-photo' });
+    (copy.matching as { supplier: { supplierId: string } }).supplier.supplierId = 'sup-wrong';
+    put('doc-2', copy);
+    const svc = makeService();
+    const res = await svc.get('doc-2');
+    expect(res.state?.reuseBlock).toMatchObject({
+      otherDocumentId: 'doc-1',
+      match: 'PROBABLE_INVOICE',
+      differences: ['matched supplier differs'],
+    });
+    expect(res.state?.businessDuplicateHints).toEqual([
+      expect.objectContaining({ otherDocumentId: 'doc-1', kind: 'BUSINESS_DOCUMENT' }),
+    ]);
+    await expect(svc.prepareDraftPurchaseOrder('doc-2', actor as never)).rejects.toMatchObject({ statusCode: 409 });
+    expect(createPO).not.toHaveBeenCalled();
   });
 
   it('a copy of an upload that is only on a draft PO is also blocked (one invoice → one PO)', async () => {
@@ -368,5 +404,111 @@ describe('DocInt: received document is never used again', () => {
     const byId = Object.fromEntries(page.items.map((i) => [i.document.id, i.state]));
     expect(byId['doc-1']?.status).toBe('COMMITTED');
     expect(byId['doc-2']?.reuseBlock).toMatchObject({ otherDocumentId: 'doc-1', otherReceived: true });
+  });
+});
+
+describe('DocInt: a cancelled purchase order releases the upload', () => {
+  const PO_LINK = {
+    purchaseOrderId: 'po-1',
+    purchaseOrderNumber: 'PO-2026-0001',
+    preparedAt: '2026-12-18T00:00:00.000Z',
+    preparedBy: actor.userId,
+  };
+
+  it('open releases the link once, returns the upload to review, and repeated opens write nothing', async () => {
+    put('doc-1', makeState({ linkedBusiness: PO_LINK }));
+    poStatus.set('po-1', { status: 'CANCELLED', orderNumber: 'PO-2026-0001' });
+    const svc = makeService();
+
+    const first = await svc.get('doc-1');
+    expect(first.state?.linkedBusiness ?? null).toBeNull();
+    expect(first.state?.status).toBe('NEEDS_REVIEW');
+    expect(first.state?.statusHistory.at(-1)).toMatchObject({
+      from: 'READY_FOR_ADAPTER',
+      to: 'NEEDS_REVIEW',
+      note: 'purchase-order-cancelled:PO-2026-0001',
+    });
+    const writes = writeCount();
+    for (let i = 0; i < 3; i++) await svc.get('doc-1');
+    expect(writeCount()).toBe(writes);
+    expect(
+      stateOf('doc-1').statusHistory.filter((h: { note?: string }) => h.note?.startsWith('purchase-order-cancelled')),
+    ).toHaveLength(1);
+  });
+
+  it('a copy is no longer blocked by an upload whose purchase order was cancelled', async () => {
+    put('doc-1', makeState({ linkedBusiness: PO_LINK }));
+    poStatus.set('po-1', { status: 'CANCELLED', orderNumber: 'PO-2026-0001' });
+    put('doc-2', makeState());
+    const res = await makeService().get('doc-2');
+    expect(res.state?.reuseBlock ?? null).toBeNull();
+    expect(stateOf('doc-1').linkedBusiness ?? null).toBeNull();
+  });
+
+  it('a live (not cancelled) purchase order keeps the link and still blocks the copy', async () => {
+    put('doc-1', makeState({ linkedBusiness: PO_LINK }));
+    poStatus.set('po-1', { status: 'PENDING', orderNumber: 'PO-2026-0001' });
+    put('doc-2', makeState());
+    const res = await makeService().get('doc-2');
+    expect(res.state?.reuseBlock).toMatchObject({ otherDocumentId: 'doc-1', purchaseOrderNumber: 'PO-2026-0001' });
+    expect(stateOf('doc-1').linkedBusiness).toMatchObject({ purchaseOrderId: 'po-1' });
+  });
+
+  it('draft PO after the cancellation creates exactly one new PO; repeating it creates none', async () => {
+    put('doc-1', makeState({ linkedBusiness: PO_LINK }));
+    poStatus.set('po-1', { status: 'CANCELLED', orderNumber: 'PO-2026-0001' });
+    createPO.mockImplementation(async () => ({
+      po: { id: 'po-2', poNumber: 'PO-2026-0002' },
+      items: [{ id: 'poi-1' }],
+    }));
+    const svc = makeService();
+
+    const res = await svc.prepareDraftPurchaseOrder('doc-1', actor as never);
+    expect(res.alreadyPrepared).toBe(false);
+    expect(stateOf('doc-1').linkedBusiness).toMatchObject({ purchaseOrderId: 'po-2', purchaseOrderNumber: 'PO-2026-0002' });
+
+    poStatus.set('po-2', { status: 'DRAFT', orderNumber: 'PO-2026-0002' });
+    const again = await svc.prepareDraftPurchaseOrder('doc-1', actor as never);
+    expect(again.alreadyPrepared).toBe(true);
+    expect(createPO).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('DocInt: every extracted row must be matched or skipped before a draft PO', () => {
+  it('a stored READY upload with an extracted row that has no matching row is refused', async () => {
+    const st = makeState();
+    const ext = st.extraction as { lines: Array<Record<string, unknown>> };
+    ext.lines.push({ sourceLineNumber: 2, description: 'Recovered row', quantity: 1, unitPrice: 10 });
+    put('doc-1', st);
+    await expect(makeService().prepareDraftPurchaseOrder('doc-1', actor as never)).rejects.toMatchObject({
+      statusCode: 409,
+    });
+    expect(createPO).not.toHaveBeenCalled();
+  });
+});
+
+describe('DocInt: heals on open never overwrite a concurrent change (no lost update)', () => {
+  it('a reuse heal that read the upload before a PO was linked does not erase the link', async () => {
+    put('doc-1', makeState({ status: 'CANCELLED' }));
+    put('doc-2', makeState());
+    const svc = makeService();
+    const repo = (svc as unknown as { repo: Record<string, (...a: never[]) => Promise<unknown>> }).repo;
+    const original = repo.findSameDocumentNumber;
+    let linked = false;
+    repo.findSameDocumentNumber = (async (...args: never[]) => {
+      if (!linked) {
+        // A locked writer links doc-2 to a PO while the open is between its read and its write.
+        linked = true;
+        put('doc-2', { ...stateOf('doc-2'), linkedBusiness: { purchaseOrderId: 'po-7', purchaseOrderNumber: 'PO-7' } });
+      }
+      return original(...args);
+    }) as never;
+
+    await svc.get('doc-2');
+    expect(linked).toBe(true);
+    expect(stateOf('doc-2').linkedBusiness).toMatchObject({ purchaseOrderId: 'po-7' });
+    expect(stateOf('doc-2').duplicateMatches).toEqual([
+      expect.objectContaining({ otherDocumentId: 'doc-1', kind: 'EXACT_FILE' }),
+    ]);
   });
 });
