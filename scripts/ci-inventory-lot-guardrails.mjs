@@ -8,6 +8,7 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { hasDuplicateDaysUntilExpiry } from './inventory-lot-fitness-policy.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SERVER_SRC = path.join(ROOT, 'SamplePOS.Server/src');
@@ -44,7 +45,6 @@ function walk(dir, acc = []) {
 }
 
 const MASTER_EXPIRY_RE = /(?:inventory_batches|product_lots)[\s\S]{0,120}?expiry_date\s*=/i;
-const DAYS_UNTIL_EXPIRY_RE = /days_until_expiry/i;
 
 const tsFiles = walk(SERVER_SRC).filter((f) => /\.ts$/.test(f) && !/\.test\.ts$/.test(f));
 
@@ -78,7 +78,7 @@ const sqlAndTs = [
 for (const f of sqlAndTs) {
   const r = rel(f);
   if (/\.test\.(ts|js|mjs)$/.test(r) || r.includes('__tests__')) continue;
-  if (!DAYS_UNTIL_EXPIRY_RE.test(readFileSync(f, 'utf8'))) continue;
+  if (!hasDuplicateDaysUntilExpiry(r, readFileSync(f, 'utf8'))) continue;
   if (DAYS_UNTIL_EXPIRY_ALLOWLIST.has(r)) continue;
   if (r.includes(LOT_MODULE)) continue;
   errors.push(

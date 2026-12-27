@@ -34,7 +34,19 @@ describe('POS product search display contract', () => {
     expect(catalogSrc).toContain('category: item.category');
   });
 
-  it('stock-levels API falls back to base_uom_id when product_uoms is empty', () => {
-    expect(repoSrc).toMatch(/COALESCE\([\s\S]*product_uoms pu[\s\S]*p\.base_uom_id/s);
+  it('stock-levels API falls back to base_uom_id when product_uoms is empty', async () => {
+    const start = repoSrc.indexOf('async getStockLevels(');
+    const end = repoSrc.indexOf('async getStockLevelByProduct(', start);
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+    const stockLevels = repoSrc.slice(start, end);
+    expect(repoSrc).toContain("import { productUomsJsonSql } from './warehouse/inventoryStockSqlFragments.js';");
+    expect(stockLevels).toContain("${productUomsJsonSql('p', 'pv')} as uoms");
+
+    const { productUomsJsonSql } = await import('../../../SamplePOS.Server/src/modules/inventory/warehouse/inventoryStockSqlFragments.js');
+    const sql = productUomsJsonSql('p', 'pv');
+    expect(sql).toMatch(/^COALESCE\(/);
+    expect(sql).toMatch(/FROM product_uoms pu[\s\S]*WHERE pu\.product_id = p\.id[\s\S]*FROM uoms u\s+WHERE u\.id = p\.base_uom_id/);
+    expect(sql).toMatch(/'conversionFactor', 1,\s*'isDefault', true/);
   });
 });

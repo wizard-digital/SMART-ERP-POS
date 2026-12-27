@@ -5,12 +5,24 @@ on:
     branches: [ main, master, develop ]
     paths:
       - 'SamplePOS.Server/src/**'
+      - 'SamplePOS.Server/scripts/**'
       - 'shared/**'
+      - 'scripts/ci-posting-guardrails.mjs'
+      - 'scripts/ci-inventory-lot-guardrails.mjs'
+      - 'scripts/ci-inventory-lot-fitness.mjs'
+      - 'scripts/inventory-lot-fitness-policy.mjs'
+      - '.github/workflows/accounting-integrity.yml'
   pull_request:
     branches: [ main, master, develop ]
     paths:
       - 'SamplePOS.Server/src/**'
+      - 'SamplePOS.Server/scripts/**'
       - 'shared/**'
+      - 'scripts/ci-posting-guardrails.mjs'
+      - 'scripts/ci-inventory-lot-guardrails.mjs'
+      - 'scripts/ci-inventory-lot-fitness.mjs'
+      - 'scripts/inventory-lot-fitness-policy.mjs'
+      - '.github/workflows/accounting-integrity.yml'
 
 jobs:
   accounting-integrity:

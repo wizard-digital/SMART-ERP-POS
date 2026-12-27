@@ -40,6 +40,16 @@ export function countPendingDebt() {
   return (m[1].match(/\{\s*file:/g) ?? []).length;
 }
 
+/** Migration 611 declares a storage column populated by the inventory-lot service.
+ * Ignore only that declaration; computed or additional uses must still fail. */
+export function hasDuplicateDaysUntilExpiry(relPath, content) {
+  let checked = content;
+  if (relPath === 'shared/sql/611_lot_write_down_clearance.sql') {
+    checked = checked.replace(/^[ \t]*days_until_expiry[ \t]+INTEGER,[ \t]*\r?$/m, '');
+  }
+  return /days_until_expiry/i.test(checked);
+}
+
 export function isAuxiliaryPath(relPath) {
   const n = relPath.replace(/\\/g, '/');
   return ARCHITECTURAL_AUXILIARY_PATHS.some((p) => n === p || n.endsWith(p.replace(/^SamplePOS\.Server\//, '')));

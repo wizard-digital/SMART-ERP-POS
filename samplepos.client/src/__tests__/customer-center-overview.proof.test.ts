@@ -133,5 +133,6 @@ describe('customer center overview', () => {
     } finally {
       await browser.close();
     }
-  });
+    // Launches real Chromium; the full parallel suite can push this past the 5s default.
+  }, 60_000);
 });

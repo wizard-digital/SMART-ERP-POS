@@ -9,6 +9,7 @@ import {
   ARCHITECTURAL_AUXILIARY_PATHS,
   FEFO_READ_SELECTION_ALLOWLIST,
   countPendingDebt,
+  hasDuplicateDaysUntilExpiry,
   isAuxiliaryPath,
 } from './inventory-lot-fitness-policy.mjs';
 
@@ -72,7 +73,6 @@ for (const f of tsProduction) {
   else warn('J-01', `${msg} — migrate before certification`);
 }
 
-const DAYS_UNTIL_EXPIRY_RE = /days_until_expiry/i;
 const DAYS_ALLOWLIST = new Set(['shared/sql/004_create_quotations_system.sql']);
 
 for (const f of [...walk(SERVER_SRC), ...walk(path.join(ROOT, 'shared/sql'))]) {
@@ -80,7 +80,7 @@ for (const f of [...walk(SERVER_SRC), ...walk(path.join(ROOT, 'shared/sql'))]) {
   if (!/\.(ts|sql)$/.test(r) || /\.test\./.test(r)) continue;
   if (r.includes(LOT_MODULE)) continue;
   if (DAYS_ALLOWLIST.has(r)) continue;
-  if (!DAYS_UNTIL_EXPIRY_RE.test(readFileSync(f, 'utf8'))) continue;
+  if (!hasDuplicateDaysUntilExpiry(r, readFileSync(f, 'utf8'))) continue;
   fail('J-02', `Duplicate days_until_expiry SQL at ${r} — use LotCalculator.getDaysRemaining`);
 }
 

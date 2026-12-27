@@ -341,6 +341,10 @@ jobs:
         working-directory: samplepos.client
         run: npm ci
 
+      - name: Install Chromium for browser tests
+        working-directory: samplepos.client
+        run: npx playwright install --with-deps chromium
+
       - name: Run frontend tests
         working-directory: samplepos.client
         run: npx vitest run
