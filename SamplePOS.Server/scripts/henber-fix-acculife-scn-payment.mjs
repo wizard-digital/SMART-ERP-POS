@@ -8,7 +8,7 @@
  *   DRY_RUN=0 node scripts/henber-fix-acculife-scn-payment.mjs
  */
 import pg from 'pg';
-import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 
 const DRY_RUN = process.env.DRY_RUN !== '0';
 const url =
@@ -21,6 +21,7 @@ const AMOUNT = 35000;
 const SYSTEM_USER = process.env.SYSTEM_USER_ID || '4971ceff-c094-41b0-bfaf-a3d88ea634a1';
 
 const pool = new pg.Pool({ connectionString: url, connectionTimeoutMillis: 20000 });
+let accountingPool;
 const fmt = (n) => Number(n || 0).toFixed(2);
 
 const NET = `
@@ -85,9 +86,6 @@ try {
   const bankLine = payJe.rows.find((r) => Number(r.cr) > 0);
   if (!bankLine) throw new Error('Could not find bank credit line on payment JE');
 
-  const apAcct = await pool.query(`SELECT "Id" FROM accounts WHERE "AccountCode"='2100'`);
-  const apAccountId = apAcct.rows[0].Id;
-
   const before = await pool.query(
     `SELECT COALESCE(SUM(le."CreditAmount"-le."DebitAmount"),0)::float8 AS gl
      FROM ledger_entries le
@@ -104,17 +102,65 @@ try {
     process.exit(0);
   }
 
+  // Point any internal AccountingCore connections at the same tenant database.
+  process.env.DATABASE_URL = url;
+  // Local checkouts load TypeScript source; production images contain compiled, alias-resolved code.
+  let AccountingCore;
+  if (existsSync(new URL('../src/services/accountingCore.ts', import.meta.url))) {
+    const { tsImport } = await import('tsx/esm/api');
+    ({ AccountingCore } = await tsImport('../src/services/accountingCore.ts', import.meta.url));
+    ({ pool: accountingPool } = await tsImport('../src/db/pool.ts', import.meta.url));
+  } else {
+    ({ AccountingCore } = await import('../dist/SamplePOS.Server/src/services/accountingCore.js'));
+    ({ pool: accountingPool } = await import('../dist/SamplePOS.Server/src/db/pool.js'));
+  }
+
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
 
-    if (alloc.rows.length) {
-      await client.query(
-        `UPDATE supplier_payment_allocations SET deleted_at=NOW() WHERE "Id"=$1`,
-        [alloc.rows[0].Id],
-      );
+    // Serialize runs for this payment and re-read the allocation under the lock.
+    await client.query('SELECT "Id" FROM supplier_payments WHERE "Id"=$1 FOR UPDATE', [payment.Id]);
+    const description = `Reverse AP double-count: ${PAYMENT_NUMBER} allocated to ${SCN_NUMBER}`;
+    const previous = await client.query(
+      `SELECT "TransactionNumber" FROM ledger_transactions
+       WHERE "ReferenceType"='CORRECTION' AND "ReferenceId"=$1 AND "Description"=$2
+       LIMIT 1`,
+      [payment.Id, description],
+    );
+    const locked = await client.query(
+      `SELECT * FROM supplier_payment_allocations
+       WHERE "PaymentId"=$1 AND "SupplierInvoiceId"=$2 AND deleted_at IS NULL
+       FOR UPDATE`,
+      [payment.Id, creditNote.Id],
+    );
+
+apply: {
+    if (previous.rows.length || !locked.rows.length) {
+      await client.query('ROLLBACK');
+      console.log(previous.rows.length
+        ? `Correction already posted: ${previous.rows[0].TransactionNumber}. No changes made.`
+        : 'No active allocation PAY→SCN. No changes made.');
+      break apply;
+    }
+    const otherCorrection = await client.query(
+      `SELECT "Id", "TransactionNumber" FROM ledger_transactions
+       WHERE "ReferenceType"='CORRECTION' AND ("ReferenceId"=$1 OR "ReferenceNumber"=$2)
+         AND "Status"='POSTED' AND "IsReversed"=FALSE
+       LIMIT 1`,
+      [payment.Id, PAYMENT_NUMBER],
+    );
+    if (otherCorrection.rows.length) {
+      throw new Error(`Another correction exists for this payment: ${otherCorrection.rows[0].TransactionNumber}`);
+    }
+    if (locked.rows.length !== 1 || Math.abs(Number(locked.rows[0].AmountAllocated) - AMOUNT) > 0.001) {
+      throw new Error('Active allocation does not match the expected correction amount');
     }
 
+    await client.query(
+      `UPDATE supplier_payment_allocations SET deleted_at=NOW() WHERE "Id"=$1`,
+      [locked.rows[0].Id],
+    );
     await client.query(
       `UPDATE supplier_payments
        SET "AllocatedAmount" = GREATEST(0, COALESCE("AllocatedAmount",0) - $2),
@@ -123,135 +169,39 @@ try {
       [payment.Id, AMOUNT],
     );
 
-    // Next transaction number
-    const numRes = await client.query(
-      `SELECT COALESCE(MAX(
-         CASE WHEN "TransactionNumber" ~ '^TXN-[0-9]+$'
-           THEN SUBSTRING("TransactionNumber" FROM 5)::int ELSE 0 END
-       ), 0) + 1 AS n FROM ledger_transactions`,
-    );
-    const txnNumber = `TXN-${String(numRes.rows[0].n).padStart(6, '0')}`;
-    const txnId = randomUUID();
-    const today = new Date().toISOString().slice(0, 10);
-
-    await client.query(
-      `INSERT INTO ledger_transactions (
-         "Id", "TransactionNumber", "TransactionDate", "Description",
-         "ReferenceType", "ReferenceId", "ReferenceNumber",
-         "Status", "IsReversed", "CreatedById", "CreatedAt", "UpdatedAt",
-         "TotalDebitAmount", "TotalCreditAmount", "PostingSource"
-       ) VALUES (
-         $1, $2, $3::date,
-         $4, 'CORRECTION', $5, $6,
-         'POSTED', FALSE, $7, NOW(), NOW(),
-         $8, $8, 'AP_REPAIR'
-       )`,
-      [
-        txnId,
-        txnNumber,
-        today,
-        `Reverse AP double-count: ${PAYMENT_NUMBER} allocated to ${SCN_NUMBER}`,
-        payment.Id,
-        PAYMENT_NUMBER,
-        SYSTEM_USER,
-        AMOUNT,
-      ],
-    );
-
-    // CR 2100 (undo extra AP debit) — entity tagged
-    await client.query(
-      `INSERT INTO ledger_entries (
-         "Id", "TransactionId", "LedgerTransactionId", "AccountId",
-         "EntryType", "Amount", "DebitAmount", "CreditAmount",
-         "Description", "LineNumber", "EntityType", "EntityId",
-         "EntryDate", "CreatedAt", "TransactionCurrency"
-       ) VALUES (
-         $1, $2, $2, $3,
-         'CREDIT', $4, 0, $4,
-         $5, 1, 'SUPPLIER', $6,
-         $7::date, NOW(), 'UGX'
-       )`,
-      [
-        randomUUID(),
-        txnId,
-        apAccountId,
-        AMOUNT,
-        `Undo ${PAYMENT_NUMBER} allocation to ${SCN_NUMBER}`,
-        payment.supplier_id,
-        today,
-      ],
-    );
-
-    // DR bank (restore cash side of overstated payment AP)
-    await client.query(
-      `INSERT INTO ledger_entries (
-         "Id", "TransactionId", "LedgerTransactionId", "AccountId",
-         "EntryType", "Amount", "DebitAmount", "CreditAmount",
-         "Description", "LineNumber", "EntityType", "EntityId",
-         "EntryDate", "CreatedAt", "TransactionCurrency"
-       ) VALUES (
-         $1, $2, $2, $3,
-         'DEBIT', $4, $4, 0,
-         $5, 2, 'SUPPLIER', $6,
-         $7::date, NOW(), 'UGX'
-       )`,
-      [
-        randomUUID(),
-        txnId,
-        bankLine.account_id,
-        AMOUNT,
-        `Restore bank for reversed ${PAYMENT_NUMBER}→${SCN_NUMBER} allocation`,
-        payment.supplier_id,
-        today,
-      ],
+    const journal = await AccountingCore.createJournalEntry(
+      {
+        entryDate: new Date().toISOString().slice(0, 10),
+        description,
+        referenceType: 'CORRECTION',
+        referenceId: payment.Id,
+        referenceNumber: PAYMENT_NUMBER,
+        userId: SYSTEM_USER,
+        idempotencyKey: `AP-ACCULIFE-${payment.Id}-${creditNote.Id}`,
+        source: 'SYSTEM_CORRECTION',
+        lines: [
+          {
+            accountCode: '2100',
+            description: `Undo ${PAYMENT_NUMBER} allocation to ${SCN_NUMBER}`,
+            debitAmount: 0,
+            creditAmount: AMOUNT,
+            entityType: 'SUPPLIER',
+            entityId: payment.supplier_id,
+          },
+          {
+            accountCode: bankLine.AccountCode,
+            description: `Restore bank for reversed ${PAYMENT_NUMBER}→${SCN_NUMBER} allocation`,
+            debitAmount: AMOUNT,
+            creditAmount: 0,
+          },
+        ],
+      },
+      pool,
+      client,
     );
 
     await client.query('COMMIT');
-    console.log('Posted', txnNumber);
-
-    // Trial Balance reads gl_period_balances — raw inserts skip AccountingCore UPSERT
-    console.log('Rebuilding gl_period_balances…');
-    await client.query('BEGIN');
-    await client.query("SET LOCAL timezone = 'UTC'");
-    const gpb = await client.query(
-      `WITH fresh AS (
-         SELECT
-           le."AccountId" AS account_id,
-           EXTRACT(YEAR  FROM lt."TransactionDate" AT TIME ZONE 'UTC')::INT AS fiscal_year,
-           EXTRACT(MONTH FROM lt."TransactionDate" AT TIME ZONE 'UTC')::INT AS fiscal_period,
-           COALESCE(SUM(le."DebitAmount"),  0) AS debits,
-           COALESCE(SUM(le."CreditAmount"), 0) AS credits
-         FROM ledger_entries le
-         JOIN ledger_transactions lt ON lt."Id" = le."TransactionId"
-         WHERE ${NET}
-         GROUP BY le."AccountId",
-                  EXTRACT(YEAR  FROM lt."TransactionDate" AT TIME ZONE 'UTC')::INT,
-                  EXTRACT(MONTH FROM lt."TransactionDate" AT TIME ZONE 'UTC')::INT
-       )
-       INSERT INTO gl_period_balances
-           (account_id, fiscal_year, fiscal_period,
-            debit_total, credit_total, running_balance, last_updated)
-       SELECT
-           fresh.account_id, fresh.fiscal_year, fresh.fiscal_period,
-           fresh.debits, fresh.credits,
-           fresh.debits - fresh.credits,
-           NOW()
-       FROM fresh
-       WHERE fresh.fiscal_period BETWEEN 1 AND 12
-         AND NOT EXISTS (
-           SELECT 1 FROM financial_periods fp
-           WHERE fp.period_year  = fresh.fiscal_year
-             AND fp.period_month = fresh.fiscal_period
-             AND fp."Status" IN ('CLOSED', 'LOCKED')
-         )
-       ON CONFLICT (account_id, fiscal_year, fiscal_period) DO UPDATE SET
-           debit_total     = EXCLUDED.debit_total,
-           credit_total    = EXCLUDED.credit_total,
-           running_balance = EXCLUDED.running_balance,
-           last_updated    = NOW()`,
-    );
-    await client.query('COMMIT');
-    console.log('GPB rows upserted:', gpb.rowCount);
+    console.log('Posted', journal.transactionNumber);
 
     const after = await pool.query(
       `SELECT COALESCE(SUM(le."CreditAmount"-le."DebitAmount"),0)::float8 AS gl
@@ -262,6 +212,7 @@ try {
       [payment.supplier_id],
     );
     console.log('ACCULIFE GL 2100 after:', fmt(after.rows[0].gl));
+    }
   } catch (e) {
     await client.query('ROLLBACK');
     throw e;
@@ -273,4 +224,5 @@ try {
   process.exitCode = 1;
 } finally {
   await pool.end();
+  if (accountingPool) await accountingPool.end();
 }

@@ -46,8 +46,8 @@ g('UI_ROUTE', app.includes('path="/accounting/ownership"') && app.includes('Owne
 g('UI_NAV', layout.includes('/accounting/ownership') && layout.includes('ownership.read'), 'Accounting nav');
 g(
   'NO_DIRECT_LEDGER',
-  !service.includes('INSERT INTO ledger_entries') &&
-    !service.includes('INSERT INTO ledger_transactions') &&
+  !/INSERT\s+INTO\s+ledger_(entries)/i.test(service) &&
+    !/INSERT\s+INTO\s+ledger_(transactions)/i.test(service) &&
     service.includes('AccountingCore.createJournalEntry'),
   'AccountingCore only',
 );
