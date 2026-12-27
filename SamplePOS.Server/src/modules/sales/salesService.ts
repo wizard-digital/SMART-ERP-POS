@@ -42,6 +42,12 @@ import * as stateTablesRepo from '../../repositories/stateTablesRepository.js';
 import { syncProductQuantity } from '../../utils/inventorySync.js';
 import * as documentFlowService from '../document-flow/documentFlowService.js';
 import { getFinalPricesBulk, type ResolvedPrice } from '../pricing/pricingEngineService.js';
+import {
+  getSellingUnit,
+  loadSellingUomContext,
+  priceSellingUnit,
+} from '../pricing/sellingUomPricing.js';
+import type { SellingUomPrice } from '../../../../shared/utils/uom-pricing.js';
 import { getCustomerPricingMode } from '../pricing/pricingRepository.js';
 import { validateAtCostSalePricing } from './atCostSalePricingGuard.js';
 import { publishNotificationEvent } from '../notifications/notificationPublisher.js';
@@ -303,6 +309,8 @@ export const salesService = {
     paymentLines: PaymentLineInput[];
     warnings?: string[];
     checkoutProfile?: CheckoutProfileSnapshot;
+    /** Actual inventory issued by this sale, in base units. */
+    stockDeductions?: Array<{ productId: string; quantity: number }>;
   }> {
     const client = await pool.connect();
     const warnings: string[] = [];
@@ -511,6 +519,7 @@ export const salesService = {
       // Resolve prices through the full cascade (tier → rule → group discount → formula → base)
       // This ensures customer-group pricing, quantity breaks, and price rules are enforced server-side.
       const resolvedPriceMap = new Map<string, ResolvedPrice>();
+      const saleLineSellingPrices = new Map<number, SellingUomPrice>();
       const customerPricingMode = input.customerId
         ? await getCustomerPricingMode(client, input.customerId)
         : null;
@@ -549,6 +558,23 @@ export const salesService = {
             );
           }
 
+          const unitContext = await loadSellingUomContext(client, regularProductIds);
+          let resolvedIndex = 0;
+          for (let lineIdx = 0; lineIdx < input.items.length; lineIdx++) {
+            const line = input.items[lineIdx];
+            if (line.productId?.startsWith('custom_')) continue;
+            const snap = saleUomSnapshots.get(lineIdx);
+            if (!snap) continue;
+            const enginePrice = resolved[resolvedIndex++];
+            const unit = getSellingUnit(unitContext, line.productId, snap.sellingUomId, snap);
+            if (enginePrice && unit) {
+              saleLineSellingPrices.set(
+                lineIdx,
+                priceSellingUnit(unit, enginePrice, snap.sellingUomId),
+              );
+            }
+          }
+
           await client.query('RELEASE SAVEPOINT before_pricing');
           logger.info('Pricing engine resolved prices for sale', {
             itemCount: resolved.length,
@@ -561,6 +587,7 @@ export const salesService = {
             validateAtCostSalePricing(bulkItems, resolvedPriceMap);
           }
         } catch (pricingError) {
+          saleLineSellingPrices.clear();
           await client.query('ROLLBACK TO SAVEPOINT before_pricing');
           await client.query('RELEASE SAVEPOINT before_pricing');
           if (pricingError instanceof BusinessError) {
@@ -675,11 +702,12 @@ export const salesService = {
         // Example: base = 1,500/tablet, factor = 30 → effective PACKET price = 45,000.
         // Without this multiplication, a PACKET sale would be charged at 1,500 (tablet price).
         const resolvedPrice = resolvedPriceMap.get(`${item.productId}:${item.quantity}`);
+        const sellingUomPrice = saleLineSellingPrices.get(lineIdx);
         let effectiveUnitPrice = item.unitPrice;
         let engineSellingUnitPrice: number | null = null;
         if (resolvedPrice) {
           // Scale base-unit price to selling-UoM price.
-          const uomAdjustedPrice = Money.toNumber(
+          const uomAdjustedPrice = sellingUomPrice?.price ?? Money.toNumber(
             Money.round(
               new Decimal(resolvedPrice.finalPrice).times(snapshotConversionFactor),
               2,
@@ -717,13 +745,15 @@ export const salesService = {
           | 'STANDARD';
         // SAP MUoM: originalPrice must also be in selling-UoM for correct discount comparison.
         // base selling_price × conversionFactor = catalog price per selling unit.
-        const originalPrice = Money.toNumber(
-          Money.round(
-            Money.parse(productData.selling_price || String(effectiveUnitPrice))
-              .times(snapshotConversionFactor),
-            2,
-          )
-        );
+        const originalPrice = sellingUomPrice?.priceIsOverridden
+          ? sellingUomPrice.catalogPrice
+          : Money.toNumber(
+              Money.round(
+                Money.parse(productData.selling_price || String(effectiveUnitPrice))
+                  .times(snapshotConversionFactor),
+                2,
+              )
+            );
 
         // BR-SAL-004: Validate minimum price
         await SalesBusinessRules.validateMinimumPrice(client, item.productId, effectiveUnitPrice);
@@ -1729,6 +1759,8 @@ export const salesService = {
 
       const inventoryCouplingBefore = await captureInventoryCoupling(client);
 
+      const issuedStock = new Map<string, Decimal>();
+
       // Deduct from cost layers AND inventory batches for each item
       for (let lineIdx = 0; lineIdx < input.items.length; lineIdx++) {
         const item = input.items[lineIdx];
@@ -1880,6 +1912,10 @@ export const salesService = {
         let lineActualCost = new Decimal(0);
 
         for (const target of deductTargets) {
+          issuedStock.set(
+            target.productId,
+            (issuedStock.get(target.productId) ?? new Decimal(0)).plus(target.baseQty),
+          );
           const productResult = await client.query(
             'SELECT costing_method FROM product_valuation WHERE product_id = $1',
             [target.productId],
@@ -3152,6 +3188,10 @@ export const salesService = {
       const result = {
         sale,
         items,
+        stockDeductions: [...issuedStock.entries()].map(([productId, quantity]) => ({
+          productId,
+          quantity: quantity.toNumber(),
+        })),
         paymentLines: input.paymentLines || [],
         warnings: warnings.length > 0 ? warnings : undefined,
         checkoutProfile: profiler.snapshot(),

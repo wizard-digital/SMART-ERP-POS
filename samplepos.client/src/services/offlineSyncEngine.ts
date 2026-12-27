@@ -282,6 +282,12 @@ export async function syncOfflineSales(): Promise<SyncResult> {
             window.dispatchEvent(new CustomEvent('offline-queue-updated'));
         }
 
+        if (syncedCount > 0) {
+            void import('./offlineCatalogService')
+                .then(({ refreshProductCatalogAfterStockChange }) => refreshProductCatalogAfterStockChange())
+                .catch(() => undefined);
+        }
+
         return { synced: syncedCount, failed: failedCount, review: reviewCount };
     } finally {
         releaseSyncLock();

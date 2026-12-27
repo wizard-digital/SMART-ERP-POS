@@ -208,6 +208,8 @@ export type PosOfflineEvent =
         /** FIRE (default) or VOID stop ticket for kitchen-sent lines */
         ticketKind?: 'FIRE' | 'VOID';
         voidReason?: string;
+        /** Local base-unit stock change; negative values restore voided kitchen lines. */
+        stockDeductions?: Array<{ productId: string; quantity: number }>;
         lines: Array<{
             lineId: string;
             productName: string;
@@ -456,11 +458,28 @@ export function getUnsyncedEvents(): PosOfflineEvent[] {
     });
 }
 
+let offlineStockSyncedListener:
+    | ((deductions: Array<{ productId: string; quantity: number }>) => void)
+    | null = null;
+
+export function onOfflineStockSynced(
+    listener: (deductions: Array<{ productId: string; quantity: number }>) => void,
+): void {
+    offlineStockSyncedListener = listener;
+}
+
 /** Mark an event as successfully synced (idempotent). */
 export function markSynced(key: string): void {
     const state = readSyncState();
+    const wasSynced = state[key]?.status === 'SYNCED';
     state[key] = { status: 'SYNCED' };
     writeSyncState(state);
+    if (!wasSynced && offlineStockSyncedListener) {
+        const event = readJournal().find((e) => e.key === key);
+        if (event && 'stockDeductions' in event && event.stockDeductions?.length) {
+            offlineStockSyncedListener(event.stockDeductions);
+        }
+    }
 }
 
 /**

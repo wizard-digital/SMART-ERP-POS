@@ -1,6 +1,7 @@
 // UoM Repository - SQL only
 import { pool as globalPool } from '../../db/pool.js';
 import type pg from 'pg';
+import { normalizeUomOverride } from '../../../../shared/utils/uom-pricing.js';
 
 type Queryable = pg.Pool | pg.PoolClient;
 
@@ -431,8 +432,8 @@ export async function createProductUom(data: {
       data.conversionFactor,
       data.barcode ?? null,
       data.isDefault ?? false,
-      data.priceOverride ?? null,
-      data.costOverride ?? null,
+      normalizeUomOverride(data.priceOverride),
+      normalizeUomOverride(data.costOverride),
     ]
   );
   return res.rows[0];
@@ -499,11 +500,11 @@ export async function updateProductUom(
   }
   if (data.priceOverride !== undefined) {
     fields.push(`price_override = $${i++}`);
-    values.push(data.priceOverride);
+    values.push(normalizeUomOverride(data.priceOverride));
   }
   if (data.costOverride !== undefined) {
     fields.push(`cost_override = $${i++}`);
-    values.push(data.costOverride);
+    values.push(normalizeUomOverride(data.costOverride));
   }
 
   if (fields.length === 0) {

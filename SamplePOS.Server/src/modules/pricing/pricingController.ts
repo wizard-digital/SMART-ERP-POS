@@ -9,7 +9,7 @@
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { pool as globalPool } from '../../db/pool.js';
-import { asyncHandler } from '../../middleware/errorHandler.js';
+import { asyncHandler, ValidationError } from '../../middleware/errorHandler.js';
 import {
     CreateProductCategorySchema,
     UpdateProductCategorySchema,
@@ -20,6 +20,12 @@ import {
 } from '../../../../shared/zod/priceRules.js';
 import { PRICING_LIST_MAX_LIMIT } from '../../../../shared/pricing/listLimit.js';
 import * as pricingEngine from './pricingEngineService.js';
+import {
+    getSellingUnit,
+    loadSellingUomContext,
+    priceSellingUnit,
+    sellingUnitBaseQuantity,
+} from './sellingUomPricing.js';
 
 // ---- Param / Query schemas ----
 const UuidParamSchema = z.object({ id: z.string().uuid() });
@@ -58,19 +64,55 @@ export const getBulkPrices = asyncHandler(async (req: Request, res: Response) =>
     const pool = req.tenantPool || globalPool;
     const { items, customerId, customerGroupId } = BulkPriceRequestSchema.parse(req.body);
 
+    const unitProductIds = items
+        .filter((item) => item.uomId !== undefined)
+        .map((item) => item.productId);
+    const unitContext = unitProductIds.length > 0
+        ? await loadSellingUomContext(pool, unitProductIds)
+        : null;
+    const units = items.map((item) =>
+        unitContext && item.uomId !== undefined
+            ? getSellingUnit(unitContext, item.productId, item.uomId)
+            : null,
+    );
+    items.forEach((item, index) => {
+        if (item.uomId && !units[index]) {
+            throw new ValidationError(
+                `Unit of measure could not be resolved for product ${item.productId}. Reselect the product unit.`,
+            );
+        }
+    });
+    const pricingItems = items.map((item, index) => {
+        const unit = units[index];
+        return {
+            productId: item.productId,
+            quantity: item.quantity,
+            baseQuantity: unit
+                ? sellingUnitBaseQuantity(item.quantity, unit.conversionFactor)
+                : item.baseQuantity,
+        };
+    });
+
     const resultsArray = await pricingEngine.getFinalPricesBulk(
-        items,
+        pricingItems,
         customerId,
         customerGroupId,
         pool,
     );
 
     // C2: Array is index-aligned with input — handles duplicate productIds at different quantities
-    const data = items.map((item, index) => ({
-        productId: item.productId,
-        quantity: item.quantity,
-        ...resultsArray[index],
-    }));
+    const data = items.map((item, index) => {
+        const unit = units[index];
+        const resolved = resultsArray[index];
+        return {
+            productId: item.productId,
+            quantity: item.quantity,
+            ...resolved,
+            ...(unit && resolved
+                ? { sellingUom: priceSellingUnit(unit, resolved, item.uomId ?? null) }
+                : {}),
+        };
+    });
 
     res.json({ success: true, data });
 });

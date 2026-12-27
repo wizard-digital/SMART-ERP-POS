@@ -130,7 +130,7 @@ export const pricingApi = {
   },
 
   async calculateBulkPrices(
-    items: Array<{ productId: string; quantity?: number; baseQuantity?: number }>,
+    items: Array<{ productId: string; quantity?: number; baseQuantity?: number; uomId?: string | null }>,
     customerId?: string,
     customerGroupId?: string,
   ): Promise<BulkPriceResult[]> {
@@ -139,6 +139,7 @@ export const pricingApi = {
         productId: i.productId,
         quantity: i.quantity ?? 1,
         ...(i.baseQuantity != null && i.baseQuantity > 0 ? { baseQuantity: i.baseQuantity } : {}),
+        ...(i.uomId !== undefined ? { uomId: i.uomId } : {}),
       })),
       customerId,
       customerGroupId,

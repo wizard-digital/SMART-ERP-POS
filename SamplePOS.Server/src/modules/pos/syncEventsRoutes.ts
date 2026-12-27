@@ -36,6 +36,13 @@ const EventLineSchema = z.object({
     lineId: z.string().optional(),
     kitchenSentAt: z.string().nullable().optional(),
     lineNotes: z.string().nullable().optional(),
+    // Preserve the attribution recorded when the offline sale was finalized.
+    salesDepartmentId: z.string().nullable().optional(),
+    salesDepartmentCode: z.string().nullable().optional(),
+    salesDepartmentName: z.string().nullable().optional(),
+    salesDepartmentAttributionSource: z.string().nullable().optional(),
+    productCategoryId: z.string().nullable().optional(),
+    productCategoryName: z.string().nullable().optional(),
 });
 
 const EventPaymentSchema = z.object({
@@ -225,7 +232,7 @@ const PosOfflineEventSchema = z.discriminatedUnion('eventType', [
     RestaurantKotStatusSchema,
 ]);
 
-const SyncEventPayloadSchema = z.object({
+export const SyncEventPayloadSchema = z.object({
     event: PosOfflineEventSchema,
 });
 

@@ -2,6 +2,212 @@
 
 import Decimal from 'decimal.js';
 import type { DiscountType } from '@shared/zod/discount';
+import {
+  normalizeUomOverride,
+  resolveSellingUomPrice,
+  resolveUomValue,
+  type SellingUomPrice,
+} from '@shared/utils/uom-pricing';
+
+export interface PosUomPricing {
+  uomId: string;
+  conversionFactor: number;
+  price: number;
+  cost: number;
+  isDefault?: boolean;
+  priceIsOverridden?: boolean;
+  computedPrice?: number;
+}
+
+/** Normalize catalog and cart units. Zero or blank values mean automatic conversion. */
+export function normalizePosUomPricing<T extends PosUomPricing>(
+  uom: T,
+  basePrice?: number,
+  baseCost?: number,
+): T {
+  const hasPrice = normalizeUomOverride(uom.price) !== null;
+  const hasCost = normalizeUomOverride(uom.cost) !== null;
+  const staleOverride = !!uom.priceIsOverridden && !hasPrice;
+  if (hasPrice && hasCost) return uom;
+
+  let nextPrice = uom.price;
+  if (!hasPrice) {
+    const derived = resolveUomValue(basePrice, uom.conversionFactor);
+    nextPrice = derived > 0
+      ? derived
+      : normalizeUomOverride(uom.computedPrice) ?? derived;
+  }
+  const nextCost = hasCost ? uom.cost : resolveUomValue(baseCost, uom.conversionFactor);
+
+  if (
+    !staleOverride &&
+    Number(uom.price) === Number(nextPrice) &&
+    Number(uom.cost) === Number(nextCost) &&
+    uom.price != null &&
+    uom.cost != null
+  ) {
+    return uom;
+  }
+
+  return {
+    ...uom,
+    price: nextPrice,
+    cost: nextCost,
+    ...(staleOverride ? { priceIsOverridden: false } : {}),
+  };
+}
+
+function positiveFactor(value: number): number {
+  return normalizeUomOverride(value) ?? 1;
+}
+
+interface PosCartPricingLine<U extends PosUomPricing> {
+  availableUoms?: U[];
+  selectedUomId?: string;
+  quantity: number;
+  unitPrice: number;
+  costPrice: number;
+  baseCost?: number;
+  unitPriceManuallySet?: boolean;
+  discount?: PosCartLineDiscount;
+}
+
+/** Repair carts saved before blank unit overrides were treated as automatic conversion. */
+export function normalizePosCartLineUoms<U extends PosUomPricing, T extends PosCartPricingLine<U>>(
+  item: T,
+): T {
+  const units = item.availableUoms;
+  if (!Array.isArray(units) || units.length === 0) return item;
+
+  const defaultUom = units.find((u) => u.isDefault);
+  const reference = units.find((u) => normalizeUomOverride(u.computedPrice) !== null);
+  let basePrice = 0;
+  if (reference) {
+    basePrice = new Decimal(reference.computedPrice!).div(positiveFactor(reference.conversionFactor)).toNumber();
+  } else if (defaultUom && normalizeUomOverride(defaultUom.price) !== null) {
+    basePrice = new Decimal(defaultUom.price).div(positiveFactor(defaultUom.conversionFactor)).toNumber();
+  }
+
+  let baseCost = normalizeUomOverride(item.baseCost) ?? 0;
+  if (!baseCost && defaultUom && normalizeUomOverride(defaultUom.cost) !== null) {
+    baseCost = new Decimal(defaultUom.cost).div(positiveFactor(defaultUom.conversionFactor)).toNumber();
+  }
+
+  const normalized = units.map((u) => {
+    const useComputed = normalizeUomOverride(u.computedPrice) !== null;
+    return normalizePosUomPricing(u, useComputed ? 0 : basePrice, baseCost);
+  });
+  if (normalized.every((u, i) => u === units[i])) return item;
+
+  let next: T = { ...item, availableUoms: normalized };
+  const selectedIndex = units.findIndex((u) => u.uomId === item.selectedUomId);
+  if (selectedIndex < 0) return next;
+
+  const previous = units[selectedIndex];
+  const selected = normalized[selectedIndex];
+  const repairPrice =
+    normalizeUomOverride(previous.price) === null &&
+    normalizeUomOverride(item.unitPrice) === null &&
+    !item.unitPriceManuallySet &&
+    normalizeUomOverride(selected.price) !== null;
+  const repairCost =
+    normalizeUomOverride(previous.cost) === null &&
+    normalizeUomOverride(item.costPrice) === null &&
+    normalizeUomOverride(selected.cost) !== null;
+
+  if (repairPrice || repairCost) {
+    const unitPrice = repairPrice ? selected.price : item.unitPrice;
+    const costPrice = repairCost ? selected.cost : item.costPrice;
+    next = {
+      ...next,
+      costPrice,
+      ...recalcPosCartLineFields({
+        quantity: item.quantity,
+        unitPrice,
+        costPrice,
+        discount: item.discount,
+      }),
+    };
+  }
+  return next;
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Synthetic default units are sent as null, which selects the product's base unit. */
+export function getPosPricingUomId(selectedUomId: string | undefined): string | null | undefined {
+  if (!selectedUomId || selectedUomId.startsWith('default-')) return null;
+  return UUID_RE.test(selectedUomId) ? selectedUomId : undefined;
+}
+
+/** Use the server's current unit price; fall back to the same rule with cached unit data. */
+export function resolvePosCartSellingPrice(
+  units: PosUomPricing[] | undefined,
+  selectedUomId: string | undefined,
+  engine: {
+    finalPrice: number;
+    basePrice: number;
+    appliedRule: { scope: string; ruleType?: string | null; ruleValue?: number | null };
+    sellingUom?: SellingUomPrice;
+  },
+): SellingUomPrice {
+  const requested = getPosPricingUomId(selectedUomId);
+  if (
+    engine.sellingUom &&
+    requested !== undefined &&
+    engine.sellingUom.uomId === requested
+  ) {
+    return engine.sellingUom;
+  }
+
+  const selected =
+    units?.find((u) => u.uomId === selectedUomId) ||
+    units?.find((u) => u.isDefault) ||
+    units?.[0];
+  const override =
+    selected?.priceIsOverridden === true
+      ? normalizeUomOverride(selected.price)
+      : null;
+  return resolveSellingUomPrice({
+    uomId: requested ?? null,
+    conversionFactor: selected?.conversionFactor ?? 1,
+    priceOverride: override,
+    catalogBasePrice: engine.basePrice,
+    engine,
+  });
+}
+
+/** Update cached cart units with the current server price for the selected unit. */
+export function applySellingPriceToPosUoms<T extends PosUomPricing>(
+  units: T[] | undefined,
+  selectedUomId: string | undefined,
+  selling: SellingUomPrice,
+): T[] | undefined {
+  if (!units || units.length === 0) return units;
+  const selected =
+    units.find((u) => u.uomId === selectedUomId) ||
+    units.find((u) => u.isDefault) ||
+    units[0];
+  if (
+    Number(selected.price) === selling.catalogPrice &&
+    Number(selected.conversionFactor) === selling.conversionFactor &&
+    !!selected.priceIsOverridden === selling.priceIsOverridden &&
+    Number(selected.computedPrice) === selling.computedPrice
+  ) {
+    return units;
+  }
+  return units.map((u) =>
+    u === selected
+      ? {
+          ...u,
+          price: selling.catalogPrice,
+          conversionFactor: selling.conversionFactor,
+          priceIsOverridden: selling.priceIsOverridden,
+          computedPrice: selling.computedPrice,
+        }
+      : u,
+  );
+}
 
 const TOLERANCE = new Decimal('0.01');
 

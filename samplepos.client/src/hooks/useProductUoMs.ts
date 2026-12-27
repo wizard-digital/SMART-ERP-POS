@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import Decimal from 'decimal.js';
+import { normalizeUomOverride } from '@shared/utils/uom-pricing';
 
 export type ProductUom = {
   id: string;
@@ -43,10 +44,10 @@ export function useProductUoMs(productId: string | undefined, baseCost: number, 
       const basePriceD = new Decimal(basePrice || 0);
       return rows.map((r) => {
         const factor = new Decimal(r.conversionFactor || '1');
-        const overrideCost = r.costOverride ? new Decimal(r.costOverride) : null;
-        const overridePrice = r.priceOverride ? new Decimal(r.priceOverride) : null;
-        const displayCost = overrideCost ?? baseCostD.mul(factor);
-        const displayPrice = overridePrice ?? basePriceD.mul(factor);
+        const overrideCost = normalizeUomOverride(r.costOverride);
+        const overridePrice = normalizeUomOverride(r.priceOverride);
+        const displayCost = overrideCost !== null ? new Decimal(r.costOverride!) : baseCostD.mul(factor);
+        const displayPrice = overridePrice !== null ? new Decimal(r.priceOverride!) : basePriceD.mul(factor);
         const marginPct = displayPrice.eq(0)
           ? new Decimal(0)
           : displayPrice.minus(displayCost).div(displayPrice).mul(100);

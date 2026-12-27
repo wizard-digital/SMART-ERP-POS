@@ -108,6 +108,112 @@ export function resolveUomValue(
   return new Decimal(base).times(safeFactor).toNumber();
 }
 
+export interface SellingUomPrice {
+  /** Requested unit identifier, echoed so the cart can match the response to its line. */
+  uomId: string | null;
+  conversionFactor: number;
+  /** Final price for one selling unit after pricing rules. */
+  price: number;
+  /** Configured catalog price for one selling unit, before customer pricing rules. */
+  catalogPrice: number;
+  /** Automatic catalog price: base selling price × conversion factor. */
+  computedPrice: number;
+  priceIsOverridden: boolean;
+}
+
+function roundSellingPrice(value: Decimal): number {
+  return value.toDecimalPlaces(2, 4).toNumber();
+}
+
+/**
+ * Single selling-price rule for POS preview, sale posting, and offline fallback.
+ * AT_COST and explicit tier/fixed rules retain their own prices.
+ * Percentage adjustments apply to the selected unit's catalog price.
+ */
+export function resolveSellingUomPrice(input: {
+  uomId?: string | null;
+  conversionFactor: UomValue;
+  priceOverride?: UomValue;
+  catalogBasePrice: UomValue;
+  engine: {
+    finalPrice: number;
+    appliedRule: {
+      scope: string;
+      ruleType?: string | null;
+      ruleValue?: number | null;
+    };
+  };
+}): SellingUomPrice {
+  const factor = normalizeUomOverride(input.conversionFactor) ?? 1;
+  const override = normalizeUomOverride(input.priceOverride);
+  const computedPrice = roundSellingPrice(
+    new Decimal(resolveUomValue(input.catalogBasePrice, factor)),
+  );
+  const catalogPrice = roundSellingPrice(
+    new Decimal(resolveUomValue(input.catalogBasePrice, factor, override)),
+  );
+  const rule = input.engine.appliedRule;
+  let price = new Decimal(input.engine.finalPrice).times(factor);
+
+  if (rule.scope === 'at_cost') {
+    // At-cost customers always pay the inventory issue cost.
+  } else if (rule.scope === 'base') {
+    price = new Decimal(catalogPrice);
+  } else if (override !== null) {
+    const value = rule.ruleValue;
+    if (rule.scope === 'formula') {
+      price = new Decimal(override);
+    } else if (
+      value != null &&
+      Number.isFinite(Number(value)) &&
+      (rule.ruleType === 'discount' || rule.ruleType === 'group_discount')
+    ) {
+      const fraction = rule.scope === 'group_discount'
+        ? new Decimal(value)
+        : new Decimal(value).dividedBy(100);
+      price = new Decimal(override).times(new Decimal(1).minus(fraction));
+    } else if (
+      value != null &&
+      Number.isFinite(Number(value)) &&
+      rule.ruleType === 'multiplier'
+    ) {
+      price = new Decimal(override).times(value);
+    }
+  }
+
+  return {
+    uomId: input.uomId ?? null,
+    conversionFactor: factor,
+    price: roundSellingPrice(price),
+    catalogPrice,
+    computedPrice,
+    priceIsOverridden: override !== null,
+  };
+}
+
+const UOM_NAME_ALIASES: Record<string, string> = {
+  TAB: 'TABLET',
+  TABS: 'TABLET',
+  TABLETS: 'TABLET',
+  PK: 'PACK',
+  PKT: 'PACKET',
+  PACKS: 'PACK',
+  PACKETS: 'PACKET',
+  PCS: 'EACH',
+  PC: 'EACH',
+  PIECE: 'EACH',
+  PIECES: 'EACH',
+  EA: 'EACH',
+  EACHES: 'EACH',
+  UNIT: 'EACH',
+  UNITS: 'EACH',
+};
+
+export function canonicalizeUomName(name: string): string {
+  const normalized = name.trim().toUpperCase().replace(/[^A-Z0-9]+/g, '');
+  return UOM_NAME_ALIASES[normalized] ?? normalized;
+}
+
 /**
  * Helper for defining common pack hierarchies using the smallest stock unit as base.
  *

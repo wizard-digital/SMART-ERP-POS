@@ -777,6 +777,12 @@ export function fireRestaurantKotOffline(order: DerivedOrder): { tickets: Offlin
       orderChannel: order.channel,
       guestName: order.guestName,
       lines: kotLines,
+      stockDeductions: bucket.items
+        .filter((l) => {
+          if (!l.productId || l.productId.startsWith('custom_')) return false;
+          return !isServiceProductType(resolveOfflineProductType(l.productId, l.productType));
+        })
+        .map((l) => ({ productId: l.productId, quantity: l.quantity })),
       ts: Date.now(),
     });
 
@@ -1169,6 +1175,12 @@ function emitVoidKotTicketsOffline(
       ticketKind: 'VOID',
       voidReason: reason,
       lines: kotLines,
+      stockDeductions: bucket.items
+        .filter((l) => {
+          if (!l.productId || l.productId.startsWith('custom_')) return false;
+          return !isServiceProductType(resolveOfflineProductType(l.productId, l.productType));
+        })
+        .map((l) => ({ productId: l.productId, quantity: -l.quantity })),
       ts: Date.now(),
     });
     tickets.push({

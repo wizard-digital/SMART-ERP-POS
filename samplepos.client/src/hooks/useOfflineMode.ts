@@ -9,7 +9,14 @@
 
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useOfflineContext } from '../contexts/OfflineContext';
-import { decrementLocalStock, getCachedCatalog, restoreLocalStock } from '../services/offlineCatalogService';
+import {
+  decrementLocalStock,
+  getCachedCatalog,
+  getCatalogSaleBaseQuantity,
+  notifyLocalStockChanged,
+  refreshProductCatalogAfterStockChange,
+  restoreLocalStock,
+} from '../services/offlineCatalogService';
 import { syncOfflineCustomers, acquireSyncLock, releaseSyncLock } from '../services/offlineSyncEngine';
 import { decideSyncPost, isSyncPausedForAuth, pauseSyncForAuth, readThrownSync } from '../lib/syncAuthGate';
 import { resolveOfflineSaleLineAttribution } from '../lib/resolveOfflineSaleLineAttribution';
@@ -56,6 +63,7 @@ export interface OfflineSaleLineItem {
   subtotal: number;
   taxAmount: number;
   productType?: string;
+  conversionFactor?: number;
 }
 
 export interface OfflineSalePaymentLine {
@@ -233,17 +241,25 @@ export function useOfflineMode() {
 
       // Decrement local stock for inventory items (never for service parents)
       const stockDeductions: Array<{ productId: string; quantity: number }> = [];
+      const stockCatalog = getCachedCatalog();
       for (const item of saleData.lineItems) {
         if (item.productId.startsWith('custom_')) continue;
-        const catalogType = getCachedCatalog().find((p) => p.id === item.productId)?.productType;
+        const catalogType = stockCatalog.find((p) => p.id === item.productId)?.productType;
         const productType = item.productType || catalogType || 'inventory';
         if (isServiceProductType(productType)) continue;
-        const ok = decrementLocalStock(item.productId, item.quantity);
+        let baseQuantity: number;
+        try {
+          baseQuantity = getCatalogSaleBaseQuantity(item, stockCatalog);
+        } catch (err) {
+          for (const d of stockDeductions) restoreLocalStock(d.productId, d.quantity);
+          throw err;
+        }
+        const ok = decrementLocalStock(item.productId, baseQuantity);
         if (!ok) {
           for (const d of stockDeductions) restoreLocalStock(d.productId, d.quantity);
           throw new Error(`Insufficient offline stock for "${item.productName}"`);
         }
-        stockDeductions.push({ productId: item.productId, quantity: item.quantity });
+        stockDeductions.push({ productId: item.productId, quantity: baseQuantity });
       }
 
       // Strip disallowed payment methods (DEPOSIT requires server)
@@ -266,47 +282,55 @@ export function useOfflineMode() {
         cleanedPayments.push({ paymentMethod: 'CASH', amount: saleData.totalAmount });
       }
 
-      appendEvent({
-        eventType: 'SALE_COMPLETED',
-        key,
-        orderId,
-        offlineId,
-        customerId: saleData.customerId,
-        lines: saleData.lineItems.map((item): EventLine => {
-          const catalog = getCachedCatalog().find((p) => p.id === item.productId);
-          // Stamp at local finalize from offline dept caches (never invent on sync).
-          const stamp = resolveOfflineSaleLineAttribution({
-            productId: item.productId,
-            kitchenStation: catalog?.kitchenStation,
-          });
-          return {
-            productId: item.productId,
-            productName: item.productName,
-            sku: item.sku,
-            uom: item.uom,
-            uomId: item.uomId,
-            quantity: item.quantity,
-            unitPrice: item.unitPrice,
-            costPrice: item.costPrice,
-            subtotal: item.subtotal,
-            taxAmount: item.taxAmount,
-            salesDepartmentId: stamp.salesDepartmentId,
-            salesDepartmentCode: stamp.salesDepartmentCode,
-            salesDepartmentName: stamp.salesDepartmentName,
-            salesDepartmentAttributionSource: stamp.salesDepartmentAttributionSource,
-            productCategoryId: stamp.productCategoryId,
-            productCategoryName: stamp.productCategoryName || catalog?.category?.trim() || null,
-          };
-        }),
-        payments: cleanedPayments,
-        subtotal: saleData.subtotal,
-        discountAmount: saleData.discountAmount,
-        taxAmount: saleData.taxAmount,
-        totalAmount: saleData.totalAmount,
-        stockDeductions,
-        ts: Date.now(),
-      });
+      try {
+        appendEvent({
+          eventType: 'SALE_COMPLETED',
+          key,
+          orderId,
+          offlineId,
+          customerId: saleData.customerId,
+          lines: saleData.lineItems.map((item): EventLine => {
+            const catalog = getCachedCatalog().find((p) => p.id === item.productId);
+            // Stamp at local finalize from offline dept caches (never invent on sync).
+            const stamp = resolveOfflineSaleLineAttribution({
+              productId: item.productId,
+              kitchenStation: catalog?.kitchenStation,
+            });
+            return {
+              productId: item.productId,
+              productName: item.productName,
+              sku: item.sku,
+              uom: item.uom,
+              uomId: item.uomId,
+              quantity: item.quantity,
+              unitPrice: item.unitPrice,
+              costPrice: item.costPrice,
+              subtotal: item.subtotal,
+              taxAmount: item.taxAmount,
+              salesDepartmentId: stamp.salesDepartmentId,
+              salesDepartmentCode: stamp.salesDepartmentCode,
+              salesDepartmentName: stamp.salesDepartmentName,
+              salesDepartmentAttributionSource: stamp.salesDepartmentAttributionSource,
+              productCategoryId: stamp.productCategoryId,
+              productCategoryName: stamp.productCategoryName || catalog?.category?.trim() || null,
+            };
+          }),
+          payments: cleanedPayments,
+          subtotal: saleData.subtotal,
+          discountAmount: saleData.discountAmount,
+          taxAmount: saleData.taxAmount,
+          totalAmount: saleData.totalAmount,
+          stockDeductions,
+          ts: Date.now(),
+        });
+      } catch (err) {
+        if (!getAllEvents().some((event) => event.key === key)) {
+          for (const d of stockDeductions) restoreLocalStock(d.productId, d.quantity);
+        }
+        throw err;
+      }
 
+      notifyLocalStockChanged();
       refreshSnapshot();
       return offlineId;
     },
@@ -472,6 +496,9 @@ export function useOfflineMode() {
         }
 
         window.dispatchEvent(new CustomEvent('offline-queue-updated'));
+        if (results.some((r) => r.success)) {
+          void refreshProductCatalogAfterStockChange().catch(() => undefined);
+        }
       } finally {
         isSyncingRef.current = false;
         releaseSyncLock();
@@ -491,10 +518,16 @@ export function useOfflineMode() {
     (key: string) => {
       const events = getAllEvents();
       const event = events.find((e) => e.key === key && e.eventType === 'SALE_COMPLETED');
+      const status = getAllSyncState()[key]?.status ?? 'PENDING';
+      if (status === 'CANCELLED' || status === 'SYNCED') {
+        refreshSnapshot();
+        return;
+      }
       if (event && event.eventType === 'SALE_COMPLETED') {
         for (const d of event.stockDeductions) {
           restoreLocalStock(d.productId, d.quantity);
         }
+        notifyLocalStockChanged();
       }
       markCancelled(key);
       refreshSnapshot();

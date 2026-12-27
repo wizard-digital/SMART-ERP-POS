@@ -23,24 +23,7 @@ export interface CanonicalGraphValidationResult {
     issues: string[];
 }
 
-const CANONICAL_UOM_ALIASES: Record<string, string> = {
-    TAB: 'TABLET',
-    TABS: 'TABLET',
-    TABLETS: 'TABLET',
-    PK: 'PACK',
-    PKT: 'PACKET',
-    PACKS: 'PACK',
-    PACKETS: 'PACKET',
-    // Countable sell-unit family: offline/restaurant lines often say PIECE while create bootstraps EACH
-    PCS: 'EACH',
-    PC: 'EACH',
-    PIECE: 'EACH',
-    PIECES: 'EACH',
-    EA: 'EACH',
-    EACHES: 'EACH',
-    UNIT: 'EACH',
-    UNITS: 'EACH',
-};
+export { canonicalizeUomName } from '../../../../shared/utils/uom-pricing.js';
 
 function parseFactor(value: number | string): Decimal {
     const factor = new Decimal(value);
@@ -48,11 +31,6 @@ function parseFactor(value: number | string): Decimal {
         throw new ValidationError(`UoM conversion factor must be >= 1. Received ${value}.`);
     }
     return factor;
-}
-
-export function canonicalizeUomName(name: string): string {
-    const normalized = name.trim().toUpperCase().replace(/[^A-Z0-9]+/g, '');
-    return CANONICAL_UOM_ALIASES[normalized] ?? normalized;
 }
 
 export function validateCanonicalUomGraph(
@@ -136,6 +114,41 @@ export function assertCanonicalUomGraph(baseUomId: string, conversions: ItemUomC
     if (!result.isValid) {
         throw new ValidationError(result.issues.join(' '));
     }
+}
+
+/** Merge stored conversions with product units; product units take precedence. */
+export function mergeCanonicalConversions(
+    productId: string,
+    baseUomId: string,
+    stored: ItemUomConversion[],
+    productUoms: Array<{ uomId: string; isDefault: boolean; conversionFactor: number | string }>,
+): ItemUomConversion[] {
+    const parse = (value: number | string): number => {
+        const factor = Number(value);
+        return !Number.isFinite(factor) || factor < 1 ? 1 : factor;
+    };
+    const byFrom = new Map<string, ItemUomConversion>();
+    for (const conversion of stored) {
+        if (conversion.toUomId !== baseUomId || conversion.fromUomId === baseUomId) continue;
+        byFrom.set(conversion.fromUomId, {
+            itemId: productId,
+            fromUomId: conversion.fromUomId,
+            toUomId: baseUomId,
+            factor: parse(conversion.factor),
+            isCanonical: conversion.isCanonical ?? true,
+        });
+    }
+    for (const uom of productUoms) {
+        if (uom.isDefault || uom.uomId === baseUomId) continue;
+        byFrom.set(uom.uomId, {
+            itemId: productId,
+            fromUomId: uom.uomId,
+            toUomId: baseUomId,
+            factor: parse(uom.conversionFactor),
+            isCanonical: true,
+        });
+    }
+    return Array.from(byFrom.values());
 }
 
 export function resolveFactorToBase(

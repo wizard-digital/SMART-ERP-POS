@@ -2,6 +2,7 @@
  * Pricing Module Types
  * TypeScript interfaces for price rules, categories, and price calculation
  */
+import type { SellingUomPrice } from '@shared/utils/uom-pricing';
 
 // ============================================================================
 // Product Category
@@ -166,6 +167,7 @@ export interface BulkPriceCalculationRequest {
 export interface BulkPriceResult extends ResolvedPrice {
   productId: string;
   quantity: number;
+  sellingUom?: SellingUomPrice;
 }
 
 // ============================================================================

@@ -12,6 +12,7 @@ import type pg from 'pg';
 import {
   assertCanonicalUomGraph,
   canonicalizeUomName,
+  mergeCanonicalConversions,
   resolveFactorToBase,
   type ItemUomConversion,
 } from './uomGraphService.js';
@@ -231,35 +232,7 @@ async function buildMergedCanonicalConversions(
   const productUoms = await repo.listProductUoms(productId, db as pg.Pool);
   const stored = await repo.listItemUomConversions(productId, db);
 
-  const byFrom = new Map<string, ItemUomConversion>();
-
-  for (const conversion of stored) {
-    if (conversion.toUomId !== baseUomId || conversion.fromUomId === baseUomId) {
-      continue;
-    }
-    byFrom.set(conversion.fromUomId, {
-      itemId: productId,
-      fromUomId: conversion.fromUomId,
-      toUomId: baseUomId,
-      factor: parseConversionFactor(conversion.factor),
-      isCanonical: conversion.isCanonical ?? true,
-    });
-  }
-
-  for (const uom of productUoms) {
-    if (uom.isDefault || uom.uomId === baseUomId) {
-      continue;
-    }
-    byFrom.set(uom.uomId, {
-      itemId: productId,
-      fromUomId: uom.uomId,
-      toUomId: baseUomId,
-      factor: parseConversionFactor(uom.conversionFactor),
-      isCanonical: true,
-    });
-  }
-
-  return Array.from(byFrom.values());
+  return mergeCanonicalConversions(productId, baseUomId, stored, productUoms);
 }
 
 export interface ProductPurchaseUomIntegrityCheck {

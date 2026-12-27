@@ -51,12 +51,16 @@ import {
   getStockInSellingUom,
   isPosQtyOverStockInSellingUom,
   sanitizePosSellingQuantity,
-  scaleEngineBasePriceToSellingUom,
 } from '../../utils/posCartUom';
 import {
   computePosCartMarginPct,
   getPosLineMinUnitPrice,
+  applySellingPriceToPosUoms,
+  getPosPricingUomId,
   isPosLineBlockedByCatalogCost,
+  normalizePosCartLineUoms,
+  resolvePosCartSellingPrice,
+  normalizePosUomPricing,
   recalcPosCartLineFields,
 } from '../../utils/posCartLine';
 import { buildPosOrderLinePayload } from '../../utils/posOrderLinePayload';
@@ -89,6 +93,7 @@ import {
 } from '../../services/barcodeService';
 import {
   syncProductCatalog,
+  applyCompletedSaleToLocalStock,
   getPersistedCart,
   persistCart,
   clearPersistedCart,
@@ -337,6 +342,8 @@ interface SaleCreateResponseData {
   sale: SaleRecord;
   items: unknown[];
   paymentLines: unknown[];
+  stockDeductions?: Array<{ productId: string; quantity: number }>;
+  alreadySynced?: boolean;
 }
 
 // Line item type
@@ -1010,6 +1017,7 @@ export default function POSPage() {
   useEffect(() => {
     if (items.length === 0) return;
 
+    let cancelled = false;
     const repriceCart = async () => {
       const regularItems = items.filter((it) => !it.id.startsWith('custom_'));
       if (regularItems.length === 0) return;
@@ -1053,53 +1061,66 @@ export default function POSPage() {
             g.template.availableUoms,
             g.selectedUomId,
           ),
+          uomId: getPosPricingUomId(g.selectedUomId),
         }));
 
         const resolved = await pricingApi.calculateBulkPrices(
           bulkInput,
           isPersistedCustomerId(selectedCustomer?.id) ? selectedCustomer?.id : undefined,
         );
+        if (cancelled) return;
 
         setItems((prev) => {
+          if (cancelled) return prev;
           let changed = false;
           const customOnly = prev.filter((i) => i.id.startsWith('custom_'));
           const repriced: LineItem[] = [];
 
           const groupList = [...groups.values()];
-          groupList.forEach((group, groupIndex) => {
+          groupList.forEach((originalGroup, groupIndex) => {
             const price = resolved[groupIndex];
-            if (!price) {
-              prev
-                .filter(
-                  (i) =>
-                    !i.id.startsWith('custom_') &&
-                    posCartGroupKey(i.id, i.selectedUomId) === group.key,
-                )
-                .forEach((i) => repriced.push(i));
+            const currentLines = prev.filter(
+              (i) =>
+                !i.id.startsWith('custom_') &&
+                posCartGroupKey(i.id, i.selectedUomId) === originalGroup.key,
+            );
+            if (currentLines.length === 0) return;
+            const currentQty = currentLines.reduce(
+              (sum, line, index) => (index === 0 ? line.quantity : sum + line.quantity),
+              0,
+            );
+            if (!price || currentQty !== originalGroup.totalQty) {
+              repriced.push(...currentLines);
               return;
             }
 
-            const factor = getPosLineConversionFactor(
-              group.template.availableUoms,
-              group.selectedUomId,
+            const manualLine = currentLines.find((line) => line.unitPriceManuallySet);
+            const selling = resolvePosCartSellingPrice(
+              currentLines[0].availableUoms,
+              originalGroup.selectedUomId,
+              price,
             );
-            const scaledFinalPrice = scaleEngineBasePriceToSellingUom(
-              price.finalPrice,
-              group.template.availableUoms,
-              group.selectedUomId,
-            );
-            const scaledBasePrice = scaleEngineBasePriceToSellingUom(
-              price.basePrice,
-              group.template.availableUoms,
-              group.selectedUomId,
-            );
+            const currentTemplate = manualLine ?? currentLines[0];
+            const updatedUoms = price.sellingUom && price.sellingUom === selling
+              ? applySellingPriceToPosUoms(
+                  currentTemplate.availableUoms,
+                  originalGroup.selectedUomId,
+                  selling,
+                )
+              : currentTemplate.availableUoms;
+            const group = {
+              ...originalGroup,
+              template: { ...currentTemplate, availableUoms: updatedUoms },
+              hasManualUnitPrice: !!manualLine,
+            };
+            if (updatedUoms !== currentTemplate.availableUoms) changed = true;
+
+            const factor = selling.conversionFactor;
+            const scaledFinalPrice = selling.price;
+            const scaledBasePrice = selling.catalogPrice;
             const allocatedSelling =
               price.allocatedCostPerBase != null && price.allocatedCostPerBase > 0
-                ? scaleEngineBasePriceToSellingUom(
-                    price.allocatedCostPerBase,
-                    group.template.availableUoms,
-                    group.selectedUomId,
-                  )
+                ? new Decimal(price.allocatedCostPerBase).times(factor).toNumber()
                 : null;
             const isAtCostRule = price.appliedRule.scope === 'at_cost';
             const isAtCostIssuePrice =
@@ -1123,7 +1144,7 @@ export default function POSPage() {
 
             const sellingUnitPrice =
               isAtCostIssuePrice
-                ? scaledFinalPrice
+                ? new Decimal(price.finalPrice).times(factor).toNumber()
                 : group.hasManualUnitPrice
                   ? group.template.unitPrice
                   : scaledFinalPrice;
@@ -1165,14 +1186,24 @@ export default function POSPage() {
           });
 
           if (!changed) return prev;
-          return [...customOnly, ...repriced];
+          const addedLines = prev.filter(
+            (i) =>
+              !i.id.startsWith('custom_') &&
+              !groups.has(posCartGroupKey(i.id, i.selectedUomId)),
+          );
+          return [...customOnly, ...repriced, ...addedLines];
         });
       } catch (err) {
-        console.warn('Pricing engine bulk resolution failed, keeping current prices', err);
+        if (!cancelled) {
+          console.warn('Pricing engine bulk resolution failed, keeping current prices', err);
+        }
       }
     };
 
     repriceCart();
+    return () => {
+      cancelled = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedCustomer?.id, itemsPricingKey]);
 
@@ -1190,7 +1221,15 @@ export default function POSPage() {
         const reverted = prev.map((item) => {
           if (!item.pricingRule) return item;
           changed = true;
-          const basePrice = item.pricingRule.basePrice;
+          const selectedUom = item.availableUoms?.find((u) => u.uomId === item.selectedUomId);
+          const unitOverride =
+            selectedUom?.priceIsOverridden
+              ? normalizeUomOverride(selectedUom.price)
+              : null;
+          const basePrice =
+            item.unitPriceManuallySet
+              ? item.unitPrice
+              : unitOverride ?? item.pricingRule.basePrice;
           return {
             ...item,
             ...recalcPosCartLineFields({
@@ -1235,7 +1274,8 @@ export default function POSPage() {
   useEffect(() => {
     const saved = getPersistedCart<LineItem[]>();
     if (saved && saved.length > 0 && items.length === 0) {
-      const sanitized = saved.map((item) => {
+      const sanitized = saved.map((savedItem) => {
+        const item = normalizePosCartLineUoms(savedItem);
         const quantity = sanitizePosSellingQuantity(
           item.quantity,
           item.availableUoms,
@@ -1541,15 +1581,12 @@ export default function POSPage() {
         product.selectedUom ||
         product.uoms?.find((u: UomEntry) => u.isDefault) ||
         product.uoms?.[0];
-      const resolveCatalogUom = (entry: UomEntry): UomEntry => ({
-        ...entry,
-        price: resolveUomValue(product.sellingPrice, entry.conversionFactor, entry.price),
-        cost: resolveUomValue(
+      const resolveCatalogUom = (entry: UomEntry): UomEntry =>
+        normalizePosUomPricing(
+          entry,
+          product.sellingPrice,
           product.costPrice || product.averageCost || product.average_cost || 0,
-          entry.conversionFactor,
-          entry.cost,
-        ),
-      });
+        );
       const uom: UomEntry | undefined = selectedCatalogUom
         ? resolveCatalogUom(selectedCatalogUom)
         : undefined;
@@ -3182,32 +3219,7 @@ export default function POSPage() {
       return;
     }
 
-    // SAP MUoM STEP 6 — Price invariant check: displayPrice must equal basePrice × conversionFactor.
-    // Detects price_override corruption early (e.g., PACKET stored at tablet price instead of 30× tablet price).
-    // This is advisory-only on the frontend — the backend pricing engine will correct the price at commit.
-    // A toast warning is shown so managers can investigate the product_uoms table.
-    for (const item of items) {
-      if (!item.availableUoms || item.availableUoms.length === 0) continue;
-      const selectedUom = item.availableUoms.find((u) => u.uomId === item.selectedUomId);
-      if (!selectedUom || selectedUom.isDefault || selectedUom.conversionFactor <= 1) continue;
-      // Use backend-supplied computedPrice if available; fall back to frontend recalculation
-      const baseUom = item.availableUoms.find((u) => u.isDefault);
-      const expectedPrice = selectedUom.computedPrice != null
-        ? selectedUom.computedPrice
-        : baseUom
-          ? new Decimal(baseUom.price).times(selectedUom.conversionFactor).toNumber()
-          : null;
-      if (expectedPrice == null) continue;
-      // Allow 1% or 1-unit tolerance (whichever is larger) for intentional rounding
-      const tolerance = Math.max(1, expectedPrice * 0.01);
-      if (selectedUom.priceIsOverridden && Math.abs(selectedUom.price - expectedPrice) > tolerance) {
-        toast.error(
-          `⚠️ MUoM price anomaly: "${item.name}" (${selectedUom.name || selectedUom.symbol}) — price_override ${formatCurrency(selectedUom.price)} ≠ expected ${formatCurrency(expectedPrice)}. Backend will auto-correct. Please fix product_uoms.price_override.`,
-          { duration: 8000 }
-        );
-      }
-    }
-
+    // Configured unit prices take precedence over automatic conversion.
     // Hard block: no sale below inventory cost (server enforces FEFO-allocated cost; this is UX pre-check).
     const itemsBelowCost = items.filter((item) =>
       isPosLineBlockedByCatalogCost(item, selectedCustomer?.pricingMode),
@@ -3604,6 +3616,12 @@ export default function POSPage() {
         const offlineSaleData = {
           ...saleData,
           customerId: selectedCustomer?.id || saleData.customerId,
+          lineItems: saleData.lineItems.map((line, index) => ({
+            ...line,
+            conversionFactor: items[index].availableUoms?.length
+              ? getPosLineConversionFactor(items[index].availableUoms, items[index].selectedUomId)
+              : undefined,
+          })),
         };
         const offlineId = saveSaleOffline(offlineSaleData as unknown as OfflineSaleData);
         toast.success(`Sale saved offline (${offlineId}). Will sync when online.`);
@@ -3685,6 +3703,7 @@ export default function POSPage() {
         console.log('✅ Inside success block');
         const result = response.data.data as SaleCreateResponseData; // { sale, items, paymentLines }
         const sale = result.sale; // Extract the sale object
+        void applyCompletedSaleToLocalStock(result, saleData.lineItems);
         console.log('Sale data:', sale);
         console.log('Full result:', result);
 

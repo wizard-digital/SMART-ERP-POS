@@ -1,5 +1,5 @@
 import Decimal from 'decimal.js';
-import { computeUomPrices } from '../../../shared/utils/uom-pricing.js';
+import { computeUomPrices, normalizeUomOverride } from '../../../shared/utils/uom-pricing.js';
 
 // Types aligned with shared zod schemas
 export interface ProductUomInput {
@@ -56,8 +56,8 @@ export function applyAutoUomPricing(
     if (!auto) return u;
     return {
       ...u,
-      costOverride: u.costOverride == null ? auto.unitCost : u.costOverride,
-      priceOverride: u.priceOverride == null ? auto.sellingPrice : u.priceOverride,
+      costOverride: normalizeUomOverride(u.costOverride) ?? auto.unitCost,
+      priceOverride: normalizeUomOverride(u.priceOverride) ?? auto.sellingPrice,
     };
   });
 }

@@ -9,8 +9,18 @@
  * Sync timestamp: 'pos_catalog_last_sync'
  */
 
+import Decimal from 'decimal.js';
 import apiClient from '../utils/api';
-import { normalizeUomOverride, resolveUomValue } from '@shared/utils/uom-pricing';
+import { normalizePosUomPricing } from '../utils/posCartLine';
+import { canonicalizeUomName, normalizeUomOverride } from '@shared/utils/uom-pricing';
+import { isServiceProductType } from '@shared/utils/productTypeRules';
+import {
+    getAllEvents,
+    getAllSyncState,
+    onOfflineStockSynced,
+    type EventLine,
+    type PosOfflineEvent,
+} from '../lib/offlineEventJournal';
 import type { TaxDefinitionLike } from '@shared/utils/taxCompute';
 import { persistLocalStorage, isQuotaExceededError } from '../lib/originStorageQuota';
 
@@ -20,6 +30,7 @@ const STOCK_KEY = 'pos_local_stock';
 const SYNC_KEY = 'pos_catalog_last_sync';
 const CART_KEY = 'pos_persisted_cart_v2';
 const TAX_SNAPSHOT_KEY = 'pos_tax_snapshot_v1';
+const APPLIED_SALES_KEY = 'pos_stock_applied_sales_v1';
 
 /** SAP/Odoo POS: background catalog refresh interval (not per keystroke). */
 export const CATALOG_STALE_MS = 5 * 60 * 1000;
@@ -31,6 +42,23 @@ export const POS_CATALOG_SYNCED_EVENT = 'pos:catalog-synced';
 const POS_CATALOG_PERMISSIONS = ['pos.read', 'restaurant.read'] as const;
 
 let catalogSyncInFlight: Promise<CachedProduct[]> | null = null;
+let catalogFetchChanges: Set<string> | null = null;
+let freshCatalogSync: Promise<CachedProduct[]> | null = null;
+
+export interface LocalStockDeduction {
+    productId: string;
+    quantity: number;
+}
+
+function recordCatalogFetchChange(productIds: string[]): void {
+    if (!catalogFetchChanges) return;
+    for (const id of productIds) catalogFetchChanges.add(id);
+}
+
+/** Track offline deductions that reached the server while a catalog fetch was running. */
+onOfflineStockSynced((deductions) => {
+    recordCatalogFetchChange(deductions.map((d) => d.productId));
+});
 
 /** Skip catalog GET when cached RBAC clearly lacks access — avoids Access denied toasts. */
 export function canSyncPosCatalogFromCache(): boolean {
@@ -54,6 +82,8 @@ export interface CachedProductUom {
     price: number;
     cost: number;
     isDefault: boolean;
+    priceIsOverridden?: boolean;
+    computedPrice?: number;
 }
 
 export interface CachedProduct {
@@ -181,21 +211,9 @@ export function normalizeCatalogUoms(product: CachedProduct): CachedProduct {
     if (!product || !Array.isArray(product.uoms)) return product;
     let changed = false;
     const uoms = product.uoms.map((uom) => {
-        const hasPrice = normalizeUomOverride(uom.price) !== null;
-        const hasCost = normalizeUomOverride(uom.cost) !== null;
-        if (hasPrice && hasCost) return uom;
-        const nextPrice = hasPrice
-            ? uom.price
-            : resolveUomValue(product.sellingPrice, uom.conversionFactor);
-        const nextCost = hasCost
-            ? uom.cost
-            : resolveUomValue(product.costPrice, uom.conversionFactor);
-        if (Number(uom.price) === Number(nextPrice) && Number(uom.cost) === Number(nextCost)
-            && uom.price != null && uom.cost != null) {
-            return uom;
-        }
-        changed = true;
-        return { ...uom, price: nextPrice, cost: nextCost };
+        const next = normalizePosUomPricing(uom, product.sellingPrice, product.costPrice);
+        if (next !== uom) changed = true;
+        return next;
     });
     return changed ? { ...product, uoms } : product;
 }
@@ -266,8 +284,9 @@ export function decrementLocalStock(productId: string, qty: number): boolean {
     const stock = getLocalStock();
     const current = stock[productId] ?? 0;
     if (current < qty) return false;
-    stock[productId] = current - qty;
+    stock[productId] = new Decimal(current).minus(qty).toNumber();
     setLocalStock(stock);
+    recordCatalogFetchChange([productId]);
     return true;
 }
 
@@ -276,8 +295,187 @@ export function decrementLocalStock(productId: string, qty: number): boolean {
  */
 export function restoreLocalStock(productId: string, qty: number): void {
     const stock = getLocalStock();
-    stock[productId] = (stock[productId] ?? 0) + qty;
+    stock[productId] = new Decimal(stock[productId] ?? 0).plus(qty).toNumber();
     setLocalStock(stock);
+    recordCatalogFetchChange([productId]);
+}
+
+export interface LocalStockSaleLine {
+    productId: string;
+    productName?: string;
+    quantity: number;
+    uom?: string;
+    uomId?: string;
+    productType?: string;
+    conversionFactor?: number;
+}
+
+/** Convert a selling quantity to base inventory units using the cached product units. */
+export function getCatalogSaleBaseQuantity(
+    line: LocalStockSaleLine,
+    catalog: ReadonlyArray<CachedProduct> = getCachedCatalog(),
+): number {
+    const snapshotFactor = normalizeUomOverride(line.conversionFactor);
+    if (snapshotFactor !== null) {
+        return new Decimal(line.quantity).times(snapshotFactor).toNumber();
+    }
+    const product = catalog.find((p) => p.id === line.productId);
+    const units = Array.isArray(product?.uoms) ? product.uoms : [];
+    let selected: CachedProductUom | undefined;
+
+    if (line.uomId && !line.uomId.startsWith('default-')) {
+        selected = units.find((u) => u.uomId === line.uomId);
+        if (!selected && units.length > 0) {
+            throw new Error(
+                `Unit of measure for "${line.productName || product?.name || 'product'}" is not in the offline catalog. Reconnect and refresh products.`,
+            );
+        }
+    } else if (!line.uomId && line.uom && units.length > 0) {
+        const wanted = canonicalizeUomName(line.uom);
+        const base = units.find((u) => u.isDefault) ?? units[0];
+        const baseName = canonicalizeUomName(base.symbol || base.name || '');
+        if (wanted === baseName) {
+            selected = base;
+        } else {
+            selected = units.find(
+                (u) =>
+                    canonicalizeUomName(u.name || '') === wanted ||
+                    (u.symbol ? canonicalizeUomName(u.symbol) === wanted : false),
+            );
+        }
+    }
+
+    if (!selected) {
+        selected = units.find((u) => u.isDefault) ?? units[0];
+    }
+    const factor = normalizeUomOverride(selected?.conversionFactor) ?? 1;
+    return new Decimal(line.quantity).times(factor).toNumber();
+}
+
+/** Refresh visible POS stock after a local deduction or restoration. */
+export function notifyLocalStockChanged(): void {
+    notifyCatalogSynced();
+}
+
+function readAppliedSales(): string[] {
+    try {
+        const parsed = JSON.parse(localStorage.getItem(APPLIED_SALES_KEY) || '[]');
+        return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : [];
+    } catch {
+        return [];
+    }
+}
+
+export interface CompletedPosSaleStock {
+    sale: { id: string };
+    items?: unknown[];
+    stockDeductions?: LocalStockDeduction[];
+    alreadySynced?: boolean;
+}
+
+function completedSaleDeductions(
+    result: CompletedPosSaleStock,
+    cartLines: ReadonlyArray<LocalStockSaleLine>,
+    catalog: ReadonlyArray<CachedProduct>,
+): LocalStockDeduction[] {
+    if (Array.isArray(result.stockDeductions)) return result.stockDeductions;
+
+    const posted = Array.isArray(result.items) ? result.items : [];
+    const fromServer: LocalStockDeduction[] = [];
+    let complete = posted.length > 0;
+    for (const raw of posted) {
+        const row = (raw ?? {}) as Record<string, unknown>;
+        const productId = row.productId ?? row.product_id;
+        if (!productId) continue; // custom item
+        const type = row.productType ?? row.product_type;
+        if (isServiceProductType(typeof type === 'string' ? type : undefined)) continue;
+        const baseQty = row.baseQty ?? row.base_qty;
+        if (baseQty == null || !Number.isFinite(Number(baseQty))) {
+            complete = false;
+            break;
+        }
+        fromServer.push({ productId: String(productId), quantity: Number(baseQty) });
+    }
+    if (complete) return fromServer;
+
+    const fallback: LocalStockDeduction[] = [];
+    for (const line of cartLines) {
+        if (line.productId.startsWith('custom_')) continue;
+        const product = catalog.find((p) => p.id === line.productId);
+        if (isServiceProductType(line.productType || product?.productType)) continue;
+        fallback.push({
+            productId: line.productId,
+            quantity: getCatalogSaleBaseQuantity(line, catalog),
+        });
+    }
+    return fallback;
+}
+
+/**
+ * Apply a posted online sale once, then reconcile with the server catalog.
+ * Cache failures never turn a completed sale into a checkout failure.
+ */
+export function applyCompletedSaleToLocalStock(
+    result: CompletedPosSaleStock,
+    cartLines: ReadonlyArray<LocalStockSaleLine>,
+): Promise<void> {
+    try {
+        const saleId = result.sale?.id;
+        const applied = readAppliedSales();
+        if (!result.alreadySynced && (!saleId || !applied.includes(saleId))) {
+            const catalog = getCachedCatalog();
+            const deductions = completedSaleDeductions(result, cartLines, catalog);
+            const totals = new Map<string, Decimal>();
+            for (const d of deductions) {
+                if (!d.productId || d.productId.startsWith('custom_') || !Number.isFinite(Number(d.quantity))) continue;
+                totals.set(d.productId, (totals.get(d.productId) ?? new Decimal(0)).plus(d.quantity));
+            }
+
+            const stock = getLocalStock();
+            const catalogById = new Map(catalog.map((p) => [p.id, p]));
+            for (const [productId, qty] of totals) {
+                const cached = catalogById.get(productId);
+                const current = stock[productId] ?? cached?.stockOnHand;
+                if (current === undefined) continue;
+                stock[productId] = Math.max(0, new Decimal(current).minus(qty).toNumber());
+            }
+            setLocalStock(stock);
+            recordCatalogFetchChange([...totals.keys()]);
+
+            try {
+                if (catalog.length > 0) {
+                    persistLocalStorage(
+                        CATALOG_KEY,
+                        JSON.stringify(catalog.map((p) =>
+                            totals.has(p.id) && stock[p.id] !== undefined
+                                ? { ...p, stockOnHand: stock[p.id] }
+                                : p,
+                        )),
+                    );
+                }
+                if (saleId) {
+                    persistLocalStorage(
+                        APPLIED_SALES_KEY,
+                        JSON.stringify([...applied, saleId].slice(-200)),
+                    );
+                }
+            } catch (err) {
+                console.warn('[OfflineCatalog] Could not persist updated catalog stock:', err);
+            }
+            notifyCatalogSynced();
+        }
+    } catch (err) {
+        console.warn('[OfflineCatalog] Could not update local stock after sale:', err);
+    }
+
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        return Promise.resolve();
+    }
+    return refreshProductCatalogAfterStockChange()
+        .then(() => undefined)
+        .catch((err) => {
+            console.warn('[OfflineCatalog] Could not refresh stock after sale:', err);
+        });
 }
 
 // ── Cart persistence ──────────────────────────────────────────
@@ -317,12 +515,99 @@ export async function syncProductCatalog(): Promise<CachedProduct[]> {
     return catalogSyncInFlight;
 }
 
+/** Start a catalog fetch after the stock change, coalescing repeated requests. */
+export function refreshProductCatalogAfterStockChange(): Promise<CachedProduct[]> {
+    if (freshCatalogSync) return freshCatalogSync;
+    const previous = catalogSyncInFlight;
+    if (!previous) return syncProductCatalog();
+
+    freshCatalogSync = previous
+        .catch(() => [] as CachedProduct[])
+        .then(() => {
+            freshCatalogSync = null;
+            return syncProductCatalog();
+        });
+    return freshCatalogSync;
+}
+
+function legacyRestaurantKotDeductions(
+    kot: Extract<PosOfflineEvent, { eventType: 'RESTAURANT_KOT_FIRED' }>,
+    events: ReadonlyArray<PosOfflineEvent>,
+): LocalStockDeduction[] {
+    const lines = new Map<string, EventLine>();
+    for (const event of events) {
+        if (event.eventType === 'ORDER_CREATED' || event.eventType === 'ORDER_UPDATED') {
+            for (const line of event.lines) {
+                if (line.lineId) lines.set(line.lineId, line);
+            }
+        } else if (event.eventType === 'RESTAURANT_CHECK_SPLIT') {
+            for (const line of event.movedLines ?? []) {
+                if (line.lineId) lines.set(line.lineId, line);
+            }
+        }
+    }
+    const catalog = getCachedCatalog();
+    const result: LocalStockDeduction[] = [];
+    for (const kotLine of kot.lines) {
+        const line = lines.get(kotLine.lineId);
+        if (!line?.productId || line.productId.startsWith('custom_')) continue;
+        const type = catalog.find((p) => p.id === line.productId)?.productType || line.productType;
+        if (isServiceProductType(type)) continue;
+        result.push({
+            productId: line.productId,
+            quantity: kot.ticketKind === 'VOID' ? -kotLine.quantity : kotLine.quantity,
+        });
+    }
+    return result;
+}
+
+/** Server stock minus offline sales that the server has not yet received. */
+function pendingOfflineStockDeductions(): Map<string, Decimal> {
+    const pending = new Map<string, Decimal>();
+    try {
+        const state = getAllSyncState();
+        const events = getAllEvents();
+        for (const event of events) {
+            if (
+                event.eventType !== 'SALE_COMPLETED' &&
+                event.eventType !== 'PAYMENT_ADDED' &&
+                event.eventType !== 'RESTAURANT_KOT_FIRED'
+            ) continue;
+            const status = state[event.key]?.status ?? 'PENDING';
+            if (status === 'SYNCED' || status === 'CANCELLED') continue;
+
+            let deductions = event.stockDeductions ?? [];
+            if (event.eventType === 'RESTAURANT_KOT_FIRED' && !event.stockDeductions) {
+                deductions = legacyRestaurantKotDeductions(event, events);
+            }
+            for (const d of deductions) {
+                const qty = Number(d.quantity);
+                if (!Number.isFinite(qty) || qty === 0) continue;
+                pending.set(
+                    d.productId,
+                    (pending.get(d.productId) ?? new Decimal(0)).plus(qty),
+                );
+            }
+        }
+    } catch (err) {
+        console.warn('[OfflineCatalog] Could not read pending offline stock deductions:', err);
+    }
+    return pending;
+}
+
 async function syncProductCatalogOnce(): Promise<CachedProduct[]> {
     try {
         if (!canSyncPosCatalogFromCache()) {
             return getCachedCatalog();
         }
-        const res = await apiClient.get('/inventory/pos/catalog', { silentForbidden: true });
+        const fetchChanges = new Set<string>();
+        catalogFetchChanges = fetchChanges;
+        let res;
+        try {
+            res = await apiClient.get('/inventory/pos/catalog', { silentForbidden: true });
+        } finally {
+            catalogFetchChanges = null;
+        }
         interface StockLevelRow {
             product_id: string;
             product_name: string;
@@ -399,8 +684,27 @@ async function syncProductCatalogOnce(): Promise<CachedProduct[]> {
         }
 
         // Persist catalog
+        const pendingOffline = pendingOfflineStockDeductions();
+        const currentStock = fetchChanges.size > 0 ? getLocalStock() : {};
+        const currentCatalog = fetchChanges.size > 0
+            ? new Map(getCachedCatalog().map((p) => [p.id, p]))
+            : new Map<string, CachedProduct>();
+
         for (let i = 0; i < products.length; i++) {
-            products[i] = normalizeCatalogUoms(products[i]);
+            let product = normalizeCatalogUoms(products[i]);
+            const pending = pendingOffline.get(product.id);
+            if (pending) {
+                product = {
+                    ...product,
+                    stockOnHand: Math.max(0, new Decimal(product.stockOnHand).minus(pending).toNumber()),
+                };
+            }
+            // This response may predate a sale or cancellation made while it was loading.
+            if (fetchChanges.has(product.id)) {
+                const local = currentStock[product.id] ?? currentCatalog.get(product.id)?.stockOnHand;
+                if (local !== undefined) product = { ...product, stockOnHand: local };
+            }
+            products[i] = product;
         }
         setCachedCatalog(products);
 
@@ -410,6 +714,13 @@ async function syncProductCatalogOnce(): Promise<CachedProduct[]> {
             stock[p.id] = p.stockOnHand;
         }
         setLocalStock(stock);
+
+        if (fetchChanges.size > 0) {
+            notifyCatalogSynced();
+            setTimeout(() => {
+                void refreshProductCatalogAfterStockChange().catch(() => undefined);
+            }, 0);
+        }
 
         // DocumentTax offline snapshot (definitions / mappings / exemptions)
         await syncTaxSnapshot();

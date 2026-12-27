@@ -8,6 +8,8 @@ import { getStockInSellingUom } from '../../utils/posCartUom';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 import {
   searchCachedProducts,
+  getCachedCatalog,
+  getLocalStock,
   syncProductCatalog,
   getLastSyncTime,
   isCatalogStale,
@@ -138,7 +140,7 @@ const POSProductSearch = forwardRef<POSProductSearchHandle, POSProductSearchProp
       setCatalogSyncing(true);
       try {
         await syncProductCatalog();
-        setCatalogRev(getLastSyncTime());
+        setCatalogRev((rev) => rev + 1);
       } finally {
         catalogSyncingRef.current = false;
         setCatalogSyncing(false);
@@ -158,9 +160,22 @@ const POSProductSearch = forwardRef<POSProductSearchHandle, POSProductSearchProp
     }, [isOnline, refreshCatalogIfNeeded]);
 
     useEffect(() => {
-      const onSynced = () => setCatalogRev(getLastSyncTime());
+      const onSynced = () => setCatalogRev((rev) => rev + 1);
+      const onStorage = (event: StorageEvent) => {
+        if (
+          event.key === null ||
+          event.key === 'pos_local_stock' ||
+          event.key === 'pos_product_catalog'
+        ) {
+          setCatalogRev((rev) => rev + 1);
+        }
+      };
       window.addEventListener(POS_CATALOG_SYNCED_EVENT, onSynced);
-      return () => window.removeEventListener(POS_CATALOG_SYNCED_EVENT, onSynced);
+      window.addEventListener('storage', onStorage);
+      return () => {
+        window.removeEventListener(POS_CATALOG_SYNCED_EVENT, onSynced);
+        window.removeEventListener('storage', onStorage);
+      };
     }, []);
 
     const data = useMemo<ProductSearchResult[]>(
@@ -170,6 +185,16 @@ const POSProductSearch = forwardRef<POSProductSearchHandle, POSProductSearchProp
           : [],
       [filterQuery, catalogRev],
     );
+
+    useEffect(() => {
+      setSelected((current) => {
+        if (!current) return current;
+        const cached = getCachedCatalog().find((p) => p.id === current.id);
+        if (!cached) return current;
+        const stockOnHand = getLocalStock()[current.id] ?? cached.stockOnHand;
+        return stockOnHand === current.stockOnHand ? current : { ...current, stockOnHand };
+      });
+    }, [catalogRev]);
 
     const isLoading = catalogSyncing && !isCatalogAvailable();
 
