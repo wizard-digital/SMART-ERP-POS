@@ -60,6 +60,30 @@ describe('associateOcrLotsToProductLines — pairing needs product evidence', ()
     ]);
   });
 
+  it('similar shades keep their own batches regardless of page order', () => {
+    const embedded = [line(4, 'Ruby Flow A2', 2), line(5, 'Ruby Flow A3', 2)];
+    const secondPage = [line(1, 'Ruby Flow A3', 2, 'A3BATCH')];
+    const out = associateOcrLotsToProductLines(embedded, secondPage, asOf);
+    expect(out.map((l) => [l.description, batches(l)])).toEqual([
+      ['Ruby Flow A2', []],
+      ['Ruby Flow A3', ['A3BATCH']],
+    ]);
+    expect(associateOcrLotsToProductLines(out, secondPage, asOf)).toEqual(out);
+
+    const both = associateOcrLotsToProductLines(
+      embedded,
+      [line(1, 'Ruby Flow A3', 2, 'A3BATCH'), line(2, 'Ruby Flow A2', 2, 'A2BATCH')],
+      asOf,
+    );
+    expect(both.map(batches)).toEqual([['A2BATCH'], ['A3BATCH']]);
+
+    const separate = associateOcrLotsToProductLines([embedded[0]!], secondPage, asOf);
+    expect(separate.map((l) => [l.description, batches(l)])).toEqual([
+      ['Ruby Flow A2', []],
+      ['Ruby Flow A3', ['A3BATCH']],
+    ]);
+  });
+
   it('every product row stays exactly once and quantities are untouched', () => {
     const embedded = [line(1, 'Amoxicillin 500mg Caps', 20), line(2, 'Panadol Extra Tabs', 10)];
     const out = associateOcrLotsToProductLines(

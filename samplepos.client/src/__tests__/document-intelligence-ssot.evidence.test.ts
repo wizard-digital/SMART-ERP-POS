@@ -69,7 +69,7 @@ describe('Document Intelligence client SSOT evidence', () => {
   it('reuses existing QuickCreate product and supplier modals (no parallel catalogue)', () => {
     expect(page).toMatch(/QuickCreateProductModal/);
     expect(page).toMatch(/QuickCreateSupplierModal/);
-    expect(page).toMatch(/Product not found in your catalogue/);
+    expect(page).toMatch(/No precise catalogue match\. Search the catalogue or add a new product\./);
     expect(page).toMatch(/Supplier not found in your supplier records/);
   });
 
@@ -77,7 +77,9 @@ describe('Document Intelligence client SSOT evidence', () => {
     expect(page).toMatch(/documentIntelligenceCommercialSsot/);
     expect(page).toMatch(/documentLineCommercialSnapshot/);
     expect(page).toMatch(/data-docint-commercial-line/);
-    expect(page).toMatch(/Document values \(source document/);
+    expect(page).toMatch(/<th scope="col">Supplier description<\/th>/);
+    expect(page).toMatch(/valueCell\('quantity', commercial.quantity\)/);
+    expect(page).toMatch(/valueCell\('lineTotal', commercial.lineTotal\)/);
     expect(page).toMatch(/productCreatePrefillFromDocumentLine/);
     expect(page).toMatch(/suggestedPurchaseUomSymbol/);
   });

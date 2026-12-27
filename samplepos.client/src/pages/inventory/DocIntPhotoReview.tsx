@@ -3,106 +3,12 @@
  * operator's confirmation for lines the reader could not settle.
  */
 import { useEffect, useState } from 'react';
-import { Badge } from '../../components/ui/badge';
-import { Button } from '../../components/ui/button';
-import { cn } from '../../lib/utils';
 import {
-  basisLabel,
   highlightRegions,
   svgPoints,
   type PhotoField,
   type PhotoLineEvidence,
 } from './docIntPhotoEvidence';
-
-export function PhotoLineReview({
-  lineNo,
-  evidence,
-  disabled,
-  onShow,
-  onConfirm,
-  source = 'photo',
-}: {
-  lineNo: number;
-  evidence: PhotoLineEvidence;
-  disabled: boolean;
-  onShow: (field: PhotoField | null) => void;
-  onConfirm: () => void;
-  /** What the values were read from: a photo, or a page of a scanned PDF. */
-  source?: 'photo' | 'page';
-}) {
-  const open = evidence.needsConfirm && !evidence.confirmed;
-  const noun = source === 'page' ? `page ${evidence.page}` : 'the photo';
-  return (
-    <div
-      className={cn(
-        'rounded border p-2 space-y-1.5 text-[11px]',
-        open ? 'border-amber-300 bg-amber-50/70' : 'border-stone-100 bg-white',
-      )}
-      data-docint-photo-line={String(lineNo)}
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="font-semibold text-stone-800">Read from {noun}</span>
-        {evidence.needsConfirm ? (
-          evidence.confirmed ? (
-            <Badge variant="outline" className="border-emerald-300 text-emerald-800">
-              Checked by you
-            </Badge>
-          ) : (
-            <Badge variant="outline" className="border-amber-300 text-amber-900">
-              Check against {noun}
-            </Badge>
-          )
-        ) : (
-          <Badge variant="outline" className="border-emerald-300 text-emerald-800">
-            qty × cost = total
-          </Badge>
-        )}
-      </div>
-      <ul className="space-y-0.5">
-        {evidence.values.map((v) => (
-          <li key={v.field} className="flex items-start justify-between gap-2">
-            <span className="min-w-0">
-              <span className="text-stone-500">{v.label}: </span>
-              <span
-                className={cn(
-                  v.basis !== 'read' ? 'text-amber-900 font-medium' : 'text-stone-700',
-                )}
-                data-docint-basis={v.basis}
-              >
-                {v.field === 'description' ? (v.crossed ? 'crossed by a handwritten stroke' : 'read') : basisLabel(v)}
-              </span>
-            </span>
-            <button
-              type="button"
-              className="shrink-0 whitespace-nowrap text-sky-700 underline underline-offset-2 hover:text-sky-900"
-              onClick={() => onShow(v.field)}
-              data-docint-show={`${lineNo}.${v.field}`}
-            >
-              {source === 'page' ? 'Show on page' : 'Show on photo'}
-            </button>
-          </li>
-        ))}
-      </ul>
-      {evidence.reasons.length ? <p className="text-amber-900">{evidence.reasons.join('; ')}</p> : null}
-      {evidence.notes.length ? <p className="text-stone-600">{evidence.notes.join('; ')}</p> : null}
-      {open ? (
-        <div className="flex flex-wrap items-center gap-2 pt-1">
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={disabled}
-            onClick={onConfirm}
-            data-docint-confirm={String(lineNo)}
-          >
-            {source === 'page' ? 'Values match the page' : 'Values match the photo'}
-          </Button>
-          <span className="text-stone-600">Wrong value? Correct it with “Correct type or a field”, then confirm.</span>
-        </div>
-      ) : null}
-    </div>
-  );
-}
 
 const TONE: Record<'selected' | 'line' | 'mark', { stroke: string; fill: string; dash?: string; width: number }> = {
   selected: { stroke: '#0284c7', fill: 'rgba(2,132,199,0.22)', width: 3 },
@@ -110,11 +16,6 @@ const TONE: Record<'selected' | 'line' | 'mark', { stroke: string; fill: string;
   mark: { stroke: '#dc2626', fill: 'none', dash: '6 4', width: 2 },
 };
 
-/**
- * The original photo with the selected line's regions drawn over it. Pixels are shown as stored
- * (no EXIF turn) so they match the coordinates; a size mismatch hides the overlay rather than
- * drawing it in the wrong place.
- */
 export function SourceHighlightImage({
   src,
   alt,

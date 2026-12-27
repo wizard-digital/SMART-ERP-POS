@@ -74,7 +74,11 @@ export function aggregateDocIntWarnings(input: WarningAggregateInput): string[] 
     summaryParts.push('some fields need review (photo/OCR confidence)');
   }
   if (hybridRan && !summaryParts.some((p) => /batch\/expiry/i.test(p))) {
-    summaryParts.push('batch/expiry read from page images');
+    summaryParts.push(
+      raw.some((w) => /Page OCR did not find Batch\/Mfg\/Expiry labels/i.test(String(w || '')))
+        ? 'no batch/expiry found on page images'
+        : 'no batch/expiry associated from page images',
+    );
   }
 
   const out: string[] = [];

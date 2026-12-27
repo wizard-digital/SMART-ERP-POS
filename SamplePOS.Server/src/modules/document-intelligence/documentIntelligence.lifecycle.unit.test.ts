@@ -7,6 +7,7 @@
  * (claimPurge / updateMetadataUnlessPurging / completePurge) — the real SQL is proven in
  * documentIntelligence.lifecycle.pg.test.ts.
  */
+import { docIntFieldReviews } from '../../../../shared/domain/documentIntelligenceFieldReview.js';
 import { jest } from '@jest/globals';
 import fs from 'fs';
 import os from 'os';
@@ -759,24 +760,67 @@ describe('photo values flagged for review must be confirmed before ready', () =>
     expect(stateOf('d1').status).toBe('NEEDS_REVIEW');
 
     await expect(svc.correct('d1', 'lineNo.2.reviewConfirmed', 'yes', actor as never)).rejects.toMatchObject({ statusCode: 400 });
-    await svc.correct('d1', 'lineNo.2.reviewConfirmed', true, actor as never, 'Checked against the photo');
+    await expect(svc.correct('d1', 'lineNo.2.reviewConfirmed', true, actor as never)).rejects.toMatchObject({ statusCode: 409 });
+    expect(stateOf('d1').corrections).toHaveLength(0);
+    expect(stateOf('d1').extraction.lines[1].fieldVerifications).toBeUndefined();
+
+    const fields = docIntFieldReviews(stateOf('d1').extraction.lines[1]);
+    const quantity = fields.find((f) => f.key === 'quantity')!;
+    expect(quantity.basis).toBe('computed');
+    await expect(
+      svc.correct('d1', 'lineNo.2.fieldVerification', { field: 'quantity', value: 'stale', decision: 'verified' }, actor as never),
+    ).rejects.toMatchObject({ statusCode: 409 });
+
+    // Confirming another field does not resolve the calculated quantity.
+    const amount = fields.find((f) => f.key === 'lineTotal')!;
+    await svc.correct('d1', 'lineNo.2.fieldVerification', { field: 'lineTotal', value: amount.snapshot, decision: 'verified' }, actor as never);
+    expect(stateOf('d1').extraction.lines[1].reviewConfirmed).toBe(false);
+    expect(docIntelligenceWorkbench((await svc.get('d1')).state as never).actions.markReady.allowed).toBe(false);
+
+    const request = { field: 'quantity', value: quantity.snapshot, decision: 'verified' };
+    await svc.correct('d1', 'lineNo.2.fieldVerification', request, actor as never, 'Checked against the photo');
     expect(stateOf('d1').extraction.lines[1]).toMatchObject({ reviewConfirmed: true, quantity: 2, unitPrice: 4750, lineTotal: 9500 });
+    const record = expect.objectContaining({ value: quantity.snapshot, verifiedBy: ADMIN, basis: 'computed', decision: 'verified' });
     expect(stateOf('d1').corrections).toEqual([
-      expect.objectContaining({ path: 'lineNo.2.reviewConfirmed', previousValue: null, newValue: true, correctedBy: ADMIN, reason: 'Checked against the photo' }),
+      expect.objectContaining({ path: 'lineNo.2.verify.lineTotal' }),
+      expect.objectContaining({ path: 'lineNo.2.verify.quantity', previousValue: null, newValue: record, correctedBy: ADMIN, reason: 'Checked against the photo' }),
     ]);
     expect(logAction).toHaveBeenCalledWith(
       expect.anything(),
-      expect.objectContaining({ newValues: expect.objectContaining({ path: 'lineNo.2.reviewConfirmed', newValue: true }) }),
+      expect.objectContaining({ newValues: expect.objectContaining({ path: 'lineNo.2.verify.quantity', newValue: record }) }),
       expect.anything(),
     );
-    await svc.correct('d1', 'lineNo.2.reviewConfirmed', true, actor as never);
-    expect(stateOf('d1').corrections).toHaveLength(1);
+    await svc.correct('d1', 'lineNo.2.fieldVerification', request, actor as never);
+    expect(stateOf('d1').corrections).toHaveLength(2);
 
     // Repeated opens keep the confirmation (no rebuild of the lines drops it).
     for (let i = 0; i < 2; i++) expect((await svc.get('d1')).state?.extraction?.lines[1]?.reviewConfirmed).toBe(true);
     expect(docIntelligenceWorkbench((await svc.get('d1')).state as never).actions.markReady.allowed).toBe(true);
     const ready = await svc.markReadyForAdapter('d1', actor as never);
     expect(ready.state?.status).toBe('READY_FOR_ADAPTER');
+  });
+
+  it('changing a verified field clears only that field and dependent calculated values', async () => {
+    put('d1', photoState());
+    const svc = makeService();
+    for (const f of docIntFieldReviews(stateOf('d1').extraction.lines[1])) {
+      if (f.canVerify) {
+        await svc.correct('d1', 'lineNo.2.fieldVerification', { field: f.key, value: f.snapshot, decision: 'verified' }, actor as never);
+      }
+    }
+    const raw = JSON.stringify(stateOf('d1').extraction.lines[1].raw);
+    await svc.correct('d1', 'lineNo.2.description', 'Canditral 1x4 tablets', actor as never);
+    let fields = docIntFieldReviews(stateOf('d1').extraction.lines[1]);
+    expect(fields.find((f) => f.key === 'description')).toMatchObject({ verified: false, unresolved: true, basis: 'entered' });
+    expect(fields.find((f) => f.key === 'quantity')?.verified).toBe(true);
+    expect(fields.find((f) => f.key === 'lineTotal')?.verified).toBe(true);
+
+    await svc.correct('d1', 'lineNo.2.unitPrice', 4751, actor as never);
+    fields = docIntFieldReviews(stateOf('d1').extraction.lines[1]);
+    expect(fields.find((f) => f.key === 'unitPrice')?.verified).toBe(false);
+    expect(fields.find((f) => f.key === 'quantity')).toMatchObject({ verified: false, basis: 'computed' });
+    expect(fields.find((f) => f.key === 'lineTotal')?.verified).toBe(true);
+    expect(JSON.stringify(stateOf('d1').extraction.lines[1].raw)).toBe(raw);
   });
 
   it('a wrong figure still blocks after confirm (the totals check runs first)', async () => {

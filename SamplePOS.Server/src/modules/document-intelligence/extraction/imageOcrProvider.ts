@@ -1,5 +1,6 @@
 import type { DocIntelligenceExtractionResult } from '../../../../../shared/domain/documentIntelligenceSsot.js';
 import type { DocumentExtractionProvider, ExtractionInput } from './types.js';
+import { checkExtractionCancelled } from './extractionContext.js';
 import { interpretHeaderDate, parseEmbeddedPdfFields } from './pdfEmbeddedTextParsers.js';
 import { localOcr } from './ocr/localOcr.js';
 import { recognizeImageBestEffort } from './ocr/recognizeImageBest.js';
@@ -13,7 +14,7 @@ import {
 import { sanitizeExtractionProductLines } from '../../../../../shared/domain/documentIntelligenceSummarySsot.js';
 import { classifyDocument } from '../../../../../shared/domain/documentIntelligenceClassifySsot.js';
 
-const PROVIDER_VERSION = '1.4.0';
+const PROVIDER_VERSION = '1.5.1';
 
 const DATE_TOKEN = /\b(\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}|\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}|\d{4}-\d{2}-\d{2})\b/;
 
@@ -43,6 +44,7 @@ export const imageOcrProvider: DocumentExtractionProvider = {
     // Staged: the geometry-aware table pass (worker thread) first. Its own page text feeds the header
     // fields; the multi-variant page OCR runs only when no line-item table was reconstructed.
     const photo = input.kind === 'tiff' ? null : await runPhotoTable(input.buffer);
+    await checkExtractionCancelled();
     const headerText = photo?.ok ? (photo.table?.headerText ?? '') : '';
     const pageText = photo?.ok ? (photo.table?.pageText ?? '') : '';
     const photoExtraction =

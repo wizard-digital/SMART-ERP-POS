@@ -201,6 +201,36 @@ describe('DocInt cancel while the extraction is running', () => {
     expect(st.extraction.lines).toHaveLength(1);
   });
 
+  it('a spreadsheet finishes while another document is still being read by OCR', async () => {
+    put('slow', 'QUEUED');
+    put('sheet', 'QUEUED');
+    put('next-scan', 'QUEUED');
+    const sheet = stateOf('sheet');
+    sheet.detectedMimeType = 'text/csv';
+    const svc = makeService();
+    const slow = svc.processExtraction('slow', undefined, { firstRunOnly: true });
+    await waitFor(() => runExtraction.mock.calls.length === 1);
+    const finishSlow = finishExtraction;
+
+    const next = svc.processExtraction('next-scan', undefined, { firstRunOnly: true });
+    const spreadsheet = svc.processExtraction('sheet', undefined, { firstRunOnly: true });
+    await waitFor(() => runExtraction.mock.calls.length === 2);
+    const finishSheet = finishExtraction;
+    expect(stateOf('next-scan').status).toBe('QUEUED');
+    finishSheet(true);
+    await spreadsheet;
+    expect(['NEEDS_REVIEW', 'EXTRACTED']).toContain(stateOf('sheet').status);
+    expect(stateOf('slow').status).toBe('PROCESSING');
+
+    finishSlow(true);
+    await slow;
+    await waitFor(() => runExtraction.mock.calls.length === 3);
+    finishExtraction(true);
+    await next;
+    expect(runExtraction).toHaveBeenCalledTimes(3);
+    expect(stateOf('next-scan').extraction.lines).toHaveLength(1);
+  });
+
   it('a cancel of a queued upload means the worker never extracts it', async () => {
     put('run-5', 'QUEUED');
     const svc = makeService();

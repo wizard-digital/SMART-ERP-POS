@@ -2,15 +2,17 @@
  * Document Intelligence workbench — single page next to Purchase Orders.
  * Import → process → review/correct → save. Design-system native (AdaptivePage).
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
 import {
   DOC_INTELLIGENCE_CLASSIFICATIONS,
   docIntDisplayWarnings,
+  docIntTotalsMismatch,
   docIntReuseBlockMessage,
   isDocIntReviewBlockingWarning,
   type DocIntelligenceClassification,
+  type DocIntelligenceExtractedLine,
   type DocIntelligenceProposedLot,
   type DocIntelligenceReuseBlock,
   type DocIntelligenceState,
@@ -23,6 +25,12 @@ import {
   docIntelligenceWorkbench,
   type DocIntWorkbenchAction,
 } from '@shared/domain/documentIntelligenceWorkflowSsot';
+import {
+  docIntCodeIsBatchNumber,
+  productDescriptionConflicts,
+  productSuggestionScore,
+  reviewProductSuggestions,
+} from '@shared/domain/documentIntelligenceProductSuggestions';
 import {
   detectedLotSignals,
   docIntLotReviewDraft,
@@ -53,7 +61,13 @@ import {
 import { toastApiError } from '../../utils/errorHandler';
 import { docIntDialogStaleAfter } from './docIntActionErrors';
 import { basisLabel, photoLineEvidence, type PhotoField } from './docIntPhotoEvidence';
-import { PdfPageHighlight, PhotoLineReview, SourceHighlightImage } from './DocIntPhotoReview';
+import { DocIntDocumentViewer, type DocIntSelection } from './DocIntDocumentViewer';
+import { DocIntFieldReviewList, docIntFormatValue as money } from './DocIntFieldReview';
+import {
+  docIntFieldReviews,
+  docIntReviewContext,
+} from '@shared/domain/documentIntelligenceFieldReview';
+import './docIntReview.css';
 import { DOCINT_LIST_POLL_MS, docIntListRowProcessing } from './docIntListPolling';
 import { useCanAccess } from '../../components/auth/ProtectedRoute';
 import { useSuppliers } from '../../hooks/useSuppliers';
@@ -78,10 +92,9 @@ import { MobileListCard, mobileActionBtnClass } from '../../components/ui/Respon
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { Label } from '../../components/ui/label';
-import { Badge } from '../../components/ui/badge';
 import { Alert, AlertDescription } from '../../components/ui/alert';
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/card';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../components/ui/tabs';
+import { Tabs, TabsContent } from '../../components/ui/tabs';
 import {
   WorkflowHelpTrigger,
   SupplierSelector,
@@ -113,6 +126,7 @@ type LineMatch = {
   uomCompatible: boolean | null;
   selectedPurchaseUomId?: string | null;
   candidates: MatchCandidate[];
+  suggestions?: MatchCandidate[];
 };
 
 type DocRow = {
@@ -337,19 +351,22 @@ export default function DocumentIntelligencePage() {
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [detailTab, setDetailTab] = useState<'preview' | 'data' | 'history'>('data');
-  const [highlight, setHighlight] = useState<{ lineNo: number; field: PhotoField | null } | null>(null);
-  const selectedId = selected?.document.id ?? null;
-  const loadPdfPage = useCallback(
-    (page: number) =>
-      selectedId ? documentIntelligenceApi.fetchPdfPageObjectUrl(selectedId, page) : Promise.reject(new Error('No document')),
-    [selectedId],
-  );
+  const [highlight, setHighlight] = useState<DocIntSelection | null>(null);
+  const [previewOpen, setPreviewOpen] = useState(() => typeof window !== 'undefined' && window.innerWidth >= 1280);
+  const [previewWidth, setPreviewWidth] = useState(36);
+  const [expandedLine, setExpandedLine] = useState<number | null>(null);
+  const [lineFilter, setLineFilter] = useState<'all' | 'unmatched' | 'review'>('all');
+  const [lineSearch, setLineSearch] = useState('');
+  const [documentWarningsOpen, setDocumentWarningsOpen] = useState(false);
+  const workspaceRef = useRef<HTMLDivElement>(null);
+  const [lotEditorLine, setLotEditorLine] = useState<number | null>(null);
+  const pressedLineTarget = useRef<{ target: HTMLElement; x: number; y: number } | null>(null);
+  const [supplierOpen, setSupplierOpen] = useState(false);
   const [classifyValue, setClassifyValue] = useState<DocIntelligenceClassification>('UNKNOWN');
   const [correctPath, setCorrectPath] = useState('header.externalDocumentNumber');
   const [correctValue, setCorrectValue] = useState('');
   const [manualSupplierId, setManualSupplierId] = useState('');
   const [busyAction, setBusyAction] = useState<string | null>(null);
-  const [editingLine, setEditingLine] = useState<number | null>(null);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [showAddSupplier, setShowAddSupplier] = useState(false);
   const [addProductLine, setAddProductLine] = useState<number | null>(null);
@@ -359,8 +376,13 @@ export default function DocumentIntelligencePage() {
     name: string;
   }>;
 
-  const refresh = useCallback(async (opts?: { silent?: boolean }) => {
+  const listRequest = useRef(0);
+  const listInFlight = useRef(0);
+  const refresh = useCallback(async (opts?: { silent?: boolean; force?: boolean }) => {
     const silent = opts?.silent === true;
+    if (silent && !opts?.force && listInFlight.current !== 0) return;
+    const request = ++listRequest.current;
+    listInFlight.current = request;
     if (!silent) setLoading(true);
     try {
       const data = await documentIntelligenceApi.list({
@@ -369,13 +391,17 @@ export default function DocumentIntelligencePage() {
         search: search.trim() || undefined,
         limit: 50,
       });
-      setItems(data.items ?? []);
+      // A slower response for an earlier filter must not replace the current list.
+      if (request === listRequest.current) setItems(data.items ?? []);
     } catch (err) {
-      if (!silent) toastApiError(err, 'Failed to load documents');
+      if (!silent && request === listRequest.current) toastApiError(err, 'Failed to load documents');
     } finally {
-      if (!silent) setLoading(false);
+      if (listInFlight.current === request) listInFlight.current = 0;
+      if (request === listRequest.current) setLoading(false);
     }
   }, [statusFilter, lifecycleFilter, search]);
+  const refreshRef = useRef(refresh);
+  refreshRef.current = refresh;
 
   useEffect(() => {
     void refresh();
@@ -402,36 +428,72 @@ export default function DocumentIntelligencePage() {
       return;
     }
     const id = selected.document.id;
-    const timer = window.setInterval(() => {
-      void (async () => {
-        try {
-          const data = await documentIntelligenceApi.get(id);
-          await applySelected(data);
-        } catch {
-          /* keep polling */
+    let stopped = false;
+    let timer: number | undefined;
+    const poll = async () => {
+      try {
+        const data = (await documentIntelligenceApi.get(id)) as DocRow;
+        if (stopped) return;
+        const nextStatus = data.state?.status;
+        setSelected((cur) => {
+          if (cur?.document.id !== id) return cur;
+          // Do not replace a newer state written by an action while this poll was in flight.
+          if (!docIntListRowProcessing(cur.state?.status)) return cur;
+          return data;
+        });
+        if (nextStatus !== status) void refreshRef.current({ silent: true });
+        if (!docIntListRowProcessing(nextStatus)) {
+          if (!draftBuffers.current.has(id)) {
+            const classification =
+              data.state?.classification && data.state.classification !== 'UNKNOWN'
+                ? data.state.classification
+                : data.state?.extraction?.header?.documentTypeHint;
+            if (classification) {
+              setClassifyValue((cur) => (cur === 'UNKNOWN' ? (classification as DocIntelligenceClassification) : cur));
+            }
+            const supplierId = data.state?.matching?.supplier?.supplierId;
+            if (supplierId) setManualSupplierId((cur) => cur || supplierId);
+          }
+          return;
         }
-      })();
-    }, 2500);
-    return () => window.clearInterval(timer);
+      } catch {
+        /* keep polling */
+      }
+      if (!stopped) timer = window.setTimeout(() => void poll(), 2500);
+    };
+    timer = window.setTimeout(() => void poll(), 2500);
+    return () => {
+      stopped = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
   }, [selected?.document.id, selected?.state?.status]);
 
   // Background PDF lot scan: refresh the open document once it finishes (inputs are kept).
   useEffect(() => {
     if (!selected?.lotScanPending) return;
     const id = selected.document.id;
+    let stopped = false;
+    let inFlight = false;
     const timer = window.setInterval(() => {
+      if (inFlight) return;
+      inFlight = true;
       void (async () => {
         try {
           const data = (await documentIntelligenceApi.get(id)) as DocRow;
-          if (!data.lotScanPending) {
+          if (!stopped && !data.lotScanPending) {
             setSelected((cur) => (cur?.document.id === id ? data : cur));
           }
         } catch {
           /* keep polling */
+        } finally {
+          inFlight = false;
         }
       })();
     }, 10000);
-    return () => window.clearInterval(timer);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
   }, [selected?.document.id, selected?.lotScanPending]);
 
   const stats = useMemo(() => {
@@ -484,32 +546,55 @@ export default function DocumentIntelligencePage() {
     }
     setSelected(data);
     restoreDraftBuffer(data);
-    await refresh();
+    // The selected document is already saved; the list can catch up without blocking the next edit.
+    void refreshRef.current({ silent: true, force: true });
   };
 
+  const openRequest = useRef(0);
+  const [openingDocument, setOpeningDocument] = useState<string | null>(null);
   const openDetail = async (id: string) => {
+    const request = ++openRequest.current;
+    setOpeningDocument(id);
     try {
       if (selected?.document.id && selected.document.id !== id) {
         saveDraftBuffer(selected.document.id);
       }
       const data = (await documentIntelligenceApi.get(id)) as DocRow;
+      if (request !== openRequest.current) return;
       setSelected(data);
       restoreDraftBuffer(data);
       setHighlight(null);
+      setExpandedLine(null);
+      setLineFilter('all');
+      setLineSearch('');
+      setDocumentWarningsOpen(false);
+      setLotEditorLine(null);
+      setSupplierOpen(false);
+      setPreviewOpen(
+        window.innerWidth >= 1280 &&
+          (data.document.mimeType.includes('pdf') || data.document.mimeType.startsWith('image/')),
+      );
       setMobileShowDetail(true);
       setPreviewLoading(true);
       if (previewUrl) URL.revokeObjectURL(previewUrl);
       setPreviewUrl(null);
+      setOpeningDocument(null);
       try {
         const url = await documentIntelligenceApi.fetchPreviewObjectUrl(id);
+        if (request !== openRequest.current) {
+          URL.revokeObjectURL(url);
+          return;
+        }
         setPreviewUrl(url);
       } catch {
         /* preview optional for CSV etc. */
       } finally {
-        setPreviewLoading(false);
+        if (request === openRequest.current) setPreviewLoading(false);
       }
     } catch (err) {
-      toastApiError(err, 'Failed to load document');
+      if (request === openRequest.current) toastApiError(err, 'Failed to load document');
+    } finally {
+      if (request === openRequest.current) setOpeningDocument(null);
     }
   };
 
@@ -530,7 +615,7 @@ export default function DocumentIntelligencePage() {
       }
       if (ok) {
         toast.success(ok === 1 ? 'Document imported' : `${ok} documents imported`);
-        await refresh();
+        await refresh({ silent: true, force: true });
       }
     } finally {
       setUploading(false);
@@ -546,7 +631,7 @@ export default function DocumentIntelligencePage() {
     } catch {
       /* the action's own error toast already explains the failure */
     }
-    await refresh();
+    await refresh({ silent: true, force: true });
   };
 
   const runAction = async (key: string, fn: () => Promise<void>) => {
@@ -637,12 +722,255 @@ export default function DocumentIntelligencePage() {
     : null;
   const allow = (action: DocIntWorkbenchAction) => Boolean(workbench?.actions[action].allowed);
   const stepIdx = activeStep(selected?.state?.status);
-  const showListPane = !mobileShowDetail;
+  const reviewing = Boolean(selected && mobileShowDetail);
+
+  // Every extracted line is listed. Financial summary rows are kept separately so they are
+  // visible on request without becoming product rows.
+  const extractedLines = (selected?.state?.extraction?.lines ?? []) as unknown as DocIntelligenceExtractedLine[];
+  const reviewRows = (() => {
+    const byNumber = new Map((matching?.lines ?? []).map((l) => [Number(l.sourceLineNumber), l]));
+    const rows: Array<{ line: LineMatch; ext: DocIntelligenceExtractedLine | undefined; summary: boolean }> = [];
+    for (const ext of extractedLines) {
+      const line: LineMatch = byNumber.get(Number(ext.sourceLineNumber)) ?? {
+        sourceLineNumber: Number(ext.sourceLineNumber),
+        status: 'UNRESOLVED',
+        localProductId: null,
+        matchedOn: null,
+        reason: 'This line has not been matched yet.',
+        uomCompatible: null,
+        candidates: [],
+      };
+      rows.push({ line, ext, summary: isFinancialSummaryProductCandidate({
+        description: String(ext.description ?? ''),
+        quantity: ext.quantity ?? null,
+        uom: ext.uom ?? null,
+        unitPrice: ext.unitPrice ?? null,
+        lineTotal: ext.lineTotal ?? null,
+      }) });
+    }
+    for (const line of lineMatches) {
+      if (!extractedLines.some((e) => Number(e.sourceLineNumber) === Number(line.sourceLineNumber))) {
+        rows.push({ line, ext: undefined, summary: false });
+      }
+    }
+    return rows.map((row) => {
+      const { line, ext } = row;
+      const ctx = selected?.state ? docIntReviewContext(selected.state as DocIntelligenceState, line.sourceLineNumber) : {};
+      const fields = docIntFieldReviews(ext, ctx);
+      const skipped = line.status === 'SKIPPED';
+      const unmatched = !skipped && !line.localProductId;
+      const unresolved = fields.filter((f) => f.unresolved);
+      const lots = ext?.proposedLots ?? [];
+      const lotAllocation = lots.length > 1 ? proposedLotQuantityAllocation(ext?.quantity, lots) : null;
+      const lotUnbalanced = Boolean(lotAllocation && !lotAllocation.balanced);
+      const arithmetic = Boolean(
+        ext && documentLineCommercialSnapshot(ext).amountDiscrepancy,
+      );
+      const historical = Boolean(
+        ext?.reviewConfirmed &&
+          !ext.fieldVerifications &&
+          (selected?.state?.linkedBusiness?.purchaseOrderId ||
+            selected?.state?.linkedBusiness?.goodsReceiptId ||
+            selected?.state?.status === 'COMMITTED' ||
+            selected?.state?.status === 'CANCELLED'),
+      );
+      const matchedProduct = line.localProductId
+        ? line.candidates?.find((c) => c.productId === line.localProductId)
+        : undefined;
+      const productConflict = Boolean(
+        matchedProduct && line.status !== 'MATCHED_MANUAL' &&
+        (productDescriptionConflicts(ext?.description, matchedProduct.name).length ||
+          (selected?.state?.status !== 'COMMITTED' &&
+            (line.matchedOn === 'MAPPING' || line.matchedOn === 'SUPPLIER_CODE') &&
+            docIntCodeIsBatchNumber(ext) &&
+            productSuggestionScore(ext?.description, matchedProduct.name) < 0.8)),
+      );
+      const needsReview = !skipped && !historical && (unresolved.length > 0 || lotUnbalanced || arithmetic || productConflict);
+      return {
+        ...row,
+        fields,
+        unresolved,
+        skipped,
+        historical,
+        unmatched,
+        needsReview,
+        attention: !skipped && (unmatched || needsReview),
+        lotUnbalanced,
+      };
+    });
+  })();
+  const productRows = reviewRows.filter((r) => !r.summary);
+  const summaryRows = reviewRows.filter((r) => r.summary);
+  const attentionRows = productRows.filter((r) => r.attention);
+  const unmatchedCount = productRows.filter((r) => r.unmatched).length;
+  const reviewCount = productRows.filter((r) => r.needsReview).length;
+  const skippedCount = productRows.filter((r) => r.skipped).length;
+  const completeCount = productRows.filter((r) => !r.skipped && !r.attention).length;
+  const query = lineSearch.trim().toLowerCase();
+  const visibleRows = productRows.filter((r) => {
+    if (lineFilter === 'unmatched' && !r.unmatched) return false;
+    if (lineFilter === 'review' && !r.needsReview) return false;
+    if (!query) return true;
+    const { ext, line } = r;
+    const matched = line.candidates?.find((c) => c.productId === line.localProductId);
+    return [
+      String(line.sourceLineNumber),
+      ext?.description,
+      ext?.supplierProductCode,
+      ext?.barcode,
+      ext?.sku,
+      matched?.name,
+      matched?.sku,
+      ...(ext?.proposedLots ?? []).map((l) => l.batchNumber),
+    ].some((v) => v != null && String(v).toLowerCase().includes(query));
+  });
+
+  const showSource = (lineNo: number, field: PhotoField | null = null) => {
+    setHighlight((prev) => ({ lineNo, field, seq: (prev?.seq ?? 0) + 1 }));
+    setPreviewOpen(true);
+    if (detailTab !== 'data') setDetailTab('data');
+    if (window.innerWidth < 1024) {
+      window.setTimeout(() => {
+        document.querySelector('.docint-preview')?.scrollIntoView({ block: 'start' });
+      }, 0);
+    }
+  };
+
+  const openLine = (lineNo: number, field: PhotoField | null = null) => {
+    setExpandedLine(lineNo);
+    if (window.innerWidth < 1024) {
+      // Keep the matching controls beside the selected line. The user can open
+      // the original document separately, and it will show this selection.
+      setHighlight((prev) => ({ lineNo, field, seq: (prev?.seq ?? 0) + 1 }));
+      if (detailTab !== 'data') setDetailTab('data');
+    } else {
+      showSource(lineNo, field);
+    }
+    window.setTimeout(() => {
+      const row = document.getElementById(`docint-line-${lineNo}`);
+      row?.scrollIntoView({ block: 'nearest' });
+      if (window.innerWidth < 1024) {
+        document.querySelector(`[data-docint-expanded="${lineNo}"] [data-docint-matching]`)
+          ?.scrollIntoView({ block: 'nearest' });
+        row?.scrollIntoView({ block: 'nearest' });
+      }
+    }, 0);
+  };
+
+  const goToAttention = (direction: 1 | -1) => {
+    if (!attentionRows.length) return;
+    const current = expandedLine ?? highlight?.lineNo ?? null;
+    const order = productRows.map((r) => r.line.sourceLineNumber);
+    const currentIndex = current == null ? -1 : order.indexOf(current);
+    let target: (typeof attentionRows)[number] | undefined;
+    if (direction === 1) {
+      target =
+        attentionRows.find((r) => order.indexOf(r.line.sourceLineNumber) > currentIndex) ??
+        attentionRows[0];
+    } else {
+      target =
+        [...attentionRows].reverse().find((r) => currentIndex < 0 || order.indexOf(r.line.sourceLineNumber) < currentIndex) ??
+        attentionRows[attentionRows.length - 1];
+    }
+    if (!target) return;
+    if (!visibleRows.includes(target)) {
+      setLineFilter('all');
+      setLineSearch('');
+    }
+    const firstField = target.unresolved[0]?.field ?? null;
+    openLine(target.line.sourceLineNumber, firstField);
+  };
+
+  const governanceNeedsAttention = Boolean(
+    governance &&
+      (governance.stage === 'ARCHIVED' ||
+        governance.stage === 'PURGED' ||
+        governance.stage === 'CANCELLED' ||
+        selected?.state?.lifecycle?.legalHold ||
+        (selected?.state?.duplicateMatches?.length ?? 0) > 0),
+  );
+  const governancePanel = governance && selected?.state ? (
+                  <DocIntGovernancePanel
+                    governance={governance}
+                    lifecycle={selected!.state.lifecycle}
+                    duplicateMatches={selected!.state.duplicateMatches ?? []}
+                    reuseBlock={selected!.state.reuseBlock}
+                    canGovern={canGovern}
+                    busy={busyAction !== null}
+                    onOpenDocument={(id) => void openDetail(id)}
+                    onArchive={() =>
+                      askReason({
+                        key: 'archive',
+                        title: 'Archive document',
+                        description:
+                          'Removes it from the daily lists. The file, extracted data and history are kept and it can be restored.',
+                        confirmLabel: 'Archive',
+                        call: (id, { reason }) => documentIntelligenceApi.archive(id, reason),
+                        done: 'Archived',
+                      })
+                    }
+                    onRestore={() =>
+                      askReason({
+                        key: 'restore',
+                        title: 'Restore document',
+                        description: `${governance.gates.restore.reason} It stays read-only for processing.`,
+                        confirmLabel: 'Restore',
+                        call: (id, { reason }) => documentIntelligenceApi.restore(id, reason),
+                        done: 'Restored',
+                      })
+                    }
+                    onPlaceHold={() =>
+                      askReason({
+                        key: 'hold',
+                        title: 'Place legal hold',
+                        description: 'The document cannot be purged while the hold is in place.',
+                        confirmLabel: 'Place hold',
+                        call: (id, { reason }) => documentIntelligenceApi.placeLegalHold(id, reason),
+                        done: 'Legal hold placed',
+                      })
+                    }
+                    onReleaseHold={() =>
+                      askReason({
+                        key: 'release-hold',
+                        title: 'Release legal hold',
+                        description: 'Normal retention applies again after release.',
+                        confirmLabel: 'Release hold',
+                        call: (id, { reason }) => documentIntelligenceApi.releaseLegalHold(id, reason),
+                        done: 'Legal hold released',
+                      })
+                    }
+                    onExtend={() =>
+                      askReason({
+                        key: 'extend',
+                        title: 'Extend retention',
+                        description: 'Retention can only be lengthened, never shortened.',
+                        confirmLabel: 'Extend',
+                        withDate: { label: 'Keep until', min: governance.retention.expiresOn },
+                        call: (id, { reason, date }) => documentIntelligenceApi.extendRetention(id, date, reason),
+                        done: 'Retention extended',
+                      })
+                    }
+                    onOverrideDuplicate={(otherId) =>
+                      askReason({
+                        key: 'duplicate-override',
+                        title: 'Confirm this is a different invoice',
+                        description:
+                          'Only for a probable match you have checked against the other upload. Exact copies and confirmed same invoices cannot be overridden.',
+                        confirmLabel: 'Confirm different invoice',
+                        call: (id, { reason }) => documentIntelligenceApi.overrideDuplicate(id, otherId, reason),
+                        done: 'Recorded — this upload can be used',
+                      })
+                    }
+                  />
+  ) : null;
+
+  const clampPreview = (n: number) => Math.min(60, Math.max(22, n));
 
   return (
-    <div data-docint-page="true">
+    <div data-docint-page="true" data-docint-reviewing={reviewing ? 'true' : 'false'}>
       <AdaptivePage
-        className={ADAPTIVE_PAGE_PAD_CLASS}
+        className={reviewing ? 'docint-review-page' : ADAPTIVE_PAGE_PAD_CLASS}
+        hideTitle={reviewing}
         title={
           <span className="inline-flex items-center gap-2">
             Document Intelligence
@@ -673,7 +1001,7 @@ export default function DocumentIntelligencePage() {
         description="Import supplier documents, review extracted data, prepare a draft PO and draft goods receipt — one workspace"
         densityOverride={ADAPTIVE_WORKLIST_DENSITY}
         toolbarInline
-        toolbar={
+        toolbar={reviewing ? undefined : (
           <div className={ADAPTIVE_TOOLBAR_CARD_CLASS} data-docint-filters="true">
             <AdaptiveToolbar
               modeOverride="compact"
@@ -759,8 +1087,9 @@ export default function DocumentIntelligencePage() {
               />
             </AdaptiveToolbar>
           </div>
-        }
+        )}
       >
+        {!reviewing ? (<>
         <AdaptiveKpiStrip
           className="mb-2"
           items={[
@@ -845,12 +1174,14 @@ export default function DocumentIntelligencePage() {
           </p>
         </div>
 
-        <div className="grid gap-3 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
+        </>) : null}
+
+        <div className="grid min-w-0 gap-3">
           {/* Queue / list */}
           <div
             className={cn(
               'min-w-0 rounded-lg border border-stone-200 bg-white overflow-hidden',
-              mobileShowDetail ? 'hidden lg:block' : 'block',
+              reviewing ? 'hidden' : 'block',
             )}
             data-docint-list="true"
           >
@@ -858,7 +1189,11 @@ export default function DocumentIntelligencePage() {
               <h2 className="text-sm font-semibold text-stone-900">
                 Documents · {LIFECYCLE_FILTER_LABEL[lifecycleFilter]}
               </h2>
-              {loading ? <span className="text-xs text-stone-500">Loading…</span> : null}
+              {openingDocument ? (
+                <span className="text-xs text-stone-500" role="status">Opening document…</span>
+              ) : loading ? (
+                <span className="text-xs text-stone-500" role="status">Loading…</span>
+              ) : null}
             </div>
             <DocIntLifecycleFilterBar value={lifecycleFilter} onChange={setLifecycleFilter} />
 
@@ -957,9 +1292,8 @@ export default function DocumentIntelligencePage() {
           {/* Detail / review pane */}
           <div
             className={cn(
-              'min-w-0 rounded-lg border border-stone-200 bg-white p-3 space-y-3 min-h-[20rem]',
-              showListPane && !selected ? 'hidden lg:block' : 'block',
-              mobileShowDetail ? 'block' : 'hidden lg:block',
+              'min-w-0 bg-white space-y-2',
+              reviewing ? 'block' : 'hidden',
             )}
             data-docint-detail="true"
           >
@@ -969,199 +1303,29 @@ export default function DocumentIntelligencePage() {
               </p>
             ) : (
               <>
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="min-w-0">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-200 pb-2" data-docint-review-header>
+                  <div className="flex min-w-0 items-center gap-1">
                     <button
                       type="button"
-                      className="lg:hidden mb-2 text-sm text-blue-700 font-medium"
-                      onClick={() => setMobileShowDetail(false)}
+                      className="mr-2 shrink-0 whitespace-nowrap text-sm text-blue-700 font-medium sm:mr-3"
+                      onClick={() => {
+                        openRequest.current += 1;
+                        setOpeningDocument(null);
+                        setPreviewLoading(false);
+                        saveDraftBuffer(selected.document.id);
+                        setMobileShowDetail(false);
+                        void refresh({ silent: true, force: true });
+                      }}
                     >
                       ← Documents
                     </button>
-                    <h2 className="font-semibold text-stone-900 truncate">
+                    <h2 className="min-w-0 font-semibold text-stone-900 truncate" title={selected.document.originalName}>
                       {selected.document.originalName}
                     </h2>
-                    <p className="text-xs text-stone-500 mt-0.5">
+                    <span className={cn('ml-2 shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold', statusClass(selected.state?.status))}>
                       {statusLabel(selected.state?.status)}
-                      {selected.state?.extraction?.providerId
-                        ? ` · ${selected.state.extraction.providerId}`
-                        : ''}
-                    </p>
+                    </span>
                   </div>
-                  <span
-                    className={cn(
-                      'rounded-full px-2.5 py-0.5 text-xs font-semibold',
-                      statusClass(selected.state?.status),
-                    )}
-                  >
-                    {statusLabel(selected.state?.status)}
-                  </span>
-                </div>
-
-                {selected.state?.failureReason ? (
-                  <Alert variant="destructive">
-                    <AlertDescription>{selected.state.failureReason}</AlertDescription>
-                  </Alert>
-                ) : null}
-
-                {selected.lotScanPending ? (
-                  <Alert data-docint-lot-scan-pending>
-                    <AlertDescription>
-                      Reading batch and expiry details from the PDF pages. This can take a few
-                      minutes; the lines update here when it finishes.
-                    </AlertDescription>
-                  </Alert>
-                ) : null}
-
-                {selected.state?.reuseBlock &&
-                !selected.state.linkedBusiness?.purchaseOrderId &&
-                !selected.state.linkedBusiness?.goodsReceiptId ? (
-                  <Alert variant="destructive" data-docint-reuse-blocked>
-                    <AlertDescription>
-                      {docIntReuseBlockMessage(selected.state.reuseBlock)}
-                    </AlertDescription>
-                  </Alert>
-                ) : !selected.state?.duplicateMatches?.length &&
-                  (!!selected.state?.businessDuplicateHints?.length ||
-                    selected.state?.physicalDuplicateOfDocumentId) ? (
-                  <Alert>
-                    <AlertDescription>
-                      {selected.state.physicalDuplicateOfDocumentId
-                        ? 'Same file was uploaded before. '
-                        : null}
-                      {selected.state.businessDuplicateHints?.map((h) => h.note).join(' · ')}
-                    </AlertDescription>
-                  </Alert>
-                ) : null}
-
-                {selected.state?.linkedBusiness?.purchaseOrderId ||
-                selected.state?.linkedBusiness?.goodsReceiptId ? (
-                  <Alert>
-                    <AlertDescription className="space-y-1">
-                      {selected.state.linkedBusiness.purchaseOrderId ? (
-                        <div>
-                          Draft purchase order{' '}
-                          <Link
-                            className="font-semibold underline"
-                            to="/inventory/purchase-orders"
-                          >
-                            {selected.state.linkedBusiness.purchaseOrderNumber ??
-                              selected.state.linkedBusiness.purchaseOrderId}
-                          </Link>
-                        </div>
-                      ) : null}
-                      {selected.state.linkedBusiness.goodsReceiptId &&
-                      selected.state.status === 'COMMITTED' ? (
-                        <div data-docint-goods-received>
-                          Goods received on{' '}
-                          <Link
-                            className="font-semibold underline"
-                            to="/inventory/goods-receipts"
-                          >
-                            {selected.state.linkedBusiness.goodsReceiptNumber ??
-                              selected.state.linkedBusiness.goodsReceiptId}
-                          </Link>{' '}
-                          — this document is closed and cannot be used again.
-                        </div>
-                      ) : selected.state.linkedBusiness.goodsReceiptId ? (
-                        <div>
-                          Draft goods receipt{' '}
-                          <Link
-                            className="font-semibold underline"
-                            to="/inventory/goods-receipts"
-                          >
-                            {selected.state.linkedBusiness.goodsReceiptNumber ??
-                              selected.state.linkedBusiness.goodsReceiptId}
-                          </Link>{' '}
-                          — finalize on Goods Receipts when ready.
-                        </div>
-                      ) : null}
-                    </AlertDescription>
-                  </Alert>
-                ) : null}
-
-                {(selected.state?.extraction?.pageCount ?? 0) > 1 ? (
-                  <p className="text-xs text-stone-600">
-                    Multi-page document ({selected.state?.extraction?.pageCount} pages). Field
-                    page tags appear under extracted fields when available.
-                  </p>
-                ) : null}
-
-                {governance && selected.state ? (
-                  <DocIntGovernancePanel
-                    governance={governance}
-                    lifecycle={selected.state.lifecycle}
-                    duplicateMatches={selected.state.duplicateMatches ?? []}
-                    reuseBlock={selected.state.reuseBlock}
-                    canGovern={canGovern}
-                    busy={busyAction !== null}
-                    onOpenDocument={(id) => void openDetail(id)}
-                    onArchive={() =>
-                      askReason({
-                        key: 'archive',
-                        title: 'Archive document',
-                        description:
-                          'Removes it from the daily lists. The file, extracted data and history are kept and it can be restored.',
-                        confirmLabel: 'Archive',
-                        call: (id, { reason }) => documentIntelligenceApi.archive(id, reason),
-                        done: 'Archived',
-                      })
-                    }
-                    onRestore={() =>
-                      askReason({
-                        key: 'restore',
-                        title: 'Restore document',
-                        description: `${governance.gates.restore.reason} It stays read-only for processing.`,
-                        confirmLabel: 'Restore',
-                        call: (id, { reason }) => documentIntelligenceApi.restore(id, reason),
-                        done: 'Restored',
-                      })
-                    }
-                    onPlaceHold={() =>
-                      askReason({
-                        key: 'hold',
-                        title: 'Place legal hold',
-                        description: 'The document cannot be purged while the hold is in place.',
-                        confirmLabel: 'Place hold',
-                        call: (id, { reason }) => documentIntelligenceApi.placeLegalHold(id, reason),
-                        done: 'Legal hold placed',
-                      })
-                    }
-                    onReleaseHold={() =>
-                      askReason({
-                        key: 'release-hold',
-                        title: 'Release legal hold',
-                        description: 'Normal retention applies again after release.',
-                        confirmLabel: 'Release hold',
-                        call: (id, { reason }) => documentIntelligenceApi.releaseLegalHold(id, reason),
-                        done: 'Legal hold released',
-                      })
-                    }
-                    onExtend={() =>
-                      askReason({
-                        key: 'extend',
-                        title: 'Extend retention',
-                        description: 'Retention can only be lengthened, never shortened.',
-                        confirmLabel: 'Extend',
-                        withDate: { label: 'Keep until', min: governance.retention.expiresOn },
-                        call: (id, { reason, date }) => documentIntelligenceApi.extendRetention(id, date, reason),
-                        done: 'Retention extended',
-                      })
-                    }
-                    onOverrideDuplicate={(otherId) =>
-                      askReason({
-                        key: 'duplicate-override',
-                        title: 'Confirm this is a different invoice',
-                        description:
-                          'Only for a probable match you have checked against the other upload. Exact copies and confirmed same invoices cannot be overridden.',
-                        confirmLabel: 'Confirm different invoice',
-                        call: (id, { reason }) => documentIntelligenceApi.overrideDuplicate(id, otherId, reason),
-                        done: 'Recorded — this upload can be used',
-                      })
-                    }
-                  />
-                ) : null}
-
                 {/* Actions follow documentIntelligenceWorkbench — one primary next step */}
                 <div className="flex flex-wrap gap-2">
                   {workbench?.primary === 'markReady' ? (
@@ -1249,12 +1413,35 @@ export default function DocumentIntelligencePage() {
                       Prepare goods receipt
                     </Button>
                   ) : null}
+                  <button
+                    type="button"
+                    className="inline-flex h-9 items-center rounded-md border border-stone-200 bg-white px-3 text-sm text-stone-700 hover:bg-stone-50"
+                    aria-pressed={detailTab === 'history'}
+                    onClick={() => setDetailTab(detailTab === 'history' ? 'data' : 'history')}
+                  >
+                    {detailTab === 'history' ? 'Back to review' : 'History'}
+                  </button>
+                  <button
+                    type="button"
+                    className="inline-flex h-9 items-center rounded-md border border-stone-200 bg-white px-3 text-sm text-stone-700 hover:bg-stone-50"
+                    aria-pressed={previewOpen}
+                    onClick={() => setPreviewOpen((v) => !v)}
+                  >
+                    {previewOpen ? 'Hide original' : 'Show original'}
+                  </button>
+                  <details key={`${selected.document.id}:${reviewing}`} className="relative docint-menu">
+                    <summary className="inline-flex h-9 cursor-pointer list-none items-center rounded-md border border-stone-200 bg-white px-3 text-sm text-stone-700 hover:bg-stone-50">
+                      Document options
+                    </summary>
+                    <div className="absolute right-0 z-30 mt-1 w-80 max-w-[90vw] space-y-2 rounded-md border border-stone-200 bg-white p-3 shadow-lg">
+                      <div className="flex flex-wrap gap-2">
                   {allow('retry') ? (
                     <Button
                       type="button"
                       variant="outline"
                       size="sm"
-                      disabled={busyAction !== null}
+                      disabled={busyAction !== null || selected.state?.status === 'PROCESSING'}
+                      title={selected.state?.status === 'PROCESSING' ? 'This document is already being processed' : undefined}
                       className={mobileActionBtnClass}
                       onClick={() =>
                         void runAction('process', async () => {
@@ -1308,124 +1495,908 @@ export default function DocumentIntelligencePage() {
                       Cancel
                     </Button>
                   ) : null}
+
+                      </div>
+{!governanceNeedsAttention ? governancePanel : null}
+
+
+                    </div>
+                  </details>
                 </div>
 
+                </div>
+
+                {governanceNeedsAttention ? (
+                  governance?.stage === 'ACTIVE' && !selected.state?.lifecycle?.legalHold ? (
+                    <details className="border-l-2 border-amber-400 bg-amber-50/60 px-3 py-1 text-xs text-amber-950">
+                      <summary className="cursor-pointer">
+                        {selected.state?.duplicateMatches?.length} possible duplicate {(selected.state?.duplicateMatches?.length ?? 0) === 1 ? 'document' : 'documents'}
+                        {selected.state?.duplicateMatches?.some((d) => d.otherInUse) ? ' · Another copy is already on a purchase order or goods receipt' : ''}
+                      </summary>
+                      <div className="mt-2">{governancePanel}</div>
+                    </details>
+                  ) : (
+                    <div className="docint-governance-alert">{governancePanel}</div>
+                  )
+                ) : null}
+
+                {selected.state?.failureReason ? (
+                  <Alert variant="destructive">
+                    <AlertDescription>{selected.state.failureReason}</AlertDescription>
+                  </Alert>
+                ) : null}
+
+                {docIntListRowProcessing(selected.state?.status) && selected.state?.extraction ? (
+                  <p className="text-xs text-blue-900" role="status">
+                    Reading this document again. The previous extraction remains visible until the new result is ready.
+                  </p>
+                ) : null}
+
+                {selected.lotScanPending ? (
+                  <Alert data-docint-lot-scan-pending>
+                    <AlertDescription>
+                      Reading batch and expiry details from the PDF pages. This can take a few
+                      minutes; the lines update here when it finishes.
+                    </AlertDescription>
+                  </Alert>
+                ) : null}
+
+                {selected.state?.reuseBlock &&
+                !selected.state.linkedBusiness?.purchaseOrderId &&
+                !selected.state.linkedBusiness?.goodsReceiptId ? (
+                  <Alert variant="destructive" data-docint-reuse-blocked>
+                    <AlertDescription>
+                      {docIntReuseBlockMessage(selected.state.reuseBlock)}
+                    </AlertDescription>
+                  </Alert>
+                ) : !selected.state?.duplicateMatches?.length &&
+                  (!!selected.state?.businessDuplicateHints?.length ||
+                    selected.state?.physicalDuplicateOfDocumentId) ? (
+                  <Alert>
+                    <AlertDescription>
+                      {selected.state.physicalDuplicateOfDocumentId
+                        ? 'Same file was uploaded before. '
+                        : null}
+                      {selected.state.businessDuplicateHints?.map((h) => h.note).join(' · ')}
+                    </AlertDescription>
+                  </Alert>
+                ) : null}
+
+                {selected.state?.linkedBusiness?.purchaseOrderId ||
+                selected.state?.linkedBusiness?.goodsReceiptId ? (
+                  <Alert>
+                    <AlertDescription className="space-y-1">
+                      {selected.state.linkedBusiness.purchaseOrderId ? (
+                        <div>
+                          Draft purchase order{' '}
+                          <Link
+                            className="font-semibold underline"
+                            to="/inventory/purchase-orders"
+                          >
+                            {selected.state.linkedBusiness.purchaseOrderNumber ??
+                              selected.state.linkedBusiness.purchaseOrderId}
+                          </Link>
+                        </div>
+                      ) : null}
+                      {selected.state.linkedBusiness.goodsReceiptId &&
+                      selected.state.status === 'COMMITTED' ? (
+                        <div data-docint-goods-received>
+                          Goods received on{' '}
+                          <Link
+                            className="font-semibold underline"
+                            to="/inventory/goods-receipts"
+                          >
+                            {selected.state.linkedBusiness.goodsReceiptNumber ??
+                              selected.state.linkedBusiness.goodsReceiptId}
+                          </Link>{' '}
+                          — this document is closed and cannot be used again.
+                        </div>
+                      ) : selected.state.linkedBusiness.goodsReceiptId ? (
+                        <div>
+                          Draft goods receipt{' '}
+                          <Link
+                            className="font-semibold underline"
+                            to="/inventory/goods-receipts"
+                          >
+                            {selected.state.linkedBusiness.goodsReceiptNumber ??
+                              selected.state.linkedBusiness.goodsReceiptId}
+                          </Link>{' '}
+                          — finalize on Goods Receipts when ready.
+                        </div>
+                      ) : null}
+                    </AlertDescription>
+                  </Alert>
+                ) : null}
+
+
+                <div className={cn('docint-workspace', previewOpen && 'docint-workspace-split')} ref={workspaceRef}>
                 <Tabs
-                  value={detailTab}
+                  value={detailTab === 'preview' ? 'data' : detailTab}
                   onValueChange={(v) => setDetailTab(v as typeof detailTab)}
-                  className="w-full"
+                  className="docint-review-content"
                 >
-                  <TabsList className="grid w-full grid-cols-3">
-                    <TabsTrigger value="preview">Original</TabsTrigger>
-                    <TabsTrigger value="data">Review</TabsTrigger>
-                    <TabsTrigger value="history">History</TabsTrigger>
-                  </TabsList>
 
-                  <TabsContent value="preview" className="mt-3 space-y-2">
-                    {previewLoading ? (
-                      <p className="text-sm text-stone-500">Loading preview…</p>
-                    ) : previewUrl &&
-                      (selected.document.mimeType.includes('pdf') ||
-                        selected.document.mimeType.startsWith('image/')) ? (
-                      selected.document.mimeType.includes('pdf') ? (
-                        (() => {
-                          const ext = highlight
-                            ? selected.state?.extraction?.lines?.find((l) => Number(l.sourceLineNumber) === highlight.lineNo)
-                            : null;
-                          const evidence = photoLineEvidence(ext);
-                          if (!highlight || !evidence) return null;
-                          const value = evidence.values.find((v) => v.field === highlight.field) ?? null;
-                          return (
-                            <PdfPageHighlight
-                              loadPage={loadPdfPage}
-                              page={evidence.page}
-                              alt={`${selected.document.originalName} page ${evidence.page}`}
-                              evidence={evidence}
-                              field={highlight.field}
-                              caption={`Line ${highlight.lineNo}${value ? ` · ${value.label}: ${value.field === 'description' ? 'read' : basisLabel(value)}${value.originalText ? ` (OCR text “${value.originalText}”)` : ''}` : ''}. Dashed red: handwriting crossing the line.`}
-                              onShowWholeDocument={() => setHighlight(null)}
-                            />
-                          );
-                        })() ?? (
-                        <iframe
-                          title="Document preview"
-                          src={previewUrl}
-                          className="w-full h-[28rem] rounded-md border border-stone-200 bg-stone-50"
-                        />
-                        )
+                  <TabsContent value="data" className="mt-0 space-y-2">
+                    <div className={cn('docint-document-summary', docIntListRowProcessing(selected.state?.status) && !selected.state?.extraction && 'hidden')}>
+                      <div className="min-w-0">
+                        <span className="text-stone-500">Supplier</span>
+                        <div className="truncate font-medium text-stone-900">
+                          {(() => {
+                            const id = matching?.supplier?.supplierId;
+                            return supplierRows.find((x) => x.id === id)?.name ||
+                              matching?.supplier?.candidates?.find((c) => c.supplierId === id)?.name ||
+                              String(selected.state?.extraction?.header?.supplierName || 'Supplier not selected');
+                          })()}
+                        </div>
+                      </div>
+                      <div>
+                        <span className="text-stone-500">Document #</span>
+                        <div className="font-medium text-stone-900">{money(selected.state?.extraction?.header?.externalDocumentNumber)}</div>
+                      </div>
+                      <div>
+                        <span className="text-stone-500">Date</span>
+                        <div className="font-medium text-stone-900">{money(selected.state?.extraction?.header?.originalDocumentDateText || selected.state?.extraction?.header?.documentDate)}</div>
+                      </div>
+                      <div>
+                        <span className="text-stone-500">Total</span>
+                        <div className="font-medium text-stone-900 tabular-nums">
+                          {selected.state?.extraction?.header?.currency ? String(selected.state.extraction.header.currency) + ' ' : ''}
+                          {money(selected.state?.extraction?.header?.total)}
+                        </div>
+                      </div>
+                      {allow('editSupplier') ? (
+                      <button
+                        type="button"
+                        className="ml-auto text-xs font-medium text-blue-700 hover:underline"
+                        aria-expanded={supplierOpen || !matching?.supplier?.supplierId}
+                        onClick={() => setSupplierOpen((v) => !v)}
+                      >
+                        {supplierOpen ? 'Hide supplier details' : matching?.supplier?.supplierId ? 'Change supplier' : 'Select supplier'}
+                      </button>
+                      ) : null}
+                    </div>
+                    {(supplierOpen || !matching?.supplier?.supplierId) &&
+                    !(docIntListRowProcessing(selected.state?.status) && !selected.state?.extraction) ? (
+                      <>
+                    {/* Supplier */}
+                    <section className="docint-supplier flex flex-wrap items-center gap-2 border-b border-stone-200 pb-2">
+                      <p className="text-xs text-stone-600">
+                        {(() => {
+                          const id = matching?.supplier?.supplierId;
+                          const name =
+                            supplierRows.find((s) => s.id === id)?.name ||
+                            matching?.supplier?.candidates?.find((c) => c.supplierId === id)?.name;
+                          if (name) return `Matched: ${name}`;
+                          if (matching?.supplier?.status === 'AMBIGUOUS') {
+                            return 'Multiple suppliers match. Choose the supplier this document belongs to.';
+                          }
+                          return 'Choose the supplier this document belongs to';
+                        })()}
+                      </p>
+                      {matching?.supplier?.reason ? (
+                        <p className="text-xs text-amber-800">{matching.supplier.reason}</p>
+                      ) : null}
+                      {!!matching?.supplier?.candidates?.length && (
+                        <ul className="space-y-1">
+                          {matching.supplier.candidates.map((c) => (
+                            <li
+                              key={c.supplierId || c.name}
+                              className="flex items-center justify-between gap-2 text-xs"
+                            >
+                              <span>
+                                {c.name}
+                                {c.matchedOn ? ` (${c.matchedOn.replace(/_/g, ' ').toLowerCase()})` : ''}
+                              </span>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={!isUuid(c.supplierId) || !allow('editSupplier')}
+                                onClick={() => {
+                                  if (!isUuid(c.supplierId)) {
+                                    toast.error('Choose a supplier from the list');
+                                    return;
+                                  }
+                                  assignSupplier(c.supplierId);
+                                }}
+                              >
+                                Select
+                              </Button>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      {allow('editSupplier') ? (
+                      <SupplierSelector
+                        value={isUuid(manualSupplierId) ? manualSupplierId : ''}
+                        onChange={assignSupplier}
+                        showLabel={false}
+                        required={false}
+                        disabled={busyAction !== null}
+                      />
                       ) : (
-                        (() => {
-                          const ext = highlight
-                            ? selected.state?.extraction?.lines?.find((l) => Number(l.sourceLineNumber) === highlight.lineNo)
-                            : null;
-                          const evidence = photoLineEvidence(ext);
-                          const value = evidence?.values.find((v) => v.field === highlight?.field) ?? null;
-                          return (
-                            <SourceHighlightImage
-                              src={previewUrl}
-                              alt={selected.document.originalName}
-                              evidence={evidence}
-                              field={highlight?.field ?? null}
-                              caption={
-                                highlight && evidence
-                                  ? `Line ${highlight.lineNo}${value ? ` · ${value.label}: ${value.field === 'description' ? 'read' : basisLabel(value)}${value.originalText ? ` (OCR text “${value.originalText}”)` : ''}` : ''}. Dashed red: handwriting crossing the line.`
-                                  : null
-                              }
-                            />
-                          );
-                        })()
-                      )
-                    ) : (
-                      <Card>
-                        <CardHeader className="py-3">
-                          <CardTitle className="text-sm">Extracted preview</CardTitle>
-                        </CardHeader>
-                        <CardContent>
-                          <pre className="text-xs overflow-auto max-h-80 bg-stone-50 rounded-md p-2 border border-stone-100">
-                            {JSON.stringify(
-                              {
-                                header: selected.state?.extraction?.header,
-                                lines: selected.state?.extraction?.lines?.slice(0, 30),
-                              },
-                              null,
-                              2,
-                            )}
-                          </pre>
-                        </CardContent>
-                      </Card>
-                    )}
-                  </TabsContent>
+                        <p className="text-xs text-stone-500">{workbench?.actions.editSupplier.reason}</p>
+                      )}
+                      {!matching?.supplier?.supplierId && allow('editSupplier') ? (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="text-xs font-medium text-amber-900">
+                            Supplier not found in your supplier records.
+                          </p>
+                          {canCreateSupplier ? (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => setShowAddSupplier(true)}
+                            >
+                              Add new supplier
+                            </Button>
+                          ) : (
+                            <p className="text-[11px] text-stone-500">
+                              You need supplier create permission to add one here.
+                            </p>
+                          )}
+                        </div>
+                      ) : null}
+                    </section>
 
-                  <TabsContent value="data" className="mt-3 space-y-3">
-                    {(() => {
-                      const all = selected.state ? docIntDisplayWarnings(selected.state as DocIntelligenceState) : [];
-                      if (!all.length) return null;
-                      // Prefer one concise summary; expand details only when needed.
-                      const summary =
-                        all.find((w) =>
-                          /^(Some fields need review\.|Extraction summary:|Photo table:)/i.test(w),
-                        ) ?? null;
-                      const blocking = all.filter(isDocIntReviewBlockingWarning);
-                      const uniqueBlocking = [...new Set(blocking)].filter(
-                        (w) => w !== summary,
-                      );
-                      if (!summary && !uniqueBlocking.length) return null;
-                      return (
-                        <Alert>
-                          <AlertDescription>
-                            {summary ? <p>{summary}</p> : null}
-                            {uniqueBlocking.length ? (
-                              <ul className="mt-1 list-disc space-y-0.5 pl-4" data-docint-review-warnings={uniqueBlocking.length}>
-                                {uniqueBlocking.map((w) => (
-                                  <li key={w}>{w}</li>
-                                ))}
+
+                      </>
+                    ) : null}
+
+
+                    {/* Lines */}
+                    <section className="min-w-0 space-y-2" aria-label="Invoice lines">
+                      <div className={cn('docint-line-toolbar', docIntListRowProcessing(selected.state?.status) && !productRows.length && 'hidden')}>
+                        <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Filter invoice lines">
+                          {([
+                            ['all', 'All lines', productRows.length],
+                            ['unmatched', 'Unmatched', unmatchedCount],
+                            ['review', 'Review required', reviewCount],
+                          ] as const).map(([key, label, count]) => (
+                            <button
+                              key={key}
+                              type="button"
+                              aria-pressed={lineFilter === key}
+                              data-docint-filter={key}
+                              className={cn('docint-filter', lineFilter === key && 'docint-filter-active')}
+                              onClick={() => setLineFilter(key)}
+                            >
+                              {label} <span className="tabular-nums">{count}</span>
+                            </button>
+                          ))}
+                        </div>
+                        <Input
+                          type="search"
+                          aria-label="Search invoice lines"
+                          placeholder="Search products, codes, batches…"
+                          value={lineSearch}
+                          onChange={(e) => setLineSearch(e.target.value)}
+                          className="h-8 min-w-[10rem] flex-1"
+                        />
+                        <div className="flex items-center gap-1">
+                          <Button type="button" size="sm" variant="outline" className="h-8 px-2" disabled={!attentionRows.length} onClick={() => goToAttention(-1)} aria-label="Previous item requiring attention">
+                            Previous issue
+                          </Button>
+                          <Button type="button" size="sm" variant="outline" className="h-8 px-2" disabled={!attentionRows.length} onClick={() => goToAttention(1)} aria-label="Next item requiring attention">
+                            Next issue
+                          </Button>
+                        </div>
+                      </div>
+                      {(() => {
+                        const totals = selected.state ? docIntTotalsMismatch(selected.state as DocIntelligenceState) : null;
+                        const other = selected.state
+                          ? [...new Set(docIntDisplayWarnings(selected.state as DocIntelligenceState))].filter(
+                              (w) => {
+                                if (!isDocIntReviewBlockingWarning(w) || w === totals || /^Lines? \d/.test(w)) return false;
+                                if (/^Page OCR did not find Batch\/Mfg\/Expiry labels/i.test(w)) {
+                                  return productRows.some((r) => !r.skipped && !r.historical &&
+                                    r.unresolved.some((f) => f.field === 'batch' || f.field === 'expiry'));
+                                }
+                                return true;
+                              },
+                            )
+                          : [];
+                        const hasIssues = reviewCount > 0 || Boolean(totals) || other.length > 0;
+                        return (
+                          <div className={cn('text-xs text-stone-600', hasIssues && 'border-l-2 border-amber-400 bg-amber-50/60 px-2 py-1', docIntListRowProcessing(selected.state?.status) && !productRows.length && 'hidden')}>
+                            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                              <p data-docint-completion>
+                                <strong className="font-semibold text-stone-900">{completeCount} of {productRows.length - skippedCount}</strong> lines ready
+                                {skippedCount ? ` · ${skippedCount} skipped` : ''}
+                                {visibleRows.length !== productRows.length ? ` · Showing ${visibleRows.length} of ${productRows.length}` : ''}
+                              </p>
+                              {hasIssues ? (
+                                <p className="text-amber-900" data-docint-review-summary data-docint-review-warnings={(totals ? 1 : 0) + other.length}>
+                                  {reviewCount > 0
+                                    ? 'Some fields require verification against the original document.'
+                                    : totals
+                                      ? 'The document totals do not match.'
+                                      : 'This document has details to review.'}{' '}
+                                  <button
+                                    type="button"
+                                    className="font-medium text-blue-700 underline"
+                                    aria-expanded={documentWarningsOpen}
+                                    onClick={() => {
+                                      const next = !documentWarningsOpen;
+                                      setDocumentWarningsOpen(next);
+                                      if (next) {
+                                        const first = productRows.find((r) => r.needsReview);
+                                        if (first) {
+                                          setLineFilter('review');
+                                          setLineSearch('');
+                                          openLine(first.line.sourceLineNumber, first.unresolved[0]?.field ?? null);
+                                        }
+                                      }
+                                    }}
+                                  >
+                                    {documentWarningsOpen ? 'Hide details' : 'Review details'}
+                                  </button>
+                                </p>
+                              ) : null}
+                            </div>
+                            {documentWarningsOpen && (totals || other.length) ? (
+                              <ul className="mt-1 list-disc pl-4 text-amber-950">
+                                {[...(totals ? [totals] : []), ...other].map((w, i) => <li key={i}>{w}</li>)}
                               </ul>
                             ) : null}
-                          </AlertDescription>
-                        </Alert>
-                      );
-                    })()}
+                          </div>
+                        );
+                      })()}
 
+                      {!productRows.length ? (
+                        <p className="py-4 text-sm text-stone-500" role="status" data-docint-empty-lines>
+                          {selected.state?.status === 'UPLOADED' || selected.state?.status === 'QUEUED'
+                            ? 'Waiting to process this document. Product lines will appear here automatically.'
+                            : selected.state?.status === 'PROCESSING'
+                              ? 'Reading this document. Product lines will appear here automatically.'
+                              : selected.state?.status === 'FAILED'
+                                ? 'Processing failed. Use Retry processing in Document options to try again.'
+                                : selected.state?.status === 'CANCELLED'
+                                  ? 'This document was cancelled before any product lines were extracted.'
+                                  : ((selected.state?.classification && selected.state.classification !== 'UNKNOWN'
+                            ? selected.state.classification
+                            : selected.state?.extraction?.header?.documentTypeHint) === 'OTHER'
+                            ? 'Not a supplier goods document — there are no product lines to receive.'
+                            : 'No line items extracted. Try a CSV/Excel file, or a PDF with embedded text.')}
+                        </p>
+                      ) : (
+                        <div className="docint-table-scroll">
+                          <table
+                            className="docint-lines"
+                            data-docint-lines
+                            onMouseDownCapture={(e) => {
+                              const target = e.target as HTMLElement;
+                              pressedLineTarget.current = e.button === 0 && target.closest('.docint-line')
+                                ? { target, x: e.clientX, y: e.clientY }
+                                : null;
+                            }}
+                            onClickCapture={(e) => {
+                              const pressed = pressedLineTarget.current;
+                              pressedLineTarget.current = null;
+                              const target = e.target as HTMLElement;
+                              // Closing a search dropdown can move the row between mouse down and mouse up.
+                              // The browser then sends the click to the common parent of both positions.
+                              if (pressed && e.detail !== 0 &&
+                                  (target.tagName === 'TBODY' || target === e.currentTarget) &&
+                                  pressed.target.isConnected &&
+                                  Math.abs(e.clientX - pressed.x) <= 5 &&
+                                  Math.abs(e.clientY - pressed.y) <= 5) {
+                                e.stopPropagation();
+                                pressed.target.dispatchEvent(new MouseEvent('click', {
+                                  bubbles: true,
+                                  cancelable: true,
+                                  detail: e.detail,
+                                  clientX: e.clientX,
+                                  clientY: e.clientY,
+                                }));
+                              }
+                            }}
+                          >
+                            <colgroup>
+                              <col className="docint-col-no" />
+                              <col className="docint-col-description" />
+                              <col className="docint-col-match" />
+                              <col className="docint-col-qty" />
+                              <col className="docint-col-uom" />
+                              <col className="docint-col-cost" />
+                              <col className="docint-col-amount" />
+                              <col className="docint-col-status" />
+                              <col className="docint-col-action" />
+                            </colgroup>
+                            <thead>
+                              <tr>
+                                <th scope="col">#</th>
+                                <th scope="col">Supplier description</th>
+                                <th scope="col">ERP product</th>
+                                <th scope="col" className="docint-num">Qty</th>
+                                <th scope="col">UoM</th>
+                                <th scope="col" className="docint-num">Unit cost</th>
+                                <th scope="col" className="docint-num">Amount</th>
+                                <th scope="col">Status</th>
+                                <th scope="col"><span className="sr-only">Actions</span></th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {!visibleRows.length ? (
+                                <tr><td colSpan={9} className="py-6 text-center text-stone-500">
+                                  No lines match this filter.{' '}
+                                  <button type="button" className="text-blue-700 underline" onClick={() => { setLineFilter('all'); setLineSearch(''); }}>Show all lines</button>
+                                </td></tr>
+                              ) : null}
+                              {productRows.map((row) => {
+                                const { line, ext } = row;
+                                const lineNo = line.sourceLineNumber;
+                                const expanded = expandedLine === lineNo;
+                                const visible = visibleRows.includes(row);
+                                const lineView = selected.state
+                                  ? docIntLinePresentation(selected.state as DocIntelligenceState, line)
+                                  : { productLocked: false, lotsLocked: false, statusLabel: line.status };
+                                const uncertain = !lineView.productLocked && !line.localProductId && line.status !== 'SKIPPED';
+                                const commercial = documentLineCommercialSnapshot(ext ?? {});
+                                const matchedCand = line.localProductId
+                                  ? line.candidates?.find((c) => c.productId === line.localProductId)
+                                  : null;
+                                const matchedConflicts = matchedCand && line.status !== 'MATCHED_MANUAL' && !row.skipped
+                                  ? [
+                                      ...productDescriptionConflicts(ext?.description, matchedCand.name),
+                                      ...(selected.state?.status !== 'COMMITTED' &&
+                                      (line.matchedOn === 'MAPPING' || line.matchedOn === 'SUPPLIER_CODE') &&
+                                      docIntCodeIsBatchNumber(ext) &&
+                                      productSuggestionScore(ext?.description, matchedCand.name) < 0.8 &&
+                                      !productDescriptionConflicts(ext?.description, matchedCand.name).length
+                                        ? ['product name; matched using a batch number']
+                                        : []),
+                                    ]
+                                  : [];
+                                const productSuggestions = reviewProductSuggestions<MatchCandidate>(
+                                  ext?.description,
+                                  matchedConflicts.length
+                                    ? { ...line, localProductId: null, candidates: [] }
+                                    : line,
+                                );
+                                const reliable = productSuggestions.candidates.filter((c) => isUuid(c.productId));
+                                const suggestion = productSuggestions.suggestion && isUuid(productSuggestions.suggestion.productId)
+                                  ? productSuggestions.suggestion
+                                  : undefined;
+                                const original = (selected.state as unknown as DocIntelligenceState | null)?.originalExtraction?.lines
+                                  ?.find((l) => Number(l.sourceLineNumber) === Number(lineNo));
+                                const supplierDescription = original?.description ?? ext?.description ?? '';
+                                const currentDescription = ext?.description ?? '';
+                                const appInvoiceLine = (ext?.raw as { layout?: string } | undefined)?.layout === 'app-invoice';
+                                const erpUom = appInvoiceLine && matchedCand
+                                  ? line.selectedPurchaseUomId
+                                    ? matchedCand.purchaseUomName || matchedCand.baseUomName || null
+                                    : !commercial.documentUom ||
+                                        (matchedCand.baseUomName && uomNamesCompatible(commercial.documentUom, matchedCand.baseUomName))
+                                      ? matchedCand.baseUomName || null
+                                      : matchedCand.purchaseUomName && uomNamesCompatible(commercial.documentUom, matchedCand.purchaseUomName)
+                                        ? matchedCand.purchaseUomName
+                                        : `Check unit (${commercial.documentUom})`
+                                  : matchedCand?.purchaseUomName || matchedCand?.baseUomName || null;
+                                const valueCell = (field: 'quantity' | 'unit' | 'unitPrice' | 'lineTotal', value: unknown) => {
+                                  const f = row.fields.find((x) => x.key === field);
+                                  return (
+                                    <button
+                                      type="button"
+                                      className={cn('docint-cell-value', f?.unresolved && !row.historical && 'docint-cell-unresolved')}
+                                      title={f?.basis === 'computed' ? 'Calculated from other values on this line' : 'Show on original document'}
+                                      data-docint-value={field}
+                                      data-docint-basis={f?.basis}
+                                    >
+                                      <span>{money(value)}</span>
+                                      {f?.basis === 'computed' ? <span className="docint-computed">Calculated</span> : null}
+                                    </button>
+                                  );
+                                };
+                                const lots = ext?.proposedLots ?? [];
+                                const lotSummary = lots
+                                  .map((l) => [
+                                    l.batchNumber ? `Batch ${l.batchNumber}` : null,
+                                    l.expiryDate || l.originalExpiryText ? `Exp. ${l.expiryDate || l.originalExpiryText}` : null,
+                                  ].filter(Boolean).join(' · '))
+                                  .filter(Boolean);
+                                const status = row.skipped
+                                  ? 'Skipped'
+                                  : row.historical
+                                    ? lineView.statusLabel === 'Closed' ? 'Closed' : 'Previously reviewed'
+                                    : row.unmatched
+                                      ? 'Unmatched'
+                                      : row.needsReview
+                                        ? 'Review'
+                                        : row.fields.length > 0 && row.fields.filter((f) => f.required || f.verified).length > 0 &&
+                                            row.fields.every((f) => f.verified || f.leftBlank)
+                                          ? 'Verified'
+                                          : 'Ready';
+                                const skip = () =>
+                                  void runAction(`skip-${lineNo}`, async () => {
+                                    const data = await documentIntelligenceApi.skipLine(selected.document.id, lineNo);
+                                    await applySelected(data);
+                                  });
+                                const toggle = (field: PhotoField | null = null) => {
+                                  setLotEditorLine(null);
+                                  if (expanded) {
+                                    setExpandedLine(null);
+                                  } else {
+                                    openLine(lineNo, field ?? row.unresolved[0]?.field ?? 'description');
+                                  }
+                                };
+                                const matchingOpen = !lineView.productLocked && expanded;
+                                const evidence = photoLineEvidence(ext);
+                                return (
+                                  <Fragment key={lineNo}>
+                                    <tr
+                                      id={`docint-line-${lineNo}`}
+                                      hidden={!visible}
+                                      data-docint-commercial-line={String(lineNo)}
+                                      className={cn('docint-line cursor-pointer', expanded && 'docint-line-selected', row.skipped && 'text-stone-500')}
+                                      onClick={(e) => {
+                                        const selection = window.getSelection();
+                                        if (e.detail !== 0 && selection && !selection.isCollapsed && selection.toString().trim() &&
+                                            e.currentTarget.contains(selection.anchorNode)) return;
+                                        const target = e.target as HTMLElement;
+                                        const fieldEl = target.closest<HTMLElement>('[data-docint-source-field], [data-docint-value]');
+                                        const field = (fieldEl?.dataset.docintSourceField || fieldEl?.dataset.docintValue || null) as PhotoField | null;
+                                        toggle(field);
+                                      }}
+                                    >
+                                      <td className="tabular-nums text-stone-500">{lineNo}</td>
+                                      <td>
+                                        <button
+                                          type="button"
+                                          className="docint-description"
+                                          title={currentDescription || undefined}
+                                          data-docint-source-field="description"
+                                          data-docint-supplier-description
+                                        >
+                                          {currentDescription || 'Description missing'}
+                                        </button>
+                                        {lotSummary.length ? (
+                                          <button type="button" className="docint-secondary docint-lot-summary" title={lotSummary.join('; ')} data-docint-source-field={lots.some((l) => l.batchNumber) ? 'batch' : 'expiry'}>
+                                            {lots.length > 1 ? `${lots.length} batches · ${lotSummary[0]}` : lotSummary[0]}
+                                          </button>
+                                        ) : null}
+                                      </td>
+                                      <td>
+                                        {line.localProductId ? (
+                                          <button
+                                            type="button"
+                                            className="docint-description"
+                                            title={[matchedCand?.name, matchedCand?.sku].filter(Boolean).join(' · ') || undefined}
+                                          >
+                                            {matchedCand?.name || 'Matched product'}
+                                            {matchedConflicts.length ? <span className="block text-xs text-red-700">Differs from invoice</span> : null}
+                                          </button>
+                                        ) : row.skipped ? (
+                                          <span className="text-stone-500">Skipped</span>
+                                        ) : productSuggestions.ambiguous ? (
+                                          <button type="button" className="docint-description text-left text-amber-800">
+                                            {reliable.length} possible matches
+                                          </button>
+                                        ) : suggestion ? (
+                                          <button
+                                            type="button"
+                                            className="docint-description text-left"
+                                            title={`Suggested: ${suggestion.name ?? ''}`}
+                                          >
+                                            <span className="block truncate">{suggestion.name}</span>
+                                            <span className="block text-xs text-amber-800">Suggested</span>
+                                          </button>
+                                        ) : (
+                                          <span className="text-amber-800">No match</span>
+                                        )}
+                                      </td>
+                                      <td className="docint-num">{valueCell('quantity', commercial.quantity)}</td>
+                                      <td>{valueCell('unit', commercial.documentUom)}</td>
+                                      <td className="docint-num">{valueCell('unitPrice', commercial.unitCost)}</td>
+                                      <td className="docint-num">{valueCell('lineTotal', commercial.lineTotal)}</td>
+                                      <td>
+                                        <span
+                                          className={cn('docint-status', row.attention ? 'docint-status-review' : row.skipped || row.historical ? 'docint-status-muted' : 'docint-status-ready')}
+                                          title={lineView.statusLabel}
+                                          data-docint-line-status
+                                        >
+                                          {status}
+                                        </span>
+                                      </td>
+                                      <td className="text-right">
+                                        <button
+                                          type="button"
+                                          className="text-xs font-medium text-blue-700 hover:underline"
+                                          aria-expanded={expanded}
+                                          aria-label={`${expanded ? 'Close' : row.unmatched ? 'Match' : row.needsReview ? 'Review' : 'Details'} line ${lineNo}`}
+                                        >
+                                          {expanded ? 'Close' : row.unmatched && !lineView.productLocked ? 'Match' : row.needsReview ? 'Review' : 'Details'}
+                                        </button>
+                                      </td>
+                                    </tr>
+                                    <tr hidden={!visible || !expanded} className="docint-expanded" data-docint-expanded={lineNo}>
+                                      <td colSpan={9}>
+                                        <div className="space-y-2 py-1 text-xs">
+                                          {expanded ? (
+                                            <>
+                                              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-stone-600">
+                                                <span>{lineView.statusLabel}</span>
+                                                {original && supplierDescription !== currentDescription && ext?.editedReviewFields?.includes('description') ? (
+                                                  <span>Original supplier description: {supplierDescription || '—'}</span>
+                                                ) : null}
+                                                {commercial.supplierProductCode && !docIntCodeIsBatchNumber(ext) ? <span>Supplier code: <strong className="font-medium text-stone-800">{commercial.supplierProductCode}</strong></span> : null}
+                                                {commercial.barcode ? <span>Barcode: {commercial.barcode}</span> : null}
+                                                {commercial.packSize ? <span>Pack: {commercial.packSize}</span> : null}
+                                                {matchedCand?.sku ? <span>ERP SKU: {matchedCand.sku}</span> : null}
+                                                {erpUom ? <span>ERP UoM: {erpUom}</span> : null}
+                                                {commercial.discount != null ? <span>Discount: {money(commercial.discount)}</span> : null}
+                                                {commercial.taxRate != null || commercial.taxAmount != null ? (
+                                                  <span>Tax: {[commercial.taxRate != null ? `${commercial.taxRate}%` : null, commercial.taxAmount != null ? money(commercial.taxAmount) : null].filter(Boolean).join(' · ')}</span>
+                                                ) : null}
+                                              </div>
+                                              {commercial.amountDiscrepancy ? (
+                                                <p className="font-medium text-amber-900">
+                                                  Quantity × unit cost{commercial.discount ? ' less discount' : ''} is {money(commercial.amountDiscrepancy.expectedLineTotal)},
+                                                  but the document amount is {money(commercial.amountDiscrepancy.documentLineTotal)}. Correct the value that is wrong.
+                                                </p>
+                                              ) : null}
+                                              {matchedConflicts.length ? (
+                                                <p className="font-medium text-red-700" data-docint-match-conflict={lineNo}>
+                                                  The matched product "{matchedCand?.name}" differs from the invoice description "{currentDescription}" ({matchedConflicts.join(', ')}).
+                                                </p>
+                                              ) : null}
+                                              {!lineView.productLocked ? (
+                                                <div className="flex flex-wrap items-center gap-2" data-docint-matching={lineNo}>
+                                                  {matchingOpen ? (
+                                                    <>
+                                                      {suggestion ? (
+                                                        <Button type="button" size="sm" variant="outline" className="h-8 max-w-full" disabled={busyAction !== null}
+                                                          onClick={() => { assignProduct(lineNo, suggestion.productId || ''); }}>
+                                                          <span className="truncate">Use {suggestion.name}</span>
+                                                        </Button>
+                                                      ) : null}
+                                                      <div className="min-w-[14rem] flex-1">
+                                                        <ProcurementProductSearch
+                                                          supplierId={
+                                                            isUuid(matching?.supplier?.supplierId)
+                                                              ? matching.supplier.supplierId
+                                                              : isUuid(manualSupplierId)
+                                                                ? manualSupplierId
+                                                                : undefined
+                                                          }
+                                                          placeholder="Search catalogue…"
+                                                          disabled={busyAction !== null}
+                                                          onProductSelect={(product) => {
+                                                            assignProduct(lineNo, product.id);
+                                                          }}
+                                                        />
+                                                      </div>
+                                                      {uncertain ? (
+                                                        canCreateProduct ? (
+                                                          <Button type="button" size="sm" variant="outline" className="h-8" onClick={() => setAddProductLine(lineNo)}>
+                                                            Add new product
+                                                          </Button>
+                                                        ) : (
+                                                          <span className="text-stone-500">You need inventory create permission to add a product here.</span>
+                                                        )
+                                                      ) : (
+                                                        <Button type="button" size="sm" variant="ghost" className="h-8" onClick={() => toggle()}>Close</Button>
+                                                      )}
+                                                    </>
+                                                  ) : null}
+                                                  <Button type="button" size="sm" variant="ghost" className="h-8" disabled={busyAction !== null} onClick={skip}>
+                                                    Skip
+                                                  </Button>
+                                                  {matchingOpen && reliable.filter((c) => c.productId !== suggestion?.productId).length ? (
+                                                    <div className="flex w-full flex-wrap items-center gap-1">
+                                                      <span className="text-stone-500">{productSuggestions.ambiguous ? 'Multiple catalogue products match. Choose the correct SKU:' : 'Other suggestions:'}</span>
+                                                      {reliable.filter((c) => c.productId !== suggestion?.productId).map((c) => (
+                                                        <Button key={c.productId} type="button" size="sm" variant="outline" className="h-7"
+                                                          disabled={busyAction !== null}
+                                                          onClick={() => { assignProduct(lineNo, c.productId || ''); }}>
+                                                          {c.name}{c.sku ? ` · ${c.sku}` : ''}
+                                                        </Button>
+                                                      ))}
+                                                    </div>
+                                                  ) : null}
+                                                  {matchingOpen && uncertain && !reliable.length ? (
+                                                    <p className="w-full text-stone-600">
+                                                      No precise catalogue match. Search the catalogue or add a new product.
+                                                    </p>
+                                                  ) : null}
+                                                  {line.status === 'UOM_INCOMPATIBLE' ? (
+                                                    <p className="w-full text-red-700">The document unit does not match the catalogue product unit. Correct the unit or choose another product.</p>
+                                                  ) : null}
+                                                </div>
+                                              ) : null}
+                                              {row.unresolved.length > 0 && !row.skipped && !row.historical ? (
+                                                <p className="font-medium text-amber-900">Some fields require verification against the original document.</p>
+                                              ) : null}
+                                              <DocIntFieldReviewList
+                                                fields={row.fields}
+                                                lineNo={lineNo}
+                                                isDisabled={(f) =>
+                                                  busyAction !== null ||
+                                                  row.skipped ||
+                                                  workbench?.phase === 'closed' ||
+                                                  (Boolean(selected.state?.reuseBlock) && !allow('correctFields')) ||
+                                                  (f.field === 'batch' || f.field === 'expiry' ? lineView.lotsLocked : !allow('correctFields'))
+                                                }
+                                                onShow={(field) => showSource(lineNo, field)}
+                                                onVerify={(f, decision) =>
+                                                  void runAction(`verify-${lineNo}-${f.key}`, async () => {
+                                                    const data = await documentIntelligenceApi.correct(
+                                                      selected.document.id,
+                                                      `lineNo.${lineNo}.fieldVerification`,
+                                                      { field: f.key, value: f.snapshot, decision },
+                                                      'field-checked-against-document',
+                                                    );
+                                                    await applySelected(data);
+                                                  })
+                                                }
+                                                onCorrect={async (field, value) => {
+                                                  let ok = false;
+                                                  await runAction(`correct-${lineNo}-${field}`, async () => {
+                                                    const data = await documentIntelligenceApi.correct(
+                                                      selected.document.id,
+                                                      `lineNo.${lineNo}.${field}`,
+                                                      value,
+                                                      'field-correction',
+                                                    );
+                                                    await applySelected(data);
+                                                    ok = true;
+                                                  });
+                                                  return ok;
+                                                }}
+                                                onEditLots={() => setLotEditorLine(lineNo)}
+                                              />
+                                            </>
+                                          ) : null}
+                            <LotReviewBlock
+                              active={expanded && visible}
+                              editRequested={lotEditorLine === lineNo}
+                              onEditChange={(open) => setLotEditorLine(open ? lineNo : null)}
+                              extractionLineIndex={
+                                selected.state?.extraction?.lines?.findIndex(
+                                  (l) => Number(l.sourceLineNumber) === line.sourceLineNumber,
+                                ) ?? -1
+                              }
+                              locked={lineView.lotsLocked}
+                              disabled={busyAction !== null || lineView.lotsLocked}
+                              supplierProductCode={
+                                (ext?.supplierProductCode as string | null | undefined) ?? null
+                              }
+                              lineQuantity={(ext?.quantity as number | null | undefined) ?? null}
+                              lineUom={(ext?.uom as string | null | undefined) ?? null}
+                              productTracksExpiry={Boolean(
+                                (line.localProductId
+                                  ? line.candidates.find((c) => c.productId === line.localProductId)
+                                  : null
+                                )?.trackExpiry,
+                              )}
+                              documentExpiryAuto={pickDocumentExpiryWhenProductTracksExpiry(
+                                (ext ?? {}) as Parameters<
+                                  typeof pickDocumentExpiryWhenProductTracksExpiry
+                                >[0],
+                                Boolean(
+                                  (line.localProductId
+                                    ? line.candidates.find((c) => c.productId === line.localProductId)
+                                    : null
+                                  )?.trackExpiry,
+                                ),
+                              )}
+                              lots={(ext?.proposedLots as ReviewLot[] | undefined) ?? []}
+                              onSaveLots={(next) =>
+                                void runAction(`lots-${line.sourceLineNumber}`, async () => {
+                                  const data = await documentIntelligenceApi.correct(
+                                    selected.document.id,
+                                    `lineNo.${line.sourceLineNumber}.proposedLots`,
+                                    next,
+                                    'lot-review',
+                                  );
+                                  await applySelected(data);
+                                  toast.success('Batch / expiry saved for review');
+                                })
+                              }
+                              onAttachPhoto={(file) =>
+                                void runAction(`label-${line.sourceLineNumber}`, async () => {
+                                  const data = await documentIntelligenceApi.attachLabelPhoto(
+                                    selected.document.id,
+                                    line.sourceLineNumber,
+                                    file,
+                                  );
+                                  await applySelected(data);
+                                  toast.success('Label photo attached — confirm batch/expiry');
+                                })
+                              }
+                            />
+                                          {expanded ? (
+                                            <details className="text-xs text-stone-600" data-docint-diagnostics={lineNo}>
+                                              <summary className="cursor-pointer select-none">Extraction evidence and history</summary>
+                                              <div className="mt-2 space-y-2">
+                                                {evidence ? (
+                                                  <div>
+                                                    <p>Read from page {evidence.page}</p>
+                                                    <ul className="list-disc pl-4">
+                                                      {evidence.values.map((v) => (
+                                                        <li key={v.field}>
+                                                          <button type="button" className="text-blue-700 underline" onClick={() => showSource(lineNo, v.field)}>{v.label}</button>
+                                                          {': '}{basisLabel(v)}
+                                                          {v.originalText ? ` · OCR text “${v.originalText}”` : ''}
+                                                        </li>
+                                                      ))}
+                                                    </ul>
+                                                    {[...evidence.reasons, ...evidence.notes].map((r, i) => <p key={i}>{r}</p>)}
+                                                  </div>
+                                                ) : null}
+                                                {line.reason ? <p>Product matching: {line.reason}</p> : null}
+                                                {row.fields.filter((f) => f.verification).map((f) => (
+                                                  <p key={f.key}>
+                                                    {f.label}: {f.verification!.decision === 'verified' ? 'verified' : 'left blank'} by {f.verification!.verifiedBy} at {f.verification!.verifiedAt}
+                                                  </p>
+                                                ))}
+                                                <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words bg-stone-100 p-2 text-xs">
+                                                  {JSON.stringify({
+                                                    original: original ?? null,
+                                                    current: ext ?? null,
+                                                    matching: line,
+                                                    corrections: (selected.state?.corrections ?? []).filter((c) => {
+                                                      const index = extractedLines.findIndex((l) => Number(l.sourceLineNumber) === Number(lineNo));
+                                                      return c.path.startsWith(`lineNo.${lineNo}.`) || c.path.startsWith(`lines.${index}.`) || c.path.startsWith(`lines[${index}]`);
+                                                    }),
+                                                  }, null, 2)}
+                                                </pre>
+                                              </div>
+                                            </details>
+                                          ) : null}
+                                        </div>
+                                      </td>
+                                    </tr>
+                                  </Fragment>
+                                );
+                              })}
+                            </tbody>
+                            <tfoot>
+                              <tr>
+                                <td colSpan={6} className="text-right font-medium">
+                                  {visibleRows.length === productRows.length ? 'Total of product lines' : 'Total of displayed lines'}
+                                  {(() => {
+                                    const missing = visibleRows.filter((r) => {
+                                      const amount = documentLineCommercialSnapshot(r.ext ?? {}).lineTotal;
+                                      return amount == null;
+                                    }).length;
+                                    return missing > 0 ? (
+                                      <span className="ml-2 font-normal text-amber-800" data-docint-total-incomplete>
+                                        Incomplete: {missing} {missing === 1 ? 'line has' : 'lines have'} no amount
+                                      </span>
+                                    ) : null;
+                                  })()}
+                                </td>
+                                <td className="docint-num font-semibold tabular-nums" data-docint-lines-total>
+                                  {money(Math.round(visibleRows.reduce((sum, r) => sum + (Number(r.ext?.lineTotal) || 0), 0) * 100) / 100)}
+                                </td>
+                                <td colSpan={2} />
+                              </tr>
+                            </tfoot>
+                          </table>
+                        </div>
+                      )}
+                      {summaryRows.length ? (
+                        <details className="text-xs text-stone-600">
+                          <summary className="cursor-pointer">{summaryRows.length} document summary {summaryRows.length === 1 ? 'row' : 'rows'}</summary>
+                          <ul className="mt-1 space-y-1">
+                            {summaryRows.map((r) => (
+                              <li key={r.line.sourceLineNumber} className="flex justify-between gap-2">
+                                <button type="button" className="text-left hover:underline" onClick={() => showSource(r.line.sourceLineNumber, 'lineTotal')}>
+                                  {r.ext?.description}
+                                </button>
+                                <span className="tabular-nums">{money(r.ext?.lineTotal)}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </details>
+                      ) : null}
+                    </section>
+
+                    <details className="border-t border-stone-200 pt-2">
+                      <summary className="cursor-pointer text-sm font-medium text-stone-700">Document details</summary>
+                      <div className="mt-2 space-y-2">
                     {allow('correctFields') ? (
                     <Button
                       type="button"
@@ -1517,456 +2488,6 @@ export default function DocumentIntelligencePage() {
                     </div>
                     ) : null}
 
-                    {/* Supplier */}
-                    <section className="space-y-2 rounded-md border border-stone-100 p-3">
-                      <h3 className="text-sm font-semibold text-stone-900">Supplier</h3>
-                      <p className="text-xs text-stone-600">
-                        {(() => {
-                          const id = matching?.supplier?.supplierId;
-                          const name =
-                            supplierRows.find((s) => s.id === id)?.name ||
-                            matching?.supplier?.candidates?.find((c) => c.supplierId === id)?.name;
-                          if (name) return `Matched: ${name}`;
-                          if (matching?.supplier?.status) {
-                            return `Status: ${matching.supplier.status.replace(/_/g, ' ').toLowerCase()}`;
-                          }
-                          return 'Choose the supplier this document belongs to';
-                        })()}
-                      </p>
-                      {matching?.supplier?.reason ? (
-                        <p className="text-xs text-amber-800">{matching.supplier.reason}</p>
-                      ) : null}
-                      {!!matching?.supplier?.candidates?.length && (
-                        <ul className="space-y-1">
-                          {matching.supplier.candidates.map((c) => (
-                            <li
-                              key={c.supplierId || c.name}
-                              className="flex items-center justify-between gap-2 text-xs"
-                            >
-                              <span>
-                                {c.name}
-                                {c.matchedOn ? ` (${c.matchedOn.replace(/_/g, ' ').toLowerCase()})` : ''}
-                              </span>
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                disabled={!isUuid(c.supplierId) || !allow('editSupplier')}
-                                onClick={() => {
-                                  if (!isUuid(c.supplierId)) {
-                                    toast.error('Choose a supplier from the list');
-                                    return;
-                                  }
-                                  assignSupplier(c.supplierId);
-                                }}
-                              >
-                                Select
-                              </Button>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                      {allow('editSupplier') ? (
-                      <SupplierSelector
-                        value={isUuid(manualSupplierId) ? manualSupplierId : ''}
-                        onChange={assignSupplier}
-                        showLabel={false}
-                        required={false}
-                        disabled={busyAction !== null}
-                      />
-                      ) : (
-                        <p className="text-xs text-stone-500">{workbench?.actions.editSupplier.reason}</p>
-                      )}
-                      {!matching?.supplier?.supplierId && allow('editSupplier') ? (
-                        <div className="space-y-1.5">
-                          <p className="text-xs font-medium text-amber-900">
-                            Supplier not found in your supplier records.
-                          </p>
-                          {canCreateSupplier ? (
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              onClick={() => setShowAddSupplier(true)}
-                            >
-                              Add new supplier
-                            </Button>
-                          ) : (
-                            <p className="text-[11px] text-stone-500">
-                              You need supplier create permission to add one here.
-                            </p>
-                          )}
-                        </div>
-                      ) : null}
-                    </section>
-
-                    {/* Lines */}
-                    <section className="space-y-2">
-                      <h3 className="text-sm font-semibold text-stone-900">Line matches</h3>
-                      {!lineMatches.length ? (
-                        <p className="text-xs text-stone-500">
-                          {(selected.state?.classification && selected.state.classification !== 'UNKNOWN'
-                            ? selected.state.classification
-                            : selected.state?.extraction?.header?.documentTypeHint) === 'OTHER'
-                            ? 'Not a supplier goods document — there are no product lines to receive.'
-                            : 'No line items extracted. Try a CSV/Excel file, or a PDF with embedded text.'}
-                        </p>
-                      ) : null}
-                      {lineMatches.map((line) => {
-                        const ext = selected.state?.extraction?.lines?.find(
-                          (l) => Number(l.sourceLineNumber) === line.sourceLineNumber,
-                        );
-                        const lineView = selected.state
-                          ? docIntLinePresentation(selected.state as DocIntelligenceState, line)
-                          : { productLocked: false, lotsLocked: false, statusLabel: line.status };
-                        const uncertain = !lineView.productLocked && !line.localProductId && line.status !== 'SKIPPED';
-                        return (
-                          <div
-                            key={line.sourceLineNumber}
-                            className={cn(
-                              'rounded-md border p-2.5 text-xs space-y-1.5',
-                              uncertain
-                                ? 'border-amber-200 bg-amber-50/50'
-                                : 'border-stone-100 bg-white',
-                            )}
-                          >
-                            <div className="flex justify-between gap-2">
-                              <span className="font-semibold text-stone-900">
-                                Line {line.sourceLineNumber}
-                                {ext?.description
-                                  ? ` · ${String(ext.description).slice(0, 60)}`
-                                  : ''}
-                              </span>
-                              <Badge
-                                variant="outline"
-                                className={
-                                  line.status.startsWith('MATCHED')
-                                    ? 'border-emerald-300 text-emerald-800'
-                                    : line.status === 'SKIPPED'
-                                      ? 'text-stone-500'
-                                      : 'border-amber-300 text-amber-900'
-                                }
-                              >
-                                {lineView.statusLabel}
-                              </Badge>
-                            </div>
-                            {uncertain ? (
-                              <p className="text-amber-800 font-medium">Needs your decision</p>
-                            ) : null}
-                            {line.reason ? <p className="text-stone-600">{line.reason}</p> : null}
-                            {line.uomCompatible === false ? (
-                              <p className="text-red-700">Unit of measure does not match — verify</p>
-                            ) : null}
-                            {(() => {
-                              const commercial = documentLineCommercialSnapshot(
-                                (ext ?? {}) as Parameters<typeof documentLineCommercialSnapshot>[0],
-                              );
-                              const matchedCand = line.localProductId
-                                ? line.candidates.find((c) => c.productId === line.localProductId)
-                                : null;
-                              const appInvoiceLine =
-                                (ext?.raw as { layout?: string } | undefined)?.layout === 'app-invoice';
-                              const erpUom = appInvoiceLine && matchedCand
-                                ? line.selectedPurchaseUomId
-                                  ? matchedCand.purchaseUomName || matchedCand.baseUomName || null
-                                  : !commercial.documentUom ||
-                                      (matchedCand.baseUomName &&
-                                        uomNamesCompatible(commercial.documentUom, matchedCand.baseUomName))
-                                    ? matchedCand.baseUomName || null
-                                    : matchedCand.purchaseUomName &&
-                                        uomNamesCompatible(commercial.documentUom, matchedCand.purchaseUomName)
-                                      ? matchedCand.purchaseUomName
-                                      : `Check unit (${commercial.documentUom})`
-                                : matchedCand?.purchaseUomName ||
-                                  matchedCand?.baseUomName ||
-                                  null;
-                              const money = (n: number | null | undefined) =>
-                                n == null || Number.isNaN(Number(n))
-                                  ? '—'
-                                  : Number(n).toLocaleString(undefined, {
-                                      minimumFractionDigits: 0,
-                                      maximumFractionDigits: 6,
-                                    });
-                              return (
-                                <div
-                                  className="rounded border border-stone-100 bg-stone-50/80 p-2 space-y-1"
-                                  data-docint-commercial-line={String(line.sourceLineNumber)}
-                                >
-                                  <p className="text-[11px] font-semibold text-stone-800">
-                                    Document values (source document — independent of catalogue match)
-                                  </p>
-                                  <dl className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-[11px] text-stone-700">
-                                    <dt className="text-stone-500">Product</dt>
-                                    <dd>
-                                      {commercial.description || '—'}
-                                      {commercial.packSize ? ` · ${commercial.packSize}` : ''}
-                                    </dd>
-                                    <dt className="text-stone-500">Match</dt>
-                                    <dd>
-                                      {matchedCand?.name ||
-                                        (line.status === 'SKIPPED'
-                                          ? 'Skipped'
-                                          : line.status.startsWith('MATCHED')
-                                            ? 'Matched'
-                                            : 'Missing / needs match')}
-                                    </dd>
-                                    {commercial.supplierProductCode ? (
-                                      <>
-                                        <dt className="text-stone-500">Supplier code</dt>
-                                        <dd>{commercial.supplierProductCode}</dd>
-                                      </>
-                                    ) : null}
-                                    {commercial.barcode ? (
-                                      <>
-                                        <dt className="text-stone-500">Barcode</dt>
-                                        <dd>{commercial.barcode}</dd>
-                                      </>
-                                    ) : null}
-                                    <dt className="text-stone-500">Qty</dt>
-                                    <dd>{commercial.quantity ?? '—'}</dd>
-                                    <dt className="text-stone-500">Document UoM</dt>
-                                    <dd>{commercial.documentUom || '—'}</dd>
-                                    <dt className="text-stone-500">ERP UoM</dt>
-                                    <dd>
-                                      {erpUom ||
-                                        (commercial.documentUom
-                                          ? 'Unresolved until matched / Add Product'
-                                          : '—')}
-                                    </dd>
-                                    <dt className="text-stone-500">Unit cost</dt>
-                                    <dd>{money(commercial.unitCost)}</dd>
-                                    <dt className="text-stone-500">Line total</dt>
-                                    <dd>{money(commercial.lineTotal)}</dd>
-                                    {commercial.discount != null ? (
-                                      <>
-                                        <dt className="text-stone-500">Discount</dt>
-                                        <dd>{money(commercial.discount)}</dd>
-                                      </>
-                                    ) : null}
-                                    {commercial.taxAmount != null || commercial.taxRate != null ? (
-                                      <>
-                                        <dt className="text-stone-500">Tax</dt>
-                                        <dd>
-                                          {commercial.taxRate != null
-                                            ? `${commercial.taxRate}%`
-                                            : ''}
-                                          {commercial.taxAmount != null
-                                            ? `${commercial.taxRate != null ? ' · ' : ''}${money(commercial.taxAmount)}`
-                                            : ''}
-                                        </dd>
-                                      </>
-                                    ) : null}
-                                  </dl>
-                                  {commercial.amountDiscrepancy ? (
-                                    <p className="text-[11px] text-amber-900 font-medium">
-                                      Amount discrepancy: qty × unit cost
-                                      {commercial.discount ? ' − discount' : ''} ={' '}
-                                      {money(commercial.amountDiscrepancy.expectedLineTotal)} but
-                                      document line total is{' '}
-                                      {money(commercial.amountDiscrepancy.documentLineTotal)}.
-                                      Document totals are preserved for review.
-                                    </p>
-                                  ) : null}
-                                  {!line.localProductId && commercial.unitCost != null ? (
-                                    <p className="text-[11px] text-stone-600">
-                                      {line.candidates?.length
-                                        ? 'Supplier unit cost is kept from the document.'
-                                        : 'Supplier unit cost is kept even though the product is not in your catalogue yet.'}
-                                    </p>
-                                  ) : null}
-                                </div>
-                              );
-                            })()}
-                            {(() => {
-                              const evidence = photoLineEvidence(ext);
-                              if (!evidence) return null;
-                              const lineNo = line.sourceLineNumber;
-                              return (
-                                <PhotoLineReview
-                                  lineNo={lineNo}
-                                  evidence={evidence}
-                                  source={selected.document.mimeType.includes('pdf') ? 'page' : 'photo'}
-                                  disabled={busyAction !== null || !allow('correctFields')}
-                                  onShow={(field) => {
-                                    setHighlight({ lineNo, field });
-                                    setDetailTab('preview');
-                                  }}
-                                  onConfirm={() =>
-                                    void runAction(`confirm-${lineNo}`, async () => {
-                                      const data = await documentIntelligenceApi.correct(
-                                        selected.document.id,
-                                        `lineNo.${lineNo}.reviewConfirmed`,
-                                        true,
-                                        'photo-values-checked',
-                                      );
-                                      await applySelected(data);
-                                      toast.success(
-                                        `Line ${lineNo} checked against ${selected.document.mimeType.includes('pdf') ? `page ${evidence.page}` : 'the photo'}`,
-                                      );
-                                    })
-                                  }
-                                />
-                              );
-                            })()}
-                            <LotReviewBlock
-                              extractionLineIndex={
-                                selected.state?.extraction?.lines?.findIndex(
-                                  (l) => Number(l.sourceLineNumber) === line.sourceLineNumber,
-                                ) ?? -1
-                              }
-                              locked={lineView.lotsLocked}
-                              disabled={busyAction !== null || lineView.lotsLocked}
-                              supplierProductCode={
-                                (ext?.supplierProductCode as string | null | undefined) ?? null
-                              }
-                              lineQuantity={(ext?.quantity as number | null | undefined) ?? null}
-                              lineUom={(ext?.uom as string | null | undefined) ?? null}
-                              productTracksExpiry={Boolean(
-                                (line.localProductId
-                                  ? line.candidates.find((c) => c.productId === line.localProductId)
-                                  : null
-                                )?.trackExpiry,
-                              )}
-                              documentExpiryAuto={pickDocumentExpiryWhenProductTracksExpiry(
-                                (ext ?? {}) as Parameters<
-                                  typeof pickDocumentExpiryWhenProductTracksExpiry
-                                >[0],
-                                Boolean(
-                                  (line.localProductId
-                                    ? line.candidates.find((c) => c.productId === line.localProductId)
-                                    : null
-                                  )?.trackExpiry,
-                                ),
-                              )}
-                              lots={(ext?.proposedLots as ReviewLot[] | undefined) ?? []}
-                              onSaveLots={(next) =>
-                                void runAction(`lots-${line.sourceLineNumber}`, async () => {
-                                  const data = await documentIntelligenceApi.correct(
-                                    selected.document.id,
-                                    `lineNo.${line.sourceLineNumber}.proposedLots`,
-                                    next,
-                                    'lot-review',
-                                  );
-                                  await applySelected(data);
-                                  toast.success('Batch / expiry saved for review');
-                                })
-                              }
-                              onAttachPhoto={(file) =>
-                                void runAction(`label-${line.sourceLineNumber}`, async () => {
-                                  const data = await documentIntelligenceApi.attachLabelPhoto(
-                                    selected.document.id,
-                                    line.sourceLineNumber,
-                                    file,
-                                  );
-                                  await applySelected(data);
-                                  toast.success('Label photo attached — confirm batch/expiry');
-                                })
-                              }
-                            />
-                            {!!line.candidates?.length && !lineView.productLocked && (editingLine === line.sourceLineNumber || uncertain) && (
-                              <ul className="space-y-1">
-                                {line.candidates.map((c) => (
-                                  <li
-                                    key={c.productId}
-                                    className="flex justify-between gap-2 items-center"
-                                  >
-                                    <span>
-                                      {c.name} · {c.sku}
-                                      {c.score != null
-                                        ? ` · ${Math.round(c.score * 100)}%`
-                                        : ''}
-                                    </span>
-                                    <Button
-                                      type="button"
-                                      size="sm"
-                                      variant="outline"
-                                      disabled={!isUuid(c.productId) || busyAction !== null}
-                                      onClick={() => {
-                                        setEditingLine(null);
-                                        assignProduct(line.sourceLineNumber, c.productId || '');
-                                      }}
-                                    >
-                                      Select
-                                    </Button>
-                                  </li>
-                                ))}
-                              </ul>
-                            )}
-                            <div className="pt-1 space-y-2">
-                              {lineView.productLocked ? null : editingLine === line.sourceLineNumber || uncertain ? (
-                                <>
-                              <ProcurementProductSearch
-                                supplierId={
-                                  isUuid(matching?.supplier?.supplierId)
-                                    ? matching.supplier.supplierId
-                                    : isUuid(manualSupplierId)
-                                      ? manualSupplierId
-                                      : undefined
-                                }
-                                placeholder="Search products to match this line…"
-                                disabled={busyAction !== null}
-                                onProductSelect={(product) => {
-                                  setEditingLine(null);
-                                  assignProduct(line.sourceLineNumber, product.id);
-                                }}
-                              />
-                              {uncertain ? (
-                                <div className="space-y-1">
-                                  <p className="text-xs font-medium text-amber-900">
-                                    {line.candidates?.length
-                                      ? 'Select the matching catalogue product above, or search for another product.'
-                                      : 'Product not found in your catalogue.'}
-                                  </p>
-                                  {canCreateProduct ? (
-                                    <Button
-                                      type="button"
-                                      size="sm"
-                                      variant="outline"
-                                      onClick={() => setAddProductLine(line.sourceLineNumber)}
-                                    >
-                                      Add new product
-                                    </Button>
-                                  ) : (
-                                    <p className="text-[11px] text-stone-500">
-                                      You need inventory create permission to add a product here.
-                                    </p>
-                                  )}
-                                </div>
-                              ) : null}
-                                </>
-                              ) : line.localProductId ? (
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  variant="ghost"
-                                  onClick={() => setEditingLine(line.sourceLineNumber)}
-                                >
-                                  Change product
-                                </Button>
-                              ) : null}
-                              {!lineView.productLocked ? (
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="ghost"
-                                onClick={() =>
-                                  void runAction(`skip-${line.sourceLineNumber}`, async () => {
-                                    const data = await documentIntelligenceApi.skipLine(
-                                      selected.document.id,
-                                      line.sourceLineNumber,
-                                    );
-                                    await applySelected(data);
-                                  })
-                                }
-                              >
-                                Skip
-                              </Button>
-                              ) : null}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </section>
 
                     {/* Header snapshot */}
                     <Card>
@@ -2079,6 +2600,22 @@ export default function DocumentIntelligencePage() {
                         </dl>
                       </CardContent>
                     </Card>
+
+                        <details className="text-xs text-stone-600" data-docint-document-diagnostics>
+                          <summary className="cursor-pointer">Document extraction diagnostics</summary>
+                          <div className="mt-2 space-y-1">
+                            <p>Extraction source: {selected.state?.extraction?.providerId ?? '—'}</p>
+                            <p>Pages: {selected.state?.extraction?.pageCount ?? 1}</p>
+                            <ul className="list-disc pl-4">
+                              {[...new Set(
+                                selected.state ? docIntDisplayWarnings(selected.state as DocIntelligenceState) : [],
+                              )].map((w, i) => <li key={i}>{w}</li>)}
+                            </ul>
+                          </div>
+                        </details>
+                      </div>
+                    </details>
+
                   </TabsContent>
 
                   <TabsContent value="history" className="mt-3 space-y-3">
@@ -2133,7 +2670,9 @@ export default function DocumentIntelligencePage() {
                             >
                               <p className="font-medium text-stone-900">{c.path}</p>
                               <p className="text-stone-600">
-                                {String(c.previousValue)} → {String(c.newValue)}
+                                {[c.previousValue, c.newValue]
+                                  .map((v) => (v !== null && typeof v === 'object' ? JSON.stringify(v) : String(v)))
+                                  .join(' → ')}
                               </p>
                               <p className="text-stone-400 mt-0.5">
                                 {c.correctedAt}
@@ -2146,6 +2685,52 @@ export default function DocumentIntelligencePage() {
                     </div>
                   </TabsContent>
                 </Tabs>
+                  {previewOpen ? (
+                    <>
+                      <div
+                        className="docint-splitter"
+                        role="separator"
+                        aria-label="Resize document preview"
+                        aria-orientation="vertical"
+                        aria-valuemin={22}
+                        aria-valuemax={60}
+                        aria-valuenow={Math.round(previewWidth)}
+                        tabIndex={0}
+                        onPointerDown={(e) => {
+                          e.currentTarget.setPointerCapture(e.pointerId);
+                          e.preventDefault();
+                        }}
+                        onPointerMove={(e) => {
+                          if (!e.currentTarget.hasPointerCapture(e.pointerId) || !workspaceRef.current) return;
+                          const rect = workspaceRef.current.getBoundingClientRect();
+                          setPreviewWidth(clampPreview(((rect.right - e.clientX) / rect.width) * 100));
+                        }}
+                        onPointerUp={(e) => {
+                          if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'ArrowLeft') { e.preventDefault(); setPreviewWidth((w) => clampPreview(w + 2)); }
+                          if (e.key === 'ArrowRight') { e.preventDefault(); setPreviewWidth((w) => clampPreview(w - 2)); }
+                        }}
+                      />
+                      <div className="docint-preview" style={{ flexBasis: `${previewWidth}%` }}>
+                        <DocIntDocumentViewer
+                          key={selected.document.id}
+                          documentId={selected.document.id}
+                          name={selected.document.originalName}
+                          mimeType={selected.document.mimeType}
+                          previewUrl={previewUrl}
+                          previewLoading={previewLoading}
+                          pageCount={selected.state?.extraction?.pageCount ?? 1}
+                          lines={extractedLines}
+                          originalLines={(selected.state as unknown as DocIntelligenceState | null)?.originalExtraction?.lines}
+                          selection={highlight}
+                          onClose={() => setPreviewOpen(false)}
+                        />
+                      </div>
+                    </>
+                  ) : null}
+                </div>
               </>
             )}
           </div>
@@ -2219,7 +2804,13 @@ function LotReviewBlock({
   documentExpiryAuto,
   onSaveLots,
   onAttachPhoto,
+  active = true,
+  editRequested,
+  onEditChange,
 }: {
+  active?: boolean;
+  editRequested?: boolean;
+  onEditChange?: (open: boolean) => void;
   extractionLineIndex: number;
   lots: ReviewLot[];
   disabled: boolean;
@@ -2233,7 +2824,6 @@ function LotReviewBlock({
   onSaveLots: (next: ReviewLot[]) => void;
   onAttachPhoto: (file: File) => void;
 }) {
-  if (locked) return null;
   const [manualEntry, setManualEntry] = useState(false);
   const [draft, setDraft] = useState<ReviewLot[]>(lots);
   const lastAutoSaved = useRef<string | null>(null);
@@ -2260,12 +2850,12 @@ function LotReviewBlock({
   // Persist document-sourced expiry so draft GR receives it without a manual Save — only when
   // it differs from what the server already holds, and at most once per proposal.
   useEffect(() => {
-    if (disabled || manualEntry || !review.autoSaveLots) return;
+    if (locked || disabled || manualEntry || !review.autoSaveLots) return;
     const key = JSON.stringify(review.autoSaveLots);
     if (lastAutoSaved.current === key) return;
     lastAutoSaved.current = key;
     onSaveLots(review.autoSaveLots);
-  }, [review, disabled, manualEntry, onSaveLots]);
+  }, [review, disabled, locked, manualEntry, onSaveLots]);
 
   const draftHasDocumentExpiry = review.draft.some(
     (l) =>
@@ -2275,7 +2865,7 @@ function LotReviewBlock({
   const expiryResolved = Boolean(documentExpiryAuto) || draftHasDocumentExpiry;
   const vis = docIntLotReviewVisibility(draft, {
     // Do not open empty manual fields when the document already supplied values.
-    userRequestedManualEntry: manualEntry || Boolean(productTracksExpiry && !expiryResolved),
+    userRequestedManualEntry: manualEntry || Boolean(productTracksExpiry && !expiryResolved) || Boolean(editRequested && !draft.some((l) => detectedLotSignals(l).detected)),
   });
   const showAutoExpiry = Boolean(productTracksExpiry && expiryResolved);
   const lotsWithSignal = draft.filter((l) => detectedLotSignals(l).detected);
@@ -2288,6 +2878,70 @@ function LotReviewBlock({
         ? draft
         : [{ batchNumber: '', expiryDate: documentExpiryAuto || '', quantity: null }]
       : [];
+
+  const requiredMissing = requireExpiryEntry;
+  const unbalanced = Boolean(qtyAllocation && !qtyAllocation.balanced);
+  const editorOpen = editRequested === undefined ? true : editRequested || requiredMissing || unbalanced;
+  const fileInput = (
+    <input
+      ref={fileRef}
+      type="file"
+      accept="image/*"
+      className="hidden"
+      onChange={(e) => {
+        const f = e.target.files?.[0];
+        if (f) onAttachPhoto(f);
+        e.target.value = '';
+      }}
+    />
+  );
+
+  if (locked) {
+    if (!active) return null;
+    const savedLots = (lots ?? []).filter((l) => detectedLotSignals(l).detected);
+    if (!savedLots.length) return null;
+    return (
+      <div className="text-xs text-stone-700" data-docint-lot-review="1">
+        {savedLots.map((l, i) => (
+          <p key={i}>
+            {[
+              l.batchNumber ? `Batch ${l.batchNumber}` : null,
+              l.expiryDate || l.originalExpiryText ? `Expiry ${l.expiryDate || l.originalExpiryText}` : null,
+              savedLots.length > 1 && l.quantity != null ? `Quantity ${l.quantity}` : null,
+            ].filter(Boolean).join(' · ')}
+          </p>
+        ))}
+      </div>
+    );
+  }
+  if (!active) return null;
+  if (!editorOpen) {
+    const detected = draft.filter((l) => detectedLotSignals(l).detected);
+    return (
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          className="h-8"
+          disabled={disabled}
+          onClick={() => {
+            onEditChange?.(true);
+            if (!detected.length) {
+              setManualEntry(true);
+              setDraft([{ batchNumber: '', expiryDate: '', quantity: null }]);
+            }
+          }}
+        >
+          {detected.length ? 'Edit batch and expiry' : 'Add batch or expiry'}
+        </Button>
+        <Button type="button" size="sm" variant="ghost" className="h-8" disabled={disabled} onClick={() => fileRef.current?.click()}>
+          Attach label photo
+        </Button>
+        {fileInput}
+      </div>
+    );
+  }
 
   if (!vis.showDetectedLots && !vis.showManualEntry && !showAutoExpiry && !requireExpiryEntry) {
     return (
@@ -2331,7 +2985,7 @@ function LotReviewBlock({
   return (
     <div className="rounded border border-stone-100 bg-stone-50/80 p-2 space-y-1.5" data-docint-lot-review="1">
       <p className="text-[11px] font-semibold text-stone-800">
-        Batch / expiry from document (proposed — not received)
+        Batch and expiry
       </p>
       {productTracksExpiry && expiryResolved ? (
         <p className="text-[11px] text-emerald-800" data-docint-expiry-auto="1">
@@ -2358,10 +3012,10 @@ function LotReviewBlock({
       {rows.map((lot, i) => {
         const sig = detectedLotSignals(lot);
         const batchValue = String(lot.batchNumber ?? '');
-        const showBatch = Boolean(batchValue) || vis.showManualEntry || sig.unreadable;
-        const showExpiry = true;
+        const showBatch = Boolean(batchValue) || Boolean(editRequested) || vis.showManualEntry || sig.unreadable;
+        const showExpiry = Boolean(lot.expiryDate || lot.originalExpiryText || editRequested || productTracksExpiry || vis.showManualEntry || sig.unreadable);
         const showMfg = vis.showManualEntry || sig.hasMfg;
-        const showQty = vis.showManualEntry || vis.showQtyPerBatch || lot.quantity != null || requireExpiryEntry;
+        const showQty = rows.length > 1 || vis.showQtyPerBatch;
         // Decided from the saved lot: a field the operator is typing in stays editable until Save.
         const saved = review.draft[i];
         const expiryFromDocument = Boolean(
@@ -2370,9 +3024,11 @@ function LotReviewBlock({
             Boolean(saved?.originalExpiryText && saved?.expiryDate),
         );
         const expiryValue = String(
-          (productTracksExpiry && documentExpiryAuto) || expiryFromDocument
-            ? documentExpiryAuto || lot.expiryDate || lot.originalExpiryText || ''
-            : lot.expiryDate ?? lot.originalExpiryText ?? '',
+          editRequested
+            ? lot.expiryDate ?? lot.originalExpiryText ?? ''
+            : (productTracksExpiry && documentExpiryAuto) || expiryFromDocument
+              ? documentExpiryAuto || lot.expiryDate || lot.originalExpiryText || ''
+              : lot.expiryDate ?? lot.originalExpiryText ?? '',
         );
         const expiryMissing = requireExpiryEntry && !expiryFromDocument && !expiryValue.trim();
         return (
@@ -2380,24 +3036,21 @@ function LotReviewBlock({
             {showBatch ? (
               <Input
                 value={batchValue}
-                disabled={disabled || Boolean(batchValue && !manualEntry)}
-                readOnly={Boolean(batchValue && !manualEntry)}
+                disabled={disabled}
+                readOnly={false}
                 placeholder="Batch / lot from document"
                 aria-label={`Batch ${i + 1}`}
                 title={batchValue && !manualEntry ? 'From document' : undefined}
                 onChange={(e) => {
-                  if (batchValue && !manualEntry) return;
                   const next = [...rows];
                   next[i] = { ...next[i], batchNumber: e.target.value };
                   setDraft(next);
                 }}
               />
-            ) : (
-              <p className="text-[11px] text-stone-500 self-center">Batch: not on document</p>
-            )}
+            ) : null}
             {showExpiry ? (
               <div className="space-y-0.5">
-                {expiryFromDocument ? (
+                {expiryFromDocument && !editRequested ? (
                   <p
                     className="rounded border border-emerald-200 bg-emerald-50 px-2 py-1.5 text-sm text-emerald-900"
                     data-docint-expiry-input={String(i)}
@@ -2476,12 +3129,7 @@ function LotReviewBlock({
               />
             ) : null}
             {sig.uncertain || (lot.flags ?? []).filter(lotFlagShownInline).length ? (
-              <p className="col-span-2 text-[10px] text-amber-800">
-                {(lot.flags ?? []).filter(lotFlagShownInline).join(' · ')}
-                {lot.sourcePage != null ? ` · page ${lot.sourcePage}` : ''}
-              </p>
-            ) : lot.sourcePage != null ? (
-              <p className="col-span-2 text-[10px] text-stone-500">Page {lot.sourcePage}</p>
+              <p className="col-span-2 text-xs text-amber-800">Check this batch against the original document or product label.</p>
             ) : null}
           </div>
         );
@@ -2502,6 +3150,20 @@ function LotReviewBlock({
         <Button type="button" size="sm" disabled={disabled} onClick={() => onSaveLots(draft.length ? draft : rows)}>
           Save
         </Button>
+        {onEditChange && !requiredMissing && !unbalanced ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              setDraft(review.draft);
+              setManualEntry(false);
+              onEditChange(false);
+            }}
+          >
+            Close
+          </Button>
+        ) : null}
         {!expiryResolved ? (
           <Button
             type="button"

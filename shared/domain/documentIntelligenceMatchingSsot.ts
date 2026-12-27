@@ -97,6 +97,8 @@ export interface DocLineMatchResult {
   reason: string | null;
   uomCompatible: boolean | null;
   selectedPurchaseUomId?: string | null;
+  /** Current catalogue suggestions for review; computed on read without changing saved matches. */
+  suggestions?: Array<DocCatalogueCandidate & { matchedOn: DocMatchOn }>;
 }
 
 export interface DocSupplierMatchInput {

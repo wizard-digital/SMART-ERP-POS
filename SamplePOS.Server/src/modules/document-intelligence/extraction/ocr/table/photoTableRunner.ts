@@ -11,6 +11,7 @@ import path, { extname } from 'path';
 import { fileURLToPath } from 'url';
 import { Worker } from 'worker_threads';
 import { PHOTO_TABLE_VERSION, type PhotoTableOutcome } from './photoTable.js';
+import { checkExtractionCancelled, ExtractionCancelledError, hasExtractionContext } from '../../extractionContext.js';
 
 // Dense, degraded scans can take over two minutes per page; timing out drops the page to the text parser.
 const JOB_TIMEOUT_MS = Number(process.env.DOCINT_PHOTO_TABLE_TIMEOUT_MS) || 600_000;
@@ -153,6 +154,45 @@ function runJob(buffer: Buffer): Promise<PhotoTableOutcome> {
   });
 }
 
+/** Stop a cancelled photo's worker so the next document does not wait for an unused result. */
+async function runCancellableJob(buffer: Buffer): Promise<PhotoTableOutcome> {
+  if (!hasExtractionContext()) return runJob(buffer);
+  await checkExtractionCancelled();
+  let finished = false;
+  let cancelled = false;
+  let stopping: Promise<void> | null = null;
+  const job = runJob(buffer);
+  const active = worker;
+  void job.then(() => { finished = true; }, () => { finished = true; });
+  let timer: NodeJS.Timeout | undefined;
+  let checking = false;
+  timer = setInterval(() => {
+    if (finished || checking || cancelled) return;
+    checking = true;
+    void checkExtractionCancelled()
+      .catch(async (err) => {
+        if (!(err instanceof ExtractionCancelledError) || finished) return;
+        cancelled = true;
+        if (active && worker === active) {
+          stopping = stopWorker();
+          settleAll('photo table extraction cancelled');
+          await stopping;
+        }
+      })
+      .finally(() => { checking = false; });
+  }, 1000);
+  timer.unref();
+  try {
+    const out = await job;
+    if (stopping) await stopping;
+    if (cancelled) throw new ExtractionCancelledError();
+    await checkExtractionCancelled();
+    return out;
+  } finally {
+    clearInterval(timer);
+  }
+}
+
 export function runPhotoTable(buffer: Buffer): Promise<PhotoTableOutcome> {
   const key = `${PHOTO_TABLE_VERSION}:${createHash('sha256').update(buffer).digest('hex')}`;
   const hit = cache.get(key);
@@ -166,9 +206,10 @@ export function runPhotoTable(buffer: Buffer): Promise<PhotoTableOutcome> {
     while (cache.size > CACHE_SIZE) cache.delete(cache.keys().next().value!);
   };
   const run = queue.then(async () => {
+    await checkExtractionCancelled();
     const stored = await diskGet(key);
     if (stored) return { out: stored, fromDisk: true };
-    return { out: await runJob(buffer), fromDisk: false };
+    return { out: await runCancellableJob(buffer), fromDisk: false };
   });
   queue = run.catch(() => undefined);
   return run.then(async ({ out, fromDisk }) => {

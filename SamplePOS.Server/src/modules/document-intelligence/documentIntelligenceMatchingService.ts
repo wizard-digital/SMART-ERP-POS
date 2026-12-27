@@ -19,6 +19,12 @@ import type {
 import { applyDocIntelligenceStatus } from '../../../../shared/domain/documentIntelligenceSsot.js';
 import { filterProductLines } from '../../../../shared/domain/documentIntelligenceSummarySsot.js';
 import { docIntCatalogueLookup } from './docIntCatalogueLookup.js';
+import {
+  docIntCodeIsBatchNumber,
+  productDescriptionConflicts,
+  productSuggestionScore,
+  rankProductSuggestions,
+} from '../../../../shared/domain/documentIntelligenceProductSuggestions.js';
 import { supplierProductMappingRepository } from './supplierProductMappingRepository.js';
 
 async function loadSupplierCandidates(
@@ -105,6 +111,7 @@ async function matchOneLine(
   pool: Pool,
   line: DocIntelligenceExtractedLine,
   supplierId: string | null,
+  catalogue: () => Promise<DocCatalogueCandidate[]>,
 ): Promise<DocLineMatchResult> {
   let mappingProduct: DocCatalogueCandidate | null = null;
   if (supplierId && line.supplierProductCode?.trim()) {
@@ -153,16 +160,29 @@ async function matchOneLine(
 
   let descriptionCandidates: DocCatalogueCandidate[] = [];
   if (line.description?.trim()) {
-    const raw = await docIntCatalogueLookup.descriptionCandidates(pool, line.description, 15);
-    descriptionCandidates = raw
-      .map((c) => ({
-        ...c,
-        score: descriptionSimilarityScore(line.description, c.name, line.brand, line.packSize),
-      }))
-      .filter((c) => (c.score ?? 0) >= 0.35)
-      .sort((a, b) => (b.score ?? 0) - (a.score ?? 0))
-      .slice(0, 8);
+    descriptionCandidates = rankProductSuggestions(line.description, await catalogue());
   }
+
+  // An identifier or saved mapping must not silently select a different strength,
+  // dosage form, size, or variant. Require the reviewer to choose the product.
+  const conflicting: DocCatalogueCandidate[] = [];
+  const consistent = (products: DocCatalogueCandidate[], reportConflict = true) => products.filter((p) => {
+    if (line.description?.trim() && productDescriptionConflicts(line.description, p.name).length) {
+      if (reportConflict) conflicting.push(p);
+      return false;
+    }
+    return true;
+  });
+  // A batch number identifies a delivery, not a product. Use it only when the product name agrees.
+  // Different products may share a batch label, so an unrelated batch mapping is not a product-code conflict.
+  const codeIsBatch = docIntCodeIsBatchNumber(line);
+  const batchSafe = (p: DocCatalogueCandidate) =>
+    !codeIsBatch || (Boolean(line.description?.trim()) && productSuggestionScore(line.description, p.name) >= 0.8);
+  const mapped = mappingProduct ? (consistent([mappingProduct], !codeIsBatch)[0] ?? null) : null;
+  const safeMapping = mapped && batchSafe(mapped) ? mapped : null;
+  const safeBarcodes = consistent(barcodeMatches);
+  const safeSkus = consistent(skuMatches);
+  const safeSupplierCodes = consistent(supplierCodeMatches, !codeIsBatch).filter(batchSafe);
 
   const result = matchDocIntelligenceLine({
     sourceLineNumber: line.sourceLineNumber,
@@ -173,12 +193,21 @@ async function matchOneLine(
     brand: line.brand,
     packSize: line.packSize,
     uom: line.uom,
-    mappingProduct,
-    barcodeMatches,
-    skuMatches,
-    supplierCodeMatches,
+    mappingProduct: safeMapping,
+    barcodeMatches: safeBarcodes,
+    skuMatches: safeSkus,
+    supplierCodeMatches: safeSupplierCodes,
     descriptionCandidates,
   });
+
+  if (conflicting.length && !result.localProductId) {
+    return {
+      ...result,
+      status: descriptionCandidates.length ? 'AMBIGUOUS' : 'UNRESOLVED',
+      candidates: descriptionCandidates.map((c) => ({ ...c, matchedOn: 'DESCRIPTION' as const })),
+      reason: `The product code refers to "${conflicting[0]!.name}", which differs from the invoice description. Select the correct product.`,
+    };
+  }
 
   // ERP invoices print the full product name even when the code column is truncated.
   // Only a unique, complete name match is selected automatically; similar names remain candidates.
@@ -276,9 +305,11 @@ export async function runDocumentMatching(
 
   const supplierId = supplier.supplierId;
   const lineResults: DocLineMatchResult[] = [];
+  let cataloguePromise: Promise<DocCatalogueCandidate[]> | undefined;
+  const catalogue = () => cataloguePromise ??= docIntCatalogueLookup.activeCatalogue(pool);
   // Defence-in-depth: never match financial-summary chrome as catalogue products.
   for (const line of filterProductLines(lines)) {
-    lineResults.push(await matchOneLine(pool, line, supplierId));
+    lineResults.push(await matchOneLine(pool, line, supplierId, catalogue));
   }
 
   // Header-only docs (PDF text): still produce supplier match with empty lines.

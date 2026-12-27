@@ -407,7 +407,23 @@ export function extractPaymentStatus(text: string): string | null {
   return null;
 }
 
+/** Tally prints a letterhead date beside the company name; it is not part of the supplier. */
+export function docIntSupplierNameWithoutDate(name: string): string {
+  const date =
+    '(?:\\d{1,2}[-/. ](?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)[-/., ]+\\d{2,4}|\\d{1,2}[-/.]\\d{1,2}[-/.]\\d{2,4}|\\d{4}-\\d{2}-\\d{2})';
+  const trailing = new RegExp(
+    `^(.*\\b(?:limited|ltd\\.?|llc|plc|inc\\.?|company|gmbh|sarl))\\s+(?:(?:dated|date)\\s*:?\\s*)?${date}\\s*$`,
+    'i',
+  );
+  return name.match(trailing)?.[1]?.trim() || name;
+}
+
 export function extractSupplierName(text: string): string | null {
+  const name = extractSupplierNameRaw(text);
+  return name == null ? null : docIntSupplierNameWithoutDate(name);
+}
+
+function extractSupplierNameRaw(text: string): string | null {
   const labeled = text.match(/(?:from|supplier|vendor|sold\s*by|billed\s*by)\s*[:]\s*([^\n\r]{3,80})/i);
   if (labeled?.[1] && !isFormLabel(labeled[1]) && !/invoice/i.test(labeled[1])) return labeled[1].trim();
 

@@ -216,6 +216,25 @@ export function finalizeRow(reads: RowReads, choices: RowChoice[], chosen: RowCh
     }
     if (b === 'derived') reasons.push(`${f} unreadable; ${chosen.values[f]} computed from the other two`);
   }
+  // Do not turn a zero-confidence money reading into another monetary value
+  // when the other money cell has no reading to support it. Keep the OCR evidence.
+  for (const [target, source] of [['amount', 'rate'], ['rate', 'amount']] as const) {
+    if (chosen.basis[target] !== 'derived' || reads[target].length > 0) continue;
+    const supporting = reads[source].filter((r) => close(r.value, chosen.values[source]));
+    if (supporting.length > 0 && supporting.every((r) => r.confidence <= 0)) {
+      row[target] = { value: null, basis: 'unreadable', reads: sortedReads(reads[target]) };
+      row[source] = { value: null, basis: 'unreadable', reads: sortedReads(reads[source]) };
+      for (let i = reasons.length - 1; i >= 0; i--) {
+        if (reasons[i]!.startsWith(`${target} unreadable;`)) reasons.splice(i, 1);
+      }
+      return {
+        ...row,
+        status: 'review',
+        confidence: 0,
+        reasons: [...reasons, 'rate and amount unreadable; enter them from the original document', ...extraReasons],
+      };
+    }
+  }
   const allRead = FIELDS.every((f) => chosen.basis[f] === 'read');
   const runnerUp = choices.find((c) => c !== chosen && !FIELDS.every((f) => close(c.values[f], chosen.values[f])));
   const ambiguous = !!runnerUp && chosen.score - runnerUp.score < 0.15 && !extraReasons.length;

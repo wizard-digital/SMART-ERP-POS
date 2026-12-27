@@ -4,6 +4,7 @@
  * share geometry. Lines keep their page and continue the numbering of the page before.
  */
 import { rasterizePdfPages } from '../../pdfPageRaster.js';
+import { checkExtractionCancelled } from '../../extractionContext.js';
 import type { DocIntelligenceExtractedLine } from '../../../../../../../shared/domain/documentIntelligenceSsot.js';
 import { photoTableToExtraction } from './photoTableLines.js';
 import { runPhotoTable } from './photoTableRunner.js';
@@ -45,6 +46,7 @@ export async function extractImagePdfTable(
   const warnings: string[] = [];
   let total: number | null = null;
   for (const r of rasters) {
+    await checkExtractionCancelled();
     const outcome = await run(r.png);
     const headerText = outcome.ok ? (outcome.table?.headerText ?? '') : '';
     const pageText = outcome.ok ? (outcome.table?.pageText ?? '') : '';

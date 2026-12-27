@@ -55,36 +55,112 @@ export async function rasterizePdfPages(
     standardFontDataUrl: STANDARD_FONT_DATA_URL,
   }).promise;
 
-  const scale = opts?.scale ?? 2;
-  const maxPages = opts?.maxPages ?? 40;
-  const want = opts?.pageNumbers?.length
-    ? opts.pageNumbers.filter((n) => n >= 1 && n <= doc.numPages)
-    : Array.from({ length: Math.min(doc.numPages, maxPages) }, (_, i) => i + 1);
+  try {
+    const scale = opts?.scale ?? 2;
+    const maxPages = opts?.maxPages ?? 40;
+    const want = opts?.pageNumbers?.length
+      ? opts.pageNumbers.filter((n) => n >= 1 && n <= doc.numPages)
+      : Array.from({ length: Math.min(doc.numPages, maxPages) }, (_, i) => i + 1);
 
-  const out: PdfPageRaster[] = [];
-  for (const pageNumber of want) {
-    const page = await doc.getPage(pageNumber);
-    const viewport = page.getViewport({ scale });
-    const width = Math.ceil(viewport.width);
-    const height = Math.ceil(viewport.height);
-    const canvas = createCanvas(width, height);
-    const ctx = canvas.getContext('2d');
-    await page.render({
-      canvasContext: ctx,
-      viewport,
-    }).promise;
-    out.push({
-      pageNumber,
-      // encode() runs off the main thread; toBuffer() would hold every request for the whole encode.
-      png: await canvas.encode('png'),
-      width,
-      height,
-    });
-    // pdf.js continues rendering through microtasks only; without a macrotask
-    // yield a multi-page PDF blocks every HTTP request until all pages finish.
-    await new Promise<void>((resolve) => setImmediate(resolve));
+    const out: PdfPageRaster[] = [];
+    for (const pageNumber of want) {
+      const page = await doc.getPage(pageNumber);
+      const viewport = page.getViewport({ scale });
+      const width = Math.ceil(viewport.width);
+      const height = Math.ceil(viewport.height);
+      const canvas = createCanvas(width, height);
+      const ctx = canvas.getContext('2d');
+      await page.render({
+        canvasContext: ctx,
+        viewport,
+      }).promise;
+      out.push({
+        pageNumber,
+        // encode() runs off the main thread; toBuffer() would hold every request for the whole encode.
+        png: await canvas.encode('png'),
+        width,
+        height,
+      });
+      (page as unknown as { cleanup?: () => void }).cleanup?.();
+      // pdf.js continues rendering through microtasks only; without a macrotask
+      // yield a multi-page PDF blocks every HTTP request until all pages finish.
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+    return out;
+  } finally {
+    await (doc as unknown as { destroy?: () => Promise<void> }).destroy?.();
   }
-  return out;
+}
+
+export interface PdfTextPosition {
+  text: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** Embedded text positions in the same pixel space as the rendered page, for preview highlights. */
+export async function readPdfPageTextPositions(
+  pdfBuffer: Buffer,
+  pageNumber: number,
+  scale: number,
+): Promise<{ page: number; pageCount: number; width: number; height: number; items: PdfTextPosition[] } | null> {
+  const pdfjs = await loadPdfjs();
+  const doc = await pdfjs.getDocument({
+    data: new Uint8Array(pdfBuffer),
+    useSystemFonts: false,
+    standardFontDataUrl: STANDARD_FONT_DATA_URL,
+  }).promise;
+  try {
+    if (pageNumber < 1 || pageNumber > doc.numPages) return null;
+    const page = await doc.getPage(pageNumber);
+    const viewport = page.getViewport({ scale }) as {
+      width: number;
+      height: number;
+      convertToViewportPoint: (x: number, y: number) => number[];
+    };
+    const content = await (
+      page as unknown as {
+        getTextContent: () => Promise<{
+          items: Array<{ str?: string; width?: number; height?: number; transform?: number[] }>;
+        }>;
+      }
+    ).getTextContent();
+    const items: PdfTextPosition[] = [];
+    for (const item of content.items) {
+      if (!item.str?.trim() || !item.transform) continue;
+      const [a, b, c, d, e, f] = item.transform as [number, number, number, number, number, number];
+      const len = Math.hypot(a, b) || 1;
+      const hlen = Math.hypot(c, d) || 1;
+      const w = item.width ?? 0;
+      const h = item.height || hlen;
+      const dx = (a / len) * w;
+      const dy = (b / len) * w;
+      const hx = (c / hlen) * h;
+      const hy = (d / hlen) * h;
+      const pts = [
+        viewport.convertToViewportPoint(e, f),
+        viewport.convertToViewportPoint(e + dx, f + dy),
+        viewport.convertToViewportPoint(e + hx, f + hy),
+        viewport.convertToViewportPoint(e + dx + hx, f + dy + hy),
+      ];
+      const xs = pts.map((p) => p[0]!);
+      const ys = pts.map((p) => p[1]!);
+      const x = Math.min(...xs);
+      const y = Math.min(...ys);
+      items.push({ text: item.str, x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y });
+    }
+    return {
+      page: pageNumber,
+      pageCount: doc.numPages,
+      width: Math.ceil(viewport.width),
+      height: Math.ceil(viewport.height),
+      items,
+    };
+  } finally {
+    await (doc as unknown as { destroy?: () => Promise<void> }).destroy?.();
+  }
 }
 
 export async function pdfPageCount(pdfBuffer: Buffer): Promise<number> {
@@ -92,7 +168,11 @@ export async function pdfPageCount(pdfBuffer: Buffer): Promise<number> {
   const doc = await pdfjs.getDocument({
     data: new Uint8Array(pdfBuffer),
   }).promise;
-  return doc.numPages;
+  try {
+    return doc.numPages;
+  } finally {
+    await (doc as unknown as { destroy?: () => Promise<void> }).destroy?.();
+  }
 }
 
 /** True when @napi-rs/canvas + pdfjs can load (used to skip hybrid OCR gracefully). */

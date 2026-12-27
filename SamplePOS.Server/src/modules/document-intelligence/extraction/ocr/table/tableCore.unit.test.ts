@@ -85,6 +85,20 @@ describe('rowResolution', () => {
     expect(row.status).toBe('confirmed');
   });
 
+  it('does not calculate an amount from a zero-confidence price with no supporting amount', () => {
+    const rate = { value: 33000007, text: '33.000.007', confidence: 0, source: 'cell-enhanced' };
+    const row = resolveRow({ qty: [read(1, 14)], rate: [rate], amount: [] });
+    expect(row.status).toBe('review');
+    expect(row.qty.value).toBe(1);
+    expect(row.rate.value).toBeNull();
+    expect(row.amount.value).toBeNull();
+    expect(row.rate.reads).toEqual([rate]);
+
+    const supported = resolveRow({ qty: [read(2, 90)], rate: [read(3500, 41)], amount: [] });
+    expect(supported.amount).toMatchObject({ value: 7000, basis: 'derived' });
+    expect(supported.status).toBe('review');
+  });
+
   it('derives an unreadable qty but sends the row to review', () => {
     const row = resolveRow({ qty: [], rate: [read(4600)], amount: [read(46000)] });
     expect(row.qty).toMatchObject({ value: 10, basis: 'derived' });

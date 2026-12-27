@@ -208,7 +208,7 @@ function rotateCardinal(cv: CV, src: CV, deg: 0 | 90 | 180 | 270): CV {
 }
 
 /** Up to eight of the widest text lines of `gray` turned by `deg`, stacked on white. Null if too few. */
-function lineStrip(cv: CV, gray: CV, deg: 0 | 90 | 180 | 270, textH: number): CV | null {
+function lineStrip(cv: CV, gray: CV, deg: 0 | 90 | 180 | 270, textH: number, minWidth = 8): CV | null {
   const rotated = rotateCardinal(cv, gray, deg);
   const ink = inkMask(cv, rotated);
   const k = Math.max(5, Math.round(textH * 1.2));
@@ -222,7 +222,7 @@ function lineStrip(cv: CV, gray: CV, deg: 0 | 90 | 180 | 270, textH: number): CV
     const rects: Array<{ x: number; y: number; width: number; height: number }> = [];
     for (let i = 0; i < contours.size(); i++) {
       const r = cv.boundingRect(contours.get(i));
-      if (r.height < textH * 0.6 || r.height > textH * 2.5 || r.width < textH * 8) continue;
+      if (r.height < textH * 0.6 || r.height > textH * 2.5 || r.width < textH * minWidth) continue;
       rects.push(r);
     }
     if (rects.length < 3) return null;
@@ -287,10 +287,11 @@ async function detectOrientation(
       return { deg: candidates[0]!, detail: `text lines ${axis} (h=${h}, v=${v}); upright not checked` };
     }
     const s = Math.min(3, Math.max(1, TARGET_TEXT_HEIGHT / Math.max(6, textH)));
-    const scoreMat = async (mat: CV) => {
+    const scoreMat = async (mat: CV, maxSide = Infinity) => {
       const scaled = new cv.Mat();
       try {
-        cv.resize(mat, scaled, new cv.Size(0, 0), s, s, cv.INTER_CUBIC);
+        const factor = Math.min(s, Math.max(1, maxSide / Math.max(mat.cols, mat.rows)));
+        cv.resize(mat, scaled, new cv.Size(0, 0), factor, factor, cv.INTER_CUBIC);
         return await scorer(await grayMatToPng(cv, scaled));
       } finally {
         scaled.delete();
@@ -300,28 +301,48 @@ async function detectOrientation(
     // (the whole page, both ways) only when stage 1 is weak or close.
     let scores: number[] = [];
     let stage = 'text-line strip';
-    const strip = lineStrip(cv, small, candidates[0]!, textH);
-    if (strip) {
+    const pair = async (a: Promise<number>, b: Promise<number>): Promise<number[]> => {
+      const results = await Promise.allSettled([a, b]);
+      return results.map((r) => {
+        if (r.status === 'rejected') throw r.reason;
+        return r.value;
+      });
+    };
+    const decisive = (v: number[]) => v.length === 2 && Math.max(...v) >= 150 && Math.max(...v) >= 3 * Math.min(...v);
+    const readStrip = async (strip: CV): Promise<number[]> => {
       const flipped = new cv.Mat();
       try {
         cv.rotate(strip, flipped, cv.ROTATE_180);
-        scores = [await scoreMat(strip), await scoreMat(flipped)];
+        return await pair(scoreMat(strip), scoreMat(flipped));
       } finally {
         strip.delete();
         flipped.delete();
       }
+    };
+    const strip = lineStrip(cv, small, candidates[0]!, textH);
+    const hadStrip = strip !== null;
+    if (strip) scores = await readStrip(strip);
+    if (!hadStrip) {
+      // Short description cells can still give a small, decisive orientation sample.
+      const short = lineStrip(cv, small, candidates[0]!, textH, 3);
+      if (short) {
+        scores = await readStrip(short);
+        stage = 'short text-line strip';
+      }
     }
-    const decisive = (v: number[]) => v.length === 2 && Math.max(...v) >= 150 && Math.max(...v) >= 3 * Math.min(...v);
     if (!decisive(scores)) {
-      stage = strip ? `whole page; strip ${scores.join(' vs ')} was weak or close` : 'whole page; too few text lines for a strip';
-      scores = [];
-      for (const deg of candidates) {
-        const rotated = rotateCardinal(cv, small, deg);
-        try {
-          scores.push(await scoreMat(rotated));
-        } finally {
-          rotated.delete();
+      stage = hadStrip || scores.length
+        ? `whole page; strip ${scores.join(' vs ')} was weak or close`
+        : 'whole page; too few text lines for a strip';
+      const rotated = candidates.map((deg) => rotateCardinal(cv, small, deg));
+      try {
+        // Orientation needs only enough resolution to read words; the full page is read later.
+        scores = await pair(scoreMat(rotated[0]!, 2200), scoreMat(rotated[1]!, 2200));
+        if (!decisive(scores) && s * Math.max(small.cols, small.rows) > 2200) {
+          scores = await pair(scoreMat(rotated[0]!), scoreMat(rotated[1]!));
         }
+      } finally {
+        for (const mat of rotated) mat.delete();
       }
     }
     const best = scores[1]! > scores[0]! ? 1 : 0;

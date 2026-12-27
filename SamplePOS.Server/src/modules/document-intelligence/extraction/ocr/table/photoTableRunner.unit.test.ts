@@ -20,7 +20,7 @@ class FakeWorker extends EventEmitter {
       setImmediate(() => this.emit('exit', 1));
       return;
     }
-    setImmediate(() => this.emit('message', { id: msg.id, out: { ok: true, version: 'photo-table-5', marker: mode } }));
+    setImmediate(() => this.emit('message', { id: msg.id, out: { ok: true, version: 'photo-table-8', marker: mode } }));
   }
   terminate() {
     this.terminated = true;
@@ -35,6 +35,7 @@ class FakeWorker extends EventEmitter {
 
 jest.unstable_mockModule('worker_threads', () => ({ Worker: FakeWorker }));
 const { runPhotoTable, shutdownPhotoTableWorker } = await import('./photoTableRunner.js');
+const { withExtractionContext, ExtractionCancelledError } = await import('../../extractionContext.js');
 
 afterEach(() => {
   shutdownPhotoTableWorker();
@@ -64,6 +65,29 @@ describe('photo table worker', () => {
     await new Promise((r) => setImmediate(r));
     old.emit('exit', 1);
     expect(await next).toMatchObject({ ok: true, marker: 'next' });
+  });
+
+  it('cancelling a photo stops its worker and lets the next document start', async () => {
+    let cancelled = false;
+    const first = withExtractionContext(async () => cancelled, () => runPhotoTable(Buffer.from('hang')));
+    const rejected = expect(first).rejects.toBeInstanceOf(ExtractionCancelledError);
+    const second = runPhotoTable(Buffer.from('next document'));
+    await new Promise((r) => setImmediate(r));
+    cancelled = true;
+    await rejected;
+    expect(await second).toMatchObject({ ok: true, marker: 'next document' });
+    expect(FakeWorker.all).toHaveLength(2);
+    expect(FakeWorker.all[0]!.terminated).toBe(true);
+    expect(FakeWorker.all[1]!.terminated).toBe(false);
+  });
+
+  it('a cancelled photo waiting in the queue never starts', async () => {
+    const first = runPhotoTable(Buffer.from('first document'));
+    const second = withExtractionContext(async () => true, () => runPhotoTable(Buffer.from('cancelled document')));
+    await expect(second).rejects.toBeInstanceOf(ExtractionCancelledError);
+    expect(await first).toMatchObject({ ok: true, marker: 'first document' });
+    expect(FakeWorker.all).toHaveLength(1);
+    expect(FakeWorker.all[0]!.terminated).toBe(false);
   });
 
   it('reports a crash of the active worker and recovers on the following page', async () => {

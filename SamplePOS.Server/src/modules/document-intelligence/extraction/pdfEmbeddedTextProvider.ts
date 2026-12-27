@@ -1,4 +1,5 @@
 import { createRequire } from 'module';
+import { checkExtractionCancelled, ExtractionCancelledError } from './extractionContext.js';
 import {
   docIntLineAmountReconciles,
   type DocIntelligenceExtractionResult,
@@ -36,7 +37,7 @@ function pdfHasImages(buffer: Buffer): boolean {
 }
 
 const PROVIDER_ID = 'pdf-embedded-text';
-const PROVIDER_VERSION = '1.7.0';
+const PROVIDER_VERSION = '1.8.2';
 
 /**
  * Split pdf-parse text by form-feed page breaks when present; otherwise one block.
@@ -170,6 +171,7 @@ export const pdfEmbeddedTextProvider: DocumentExtractionProvider = {
           );
         }
       } catch (err) {
+        if (err instanceof ExtractionCancelledError) throw err;
         warnings.push(`Image-only PDF table pass failed (${err instanceof Error ? err.message : String(err)}); lines come from page text.`);
       }
     }
@@ -178,6 +180,7 @@ export const pdfEmbeddedTextProvider: DocumentExtractionProvider = {
       text = table.pages.map((p) => `${p.headerText}\n${p.pageText}`).join('\f');
       pageOcrText = text;
     }
+    await checkExtractionCancelled();
     if (!text) {
       // Image-only / WhatsApp / scanned PDFs: tesseract.js cannot read raw PDF bytes.
       // Rasterize pages → OCR PNGs (same engine as hybrid lot OCR).
@@ -324,7 +327,17 @@ export const pdfEmbeddedTextProvider: DocumentExtractionProvider = {
     let lotEnrichment = buildLotEnrichmentMeta('SKIPPED_COMPLETE', 0);
     if (table) {
       lotEnrichment = buildLotEnrichmentMeta('SKIPPED_COMPLETE', table.pages.length);
-    } else if (text && isAppInvoiceLines(fields.lines) && !pdfHasImages(input.buffer)) {
+    } else if (
+      text &&
+      isAppInvoiceLines(fields.lines) &&
+      (!pdfHasImages(input.buffer) ||
+        // A company logo does not add lot data to this ERP's generated invoice template.
+        (pdfInfo?.Title === `INVOICE ${fields.externalDocumentNumber}` &&
+          typeof pdfInfo?.Producer === 'string' &&
+          /PDFKit/i.test(pdfInfo.Producer) &&
+          !/\b(?:batch|lot|mfg|expir\w*|exp)\b/i.test(text) &&
+          (parseAppInvoice(text)?.warnings.length ?? 1) === 0))
+    ) {
       // This generated invoice is entirely text and its table has no lot columns.
       lotEnrichment = buildLotEnrichmentMeta('SKIPPED_COMPLETE', 0);
       for (const line of fields.lines) {

@@ -199,6 +199,23 @@ export function ocrDescriptionScore(a: string, b: string): number {
   return Math.round((hit / Math.max(ta.length, tb.length)) * 90);
 }
 
+/** Short sizes and shades (A2 / A3, 15-40 / 45-80) distinguish products with the same name. */
+function shortVariantsConflict(a: string, b: string): boolean {
+  const tokens = (s: string) =>
+    normalizeDesc(s)
+      .split(' ')
+      .filter((w) => w.length > 0 && w.length <= 2 && /\d/.test(w))
+      .map(ocrFold);
+  const da = tokens(a);
+  const db = tokens(b);
+  const [few, many] = da.length <= db.length ? [da, db] : [db, da];
+  return few.some((t) => !many.includes(t));
+}
+
+function lotDescriptionsConflict(a: string, b: string): boolean {
+  return strengthsConflict(a, b) || shortVariantsConflict(a, b);
+}
+
 /** Minimum description evidence before an OCR row's lots attach to a text-layer row. */
 const OCR_PAIR_MIN_DESC = 45;
 
@@ -213,7 +230,29 @@ export function associateOcrLotsToProductLines(
   asOf = new Date().toISOString().slice(0, 10),
 ): DocIntelligenceExtractedLine[] {
   const usedOcr = new Set<number>();
-  const out = embeddedLines.map((line) => {
+  // Reserve exact product descriptions before fuzzy rows can take them.
+  const exactPairs = new Map<number, number>();
+  for (const sameNumberOnly of [true, false]) {
+    embeddedLines.forEach((line, li) => {
+      if (exactPairs.has(li)) return;
+      const d = normalizeDesc(line.description || '');
+      if (!d) return;
+      const idx = ocrLines.findIndex(
+        (o, i) =>
+          !usedOcr.has(i) &&
+          normalizeDesc(o.description || '') === d &&
+          (!sameNumberOnly ||
+            (line.sourceLineNumber != null && line.sourceLineNumber === o.sourceLineNumber)),
+      );
+      if (idx >= 0) {
+        exactPairs.set(li, idx);
+        usedOcr.add(idx);
+      }
+    });
+  }
+  const out = embeddedLines.map((line, lineIndex) => {
+    const exact = exactPairs.get(lineIndex);
+    if (exact !== undefined) return mergeLotOntoLine(line, ocrLines[exact]!, asOf);
     let bestIdx = -1;
     let bestScore = 0;
     const lineBatch = (line.proposedLots ?? [])
@@ -224,7 +263,7 @@ export function associateOcrLotsToProductLines(
     for (let i = 0; i < ocrLines.length; i++) {
       if (usedOcr.has(i)) continue;
       const o = ocrLines[i];
-      const desc = strengthsConflict(line.description || '', o.description || '')
+      const desc = lotDescriptionsConflict(line.description || '', o.description || '')
         ? 0
         : Math.max(
             descMatchScore(line.description || '', o.description || ''),
@@ -258,8 +297,9 @@ export function associateOcrLotsToProductLines(
     // Skip if the product is already present (OCR misreads and abbreviations included).
     const dup = out.some(
       (l) =>
-        descMatchScore(l.description || '', o.description || '') >= 100 ||
-        ocrDescriptionScore(l.description || '', o.description || '') >= 60,
+        !shortVariantsConflict(l.description || '', o.description || '') &&
+        (descMatchScore(l.description || '', o.description || '') >= 100 ||
+          ocrDescriptionScore(l.description || '', o.description || '') >= 60),
     );
     if (dup) continue;
     out.push(
@@ -356,7 +396,56 @@ export async function ocrEntirePdfToText(
   let meanSum = 0;
   let meanN = 0;
   for (const page of pages) {
-    const ocr = await recognizeImageBestEffort(page.png, 'image/png');
+    const signatures = new Map<string, string>();
+    const signature = (text: string): string => {
+      const cached = signatures.get(text);
+      if (cached !== undefined) return cached;
+      let value = '';
+      try {
+        const fields = parseEmbeddedPdfFields(text, 'scanned.pdf');
+        const lines = fields.lines;
+        if (
+          lines.length > 0 &&
+          lines.every(
+            (l) =>
+              Boolean(l.description?.trim()) &&
+              l.quantity != null &&
+              l.unitPrice != null &&
+              l.lineTotal != null &&
+              Math.abs(l.quantity * l.unitPrice - l.lineTotal) <= 0.01 * Math.max(1, Math.abs(l.quantity)),
+          )
+        ) {
+          value = JSON.stringify({
+            number: fields.externalDocumentNumber,
+            total: fields.total,
+            lines: lines.map((l) => [
+              normalizeDesc(l.description || ''),
+              l.quantity,
+              l.uom ?? null,
+              l.unitPrice,
+              l.lineTotal,
+              (l.proposedLots ?? []).map((p) => [p.batchNumber ?? null, p.expiryDate ?? null]),
+            ]),
+          });
+        }
+      } catch {
+        value = '';
+      }
+      signatures.set(text, value);
+      return value;
+    };
+    const ocr = await recognizeImageBestEffort(page.png, 'image/png', {
+      sufficient: (pass, previous) => {
+        if ((pass.confidence ?? 0) < 85) return false;
+        const current = signature(pass.text);
+        return Boolean(
+          current &&
+            previous.some(
+              (p) => p.variant !== pass.variant && (p.confidence ?? 0) >= 85 && signature(p.text) === current,
+            ),
+        );
+      },
+    });
     warnings.push(...ocr.warnings.filter((w) => !/OCR engine:/i.test(w)));
     if (ocr.meanConfidence != null) {
       meanSum += ocr.meanConfidence;
@@ -537,6 +626,20 @@ export async function enrichPdfLinesWithPageOcr(args: {
     };
   }
 
+  // The full-page scan already read this document and found no lot labels.
+  if (reused && !LOT_LABEL_SIGNAL.test(reused) && !embeddedTextHasLotLabels(args.embeddedText)) {
+    warnings.push(
+      'Page OCR did not find Batch/Mfg/Expiry labels — confirm lots from the document image; values were not invented.',
+    );
+    return {
+      lines: args.lines,
+      warnings,
+      ocrPageCount: args.pageCount ?? 0,
+      ocrTextPreview: reused.slice(0, 2000),
+      status: 'UNAVAILABLE',
+    };
+  }
+
   // Embedded text already has lot labels — associate without rasterizing.
   if (embeddedTextHasLotLabels(args.embeddedText)) {
     const merged = applyLotTextToLines(
@@ -611,8 +714,89 @@ export async function enrichPdfLinesWithPageOcr(args: {
   let meanConfSum = 0;
   let meanConfN = 0;
 
+  const embeddedPages = args.embeddedText.split('\f');
   for (const page of pages) {
-    const ocr = await recognizeImageBestEffort(page.png, 'image/png');
+    const pageEmbedded =
+      pages.length === 1
+        ? args.embeddedText
+        : embeddedPages.length >= pages.length
+          ? embeddedPages[page.pageNumber - 1] ?? ''
+          : '';
+    let expected = args.lines;
+    if (pages.length > 1) {
+      const normalizedPage = ` ${normalizeDesc(pageEmbedded)} `;
+      expected = pageEmbedded
+        ? args.lines.filter((l) => {
+            const d = normalizeDesc(l.description || '');
+            return d.length > 0 && normalizedPage.includes(` ${d} `);
+          })
+        : [];
+    }
+    const ocr = await recognizeImageBestEffort(page.png, 'image/png', {
+      sufficient: (pass, previous) => {
+        if (!pass.text.trim()) return false;
+        const all = [...previous, pass];
+        // Two different readings of a clear page found no trace of batch or expiry information.
+        const noLotSignal = (text: string) =>
+          !/\b(?:batch\w*|bach|lot\w*|b\.?\s*no|mfg|manufactur\w*|exp\w*|use\s*before|best\s*before)\b/i.test(text);
+        if (
+          all.length >= 2 &&
+          all.every((p) => (p.confidence ?? 0) >= 75 && p.text.trim().length >= 40 && noLotSignal(p.text))
+        ) {
+          return true;
+        }
+        if ((pass.confidence ?? 0) < 70 || !LOT_LABEL_SIGNAL.test(pass.text)) return false;
+
+        let relevant = expected;
+        if (pages.length > 1 && !pageEmbedded) {
+          const normalized = ` ${normalizeDesc(pass.text)} `;
+          relevant = args.lines.filter((l) => {
+            const d = normalizeDesc(l.description || '');
+            return d.length > 0 && normalized.includes(` ${d} `);
+          });
+        }
+        if (!relevant.length) return false;
+        try {
+          const merged = applyLotTextToLines(
+            `-- ${page.pageNumber} of ${pages.length} --\n${pass.text}`,
+            args.lines,
+            args.filename,
+            asOf,
+            pass.confidence,
+            [],
+          );
+          if (merged.length !== args.lines.length) return false;
+          const complete = relevant.every((line) => {
+            const matches = merged.filter(
+              (m) => m.sourceLineNumber === line.sourceLineNumber && normalizeDesc(m.description || '') === normalizeDesc(line.description || ''),
+            );
+            if (matches.length !== 1) return false;
+            const m = matches[0]!;
+            const lots = m.proposedLots ?? [];
+            return (
+              lots.length > 0 &&
+              lots.every(
+                (lot) =>
+                  Boolean(lot.batchNumber && lot.expiryDate) &&
+                  !lot.flags.includes('AMBIGUOUS_DATE') &&
+                  !lot.flags.includes('ASSOCIATION_AMBIGUOUS'),
+              ) &&
+              lineHasUsableDocumentExpiry(m)
+            );
+          });
+          if (!complete) return false;
+          // Every batch printed on the page must be represented; otherwise another pass may find more.
+          const printedBatches = [...pass.text.matchAll(/\b(?:Batch|Lot)\s*(?:No\.?|Number|#)?\s*[:.]\s*([A-Za-z0-9/-]+)/gi)]
+            .map((m) => m[1]!.toLowerCase());
+          const knownBatches = new Set(
+            merged.flatMap((l) => (l.proposedLots ?? []).map((p) => String(p.batchNumber || '').toLowerCase())),
+          );
+          return printedBatches.every((b) => knownBatches.has(b));
+        } catch {
+          return false;
+        }
+      },
+    });
     warnings.push(...ocr.warnings.filter((w) => !/OCR engine:/i.test(w)));
     if (ocr.meanConfidence != null) {
       meanConfSum += ocr.meanConfidence;

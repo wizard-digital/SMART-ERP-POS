@@ -141,7 +141,9 @@ export class JobQueueService {
                     type: 'exponential',
                     delay: 3000,
                 },
-                timeout: 120000,
+                // Multi-page scans can exceed two minutes. Bull does not stop the underlying
+                // extraction on timeout, so a short timeout starts overlapping retries.
+                timeout: 1800000,
                 removeOnComplete: 100,
                 removeOnFail: 200,
             },

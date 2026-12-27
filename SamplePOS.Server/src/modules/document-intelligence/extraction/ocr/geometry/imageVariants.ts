@@ -62,6 +62,108 @@ function lineKernel(cv: CV, length: number, angleDeg: number): CV {
   return k;
 }
 
+/**
+ * Morphological opening of a binary image by thin line kernels, united across all kernels.
+ * Only ink pixels are visited; OpenCV's general morphology scans the whole bounding box of each
+ * diagonal kernel, which is slow on enlarged photographs.
+ */
+export function openLineKernels(ink: CV, lines: CV, kernels: CV[]): void {
+  const w: number = ink.cols;
+  const h: number = ink.rows;
+  const src = ink.data as Uint8Array;
+  const out = lines.data as Uint8Array;
+  let inkCount = 0;
+  for (let i = 0; i < w * h; i++) if (src[i]) inkCount++;
+  const pixels = new Int32Array(inkCount);
+  for (let i = 0, j = 0; i < w * h; i++) if (src[i]) pixels[j++] = i;
+  let eroded = new Int32Array(Math.min(inkCount, 4096));
+
+  for (const k of kernels) {
+    const ax = Math.floor(k.cols / 2);
+    const ay = Math.floor(k.rows / 2);
+    const pts: Array<[number, number]> = [];
+    const kd = k.data as Uint8Array;
+    for (let y = 0; y < k.rows; y++) {
+      for (let x = 0; x < k.cols; x++) if (kd[y * k.cols + x]) pts.push([x - ax, y - ay]);
+    }
+    // Check distant points first: most ink pixels do not belong to a long line.
+    const order: Array<[number, number]> = [];
+    const seen = new Set<number>();
+    const add = (i: number) => {
+      if (i >= 0 && i < pts.length && !seen.has(i)) {
+        seen.add(i);
+        order.push(pts[i]!);
+      }
+    };
+    add(0);
+    add(pts.length - 1);
+    add(Math.floor(pts.length / 2));
+    for (const s of [8, 4, 2]) {
+      for (let j = 1; j < s; j += 2) add(Math.floor((j * pts.length) / s));
+    }
+    for (let i = 0; i < pts.length; i++) add(i);
+    const dx = Int32Array.from(order, (p) => p[0]);
+    const dy = Int32Array.from(order, (p) => p[1]);
+    const off = Int32Array.from(order, (p) => p[1] * w + p[0]);
+    const n = order.length;
+    let minX = 0, maxX = 0, minY = 0, maxY = 0;
+    for (const [x, y] of pts) {
+      minX = Math.min(minX, x);
+      maxX = Math.max(maxX, x);
+      minY = Math.min(minY, y);
+      maxY = Math.max(maxY, y);
+    }
+    let count = 0;
+    for (let j = 0; j < pixels.length; j++) {
+      const i = pixels[j]!;
+      const y = (i / w) | 0;
+      const x = i - y * w;
+      let ok = true;
+      if (x + minX >= 0 && x + maxX < w && y + minY >= 0 && y + maxY < h) {
+        for (let q = 0; q < n; q++) {
+          if (!src[i + off[q]!]) {
+            ok = false;
+            break;
+          }
+        }
+      } else {
+        // Outside the image, erosion ignores the missing pixels (OpenCV's default border).
+        for (let q = 0; q < n; q++) {
+          const xx = x + dx[q]!;
+          const yy = y + dy[q]!;
+          if (xx >= 0 && xx < w && yy >= 0 && yy < h && !src[yy * w + xx]) {
+            ok = false;
+            break;
+          }
+        }
+      }
+      if (ok) {
+        if (count === eroded.length) {
+          const grown = new Int32Array(Math.min(pixels.length, Math.max(1, eroded.length * 2)));
+          grown.set(eroded);
+          eroded = grown;
+        }
+        eroded[count++] = i;
+      }
+    }
+    // Dilation restores each eroded pixel in the opposite direction of the erosion offsets.
+    for (let j = 0; j < count; j++) {
+      const i = eroded[j]!;
+      const y = (i / w) | 0;
+      const x = i - y * w;
+      if (x - maxX >= 0 && x - minX < w && y - maxY >= 0 && y - minY < h) {
+        for (let q = 0; q < n; q++) out[i - off[q]!] = 255;
+      } else {
+        for (let q = 0; q < n; q++) {
+          const xx = x - dx[q]!;
+          const yy = y - dy[q]!;
+          if (xx >= 0 && xx < w && yy >= 0 && yy < h) out[yy * w + xx] = 255;
+        }
+      }
+    }
+  }
+}
+
 function clampRoi(roi: OcrBox, cols: number, rows: number) {
   const x0 = Math.max(0, Math.floor(roi.x0));
   const y0 = Math.max(0, Math.floor(roi.y0));
@@ -245,12 +347,8 @@ export async function analyseStrokes(png: Buffer, input: StrokeAnalysisInput): P
     // Long thin runs at angles a pen stroke or a ruled line takes; printed letters are shorter.
     const length = Math.max(20, Math.round(textH * 2.2));
     const lines = track(cv.Mat.zeros(r.h, r.w, cv.CV_8U));
-    const opened = track(new cv.Mat());
-    for (const angle of [-12, -8, -4, 0, 4, 8, 12]) {
-      const k = track(lineKernel(cv, length, angle));
-      cv.morphologyEx(ink, opened, cv.MORPH_OPEN, k);
-      cv.bitwise_or(lines, opened, lines);
-    }
+    const kernels = [-12, -8, -4, 0, 4, 8, 12].map((angle) => track(lineKernel(cv, length, angle)));
+    openLineKernels(ink, lines, kernels);
 
     // Each line-like component as a centre line sampled across its width.
     const lineComps = componentStats(cv, lines, track);

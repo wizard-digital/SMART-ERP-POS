@@ -1,9 +1,10 @@
 /**
- * Word-level OCR with bounding boxes (tesseract.js, on-host). One worker; calls are queued because
- * page-segmentation and whitelist parameters are worker-global.
+ * Word-level OCR with bounding boxes (tesseract.js, on-host). A small pool of workers; each worker
+ * runs one call at a time because page-segmentation and whitelist parameters are worker-global.
  */
 import { createRequire } from 'module';
 import { createWorker, type Worker } from 'tesseract.js';
+import { ocrConcurrency } from '../ocrConcurrency.js';
 
 export type OcrBox = { x0: number; y0: number; x1: number; y1: number };
 /** `line`: the engine's text-line number within one recognition call. */
@@ -13,23 +14,71 @@ export type OcrRegion = { left: number; top: number; width: number; height: numb
 export const OCR_ENGINE_ID = 'tesseract.js-5';
 export const OCR_ENGINE_VERSION: string = createRequire(import.meta.url)('tesseract.js/package.json').version;
 
-let worker: Promise<Worker> | null = null;
-let queue: Promise<unknown> = Promise.resolve();
+type Slot = { worker: Promise<Worker>; busy: boolean };
+const slots: Slot[] = [];
+const waiting: Array<(slot: Slot) => void> = [];
+let limit: number | null = null;
 
-function getWorker(): Promise<Worker> {
-  if (!worker) {
-    worker = createWorker('eng', 1, { logger: () => undefined, errorHandler: () => undefined }).catch((err) => {
-      worker = null;
-      throw err;
-    });
-  }
-  return worker;
+function createOcrWorker(): Promise<Worker> {
+  return createWorker('eng', 1, { logger: () => undefined, errorHandler: () => undefined });
 }
 
-function serialized<T>(fn: () => Promise<T>): Promise<T> {
-  const run = queue.then(fn, fn);
-  queue = run.catch(() => undefined);
-  return run;
+function acquire(): Promise<Slot> {
+  const free = slots.find((s) => !s.busy);
+  if (free) {
+    free.busy = true;
+    return Promise.resolve(free);
+  }
+  limit ??= ocrConcurrency();
+  if (slots.length < limit) {
+    const slot: Slot = { worker: createOcrWorker(), busy: true };
+    slots.push(slot);
+    return Promise.resolve(slot);
+  }
+  return new Promise<Slot>((resolve) => waiting.push(resolve));
+}
+
+function release(slot: Slot, discard = false): void {
+  if (discard) {
+    const i = slots.indexOf(slot);
+    if (i >= 0) slots.splice(i, 1);
+    // Waiting calls must still run if the only worker failed to start.
+    while (waiting.length) {
+      const next = waiting.shift()!;
+      void acquire().then(next);
+    }
+    return;
+  }
+  const next = waiting.shift();
+  if (next) next(slot);
+  else slot.busy = false;
+}
+
+async function withWorker<T>(fn: (worker: Worker) => Promise<T>): Promise<T> {
+  const slot = await acquire();
+  let w: Worker;
+  try {
+    w = await slot.worker;
+  } catch (err) {
+    const otherSlots = slots.filter((s) => s !== slot);
+    release(slot, true);
+    if (otherSlots.length) {
+      // An additional engine could not start: continue with the engines that exist.
+      limit = Math.max(1, slots.length);
+      return withWorker(fn);
+    }
+    throw err;
+  }
+  try {
+    return await fn(w);
+  } finally {
+    release(slot);
+  }
+}
+
+export function ocrWordConcurrency(): number {
+  limit ??= ocrConcurrency();
+  return limit;
 }
 
 type RecognizeOpts = {
@@ -40,8 +89,7 @@ type RecognizeOpts = {
 };
 
 export function recognizeWords(png: Buffer, opts: RecognizeOpts): Promise<OcrWord[]> {
-  return serialized(async () => {
-    const w = await getWorker();
+  return withWorker(async (w) => {
     await w.setParameters({
       tessedit_pageseg_mode: opts.psm as never,
       preserve_interword_spaces: '1' as never,

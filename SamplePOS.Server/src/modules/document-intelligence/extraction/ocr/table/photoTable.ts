@@ -8,7 +8,7 @@ import { imageHeaderProblem } from '../imageHeaderGuard.js';
 import { reconstructTable, type TableReconstruction } from './tableReconstruct.js';
 
 /** Part of every cache key: change it whenever the output for the same photo can change. */
-export const PHOTO_TABLE_VERSION = 'photo-table-5';
+export const PHOTO_TABLE_VERSION = 'photo-table-8';
 const MAX_BYTES = 10 * 1024 * 1024;
 
 export type PhotoTableOutcome =

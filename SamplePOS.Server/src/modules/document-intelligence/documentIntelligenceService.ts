@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import fs from 'fs/promises';
-import { rasterizePdfPages } from './extraction/pdfPageRaster.js';
+import { rasterizePdfPages, readPdfPageTextPositions } from './extraction/pdfPageRaster.js';
 import { PDF_TABLE_RENDER_SCALE } from './extraction/ocr/table/pdfPhotoTable.js';
 import { isDeepStrictEqual } from 'util';
 import { Pool } from 'pg';
@@ -13,6 +13,7 @@ import {
   createInitialDocIntelligenceState,
   docIntDocumentInUse,
   docIntReviewBlocker,
+  docIntAutomaticProductConflict,
   isDocIntReviewBlockingWarning,
   isReadyForAdapter,
   isTerminalDocIntelligenceStatus,
@@ -25,6 +26,15 @@ import {
   type DocIntelligenceState,
   type DocIntelligenceStatus,
 } from '../../../../shared/domain/documentIntelligenceSsot.js';
+import {
+  docIntLotFieldKey,
+  docIntPhotoData,
+  docIntFieldReviews,
+  docIntReviewContext,
+  docIntVerificationKeysForCorrection,
+  type DocIntFieldVerification,
+} from '../../../../shared/domain/documentIntelligenceFieldReview.js';
+import { docIntAllRequiredFieldsVerified } from '../../../../shared/domain/documentIntelligenceSsot.js';
 import { businessDuplicateNote } from '../../../../shared/domain/documentIntelligenceBusinessDuplicate.js';
 import {
   normalizeProposedLots,
@@ -92,6 +102,17 @@ import {
   runDocumentMatching,
 } from './documentIntelligenceMatchingService.js';
 import { docIntCatalogueLookup } from './docIntCatalogueLookup.js';
+import {
+  docIntCanRepairStored,
+  docIntClearUnsupportedMoney,
+  docIntStoredRepairPlan,
+} from './documentIntelligenceStoredRepair.js';
+import {
+  docIntCodeIsBatchNumber,
+  productDescriptionConflicts,
+  productSuggestionScore,
+  rankProductSuggestions,
+} from '../../../../shared/domain/documentIntelligenceProductSuggestions.js';
 import { supplierProductMappingRepository } from './supplierProductMappingRepository.js';
 import { isAutoResolvedLineMatch } from '../../../../shared/domain/documentIntelligenceMatchingSsot.js';
 import {
@@ -100,6 +121,8 @@ import {
   sanitizeExtractionProductLines,
 } from '../../../../shared/domain/documentIntelligenceSummarySsot.js';
 import { withDocumentLock } from './documentIntelligenceLocks.js';
+import { ExtractionCancelledError, withExtractionContext } from './extraction/extractionContext.js';
+import { imageOcrProvider } from './extraction/imageOcrProvider.js';
 
 /** Page OCR is CPU-bound: every PDF lot scan in this process runs one at a time. */
 const PAGE_OCR_LOCK_KEY = 'docint:page-ocr';
@@ -107,6 +130,13 @@ const lotHealsInFlight = new Map<string, Promise<void>>();
 const lotHealFailedAt = new Map<string, number>();
 /** Extraction calls running or waiting for the document lock, per document. */
 const extractionsInFlight = new Map<string, number>();
+const queueRecoveryChecks = new Set<string>();
+const LIGHTWEIGHT_EXTRACTION_MIMES = new Set([
+  'text/csv',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/json',
+  'application/xml',
+]);
 const LOT_HEAL_RETRY_MS = 10 * 60 * 1000;
 /** PROCESSING this long with no extraction in this process means a restart killed it. */
 const ORPHANED_EXTRACTION_MS = 60 * 1000;
@@ -355,9 +385,15 @@ export class DocumentIntelligenceService {
 
     // Queue extraction (reuse Bull). Fallback to inline if Redis unavailable.
     try {
-      state = applyDocIntelligenceStatus(state, 'QUEUED', { by: actor.userId, note: 'enqueued' });
+      // Save the deterministic job id before publishing: the worker may finish immediately,
+      // and a later write of this initial state would overwrite its result or a cancellation.
+      const jobId = `docint-extract-${document.id}`;
+      state = {
+        ...applyDocIntelligenceStatus(state, 'QUEUED', { by: actor.userId, note: 'enqueued' }),
+        jobId,
+      };
       await this.persistState(document, state);
-      const job = await jobQueue.addJob(
+      await jobQueue.addJob(
         'document_intelligence',
         'extract',
         {
@@ -365,14 +401,22 @@ export class DocumentIntelligenceService {
           userId: actor.userId,
           tenantPoolConfig: options?.tenantPoolConfig,
         },
-        { jobId: `docint-extract-${document.id}`, removeOnComplete: true },
+        { jobId, removeOnComplete: true },
       );
-      state = { ...state, jobId: String(job.id), updatedAt: new Date().toISOString() };
-      await this.persistState(document, state);
       // Images: kick extraction immediately so OCR is not stranded if the worker lags.
-      if (detected.kind === 'jpeg' || detected.kind === 'png' || detected.kind === 'tiff') {
+      // Files that need no OCR also start immediately instead of waiting behind queued scans.
+      const reusableUpload =
+        Boolean(physicalDuplicateOf) &&
+        Boolean(await this.reusableDuplicateExtraction(document, state, false));
+      if (
+        detected.kind === 'jpeg' ||
+        detected.kind === 'png' ||
+        detected.kind === 'tiff' ||
+        LIGHTWEIGHT_EXTRACTION_MIMES.has(detected.mimeType) ||
+        reusableUpload
+      ) {
         void this.processExtraction(document.id, actor, { firstRunOnly: true }).catch((kickErr) => {
-          logger.warn('DocInt image OCR kick failed (worker may still process)', {
+          logger.warn('DocInt immediate extraction kick failed (worker may still process)', {
             documentId: document.id,
             error: kickErr instanceof Error ? kickErr.message : String(kickErr),
           });
@@ -383,7 +427,7 @@ export class DocumentIntelligenceService {
         documentId: document.id,
         error: err instanceof Error ? err.message : String(err),
       });
-      await this.processExtraction(document.id, actor);
+      await this.processExtraction(document.id, actor, { firstRunOnly: true });
       const refreshed = await this.repo.findById(document.id);
       return {
         document: refreshed ?? document,
@@ -411,7 +455,35 @@ export class DocumentIntelligenceService {
   ): Promise<Document> {
     extractionsInFlight.set(documentId, (extractionsInFlight.get(documentId) ?? 0) + 1);
     try {
-      return await withDocumentLock(documentId, () => this.processExtractionLocked(documentId, actor, opts));
+      // OCR is CPU-bound. Uploads, retries and recovered jobs share one queue so documents
+      // do not compete with each other or slow the API.
+      return await withDocumentLock(documentId, async () => {
+        const current = await this.repo.findById(documentId);
+        const currentState = current ? readDocIntelligenceState(current) : null;
+        const status = currentState?.status;
+        // A duplicate queue delivery for a finished document must not wait behind other OCR.
+        if (opts?.firstRunOnly) {
+          if (current && status && status !== 'QUEUED' && status !== 'UPLOADED' && status !== 'PROCESSING') {
+            return current;
+          }
+        }
+        // Spreadsheets and reusable copies need no OCR; they should not wait behind a scanned invoice.
+        if (current && currentState) {
+          const lightweight = LIGHTWEIGHT_EXTRACTION_MIMES.has(currentState.detectedMimeType);
+          const reusable =
+            !lightweight &&
+            opts?.firstRunOnly &&
+            !currentState.extraction &&
+            Boolean(currentState.physicalDuplicateOfDocumentId) &&
+            Boolean(await this.reusableDuplicateExtraction(current, currentState, false));
+          if (lightweight || reusable) {
+            return withDocumentLock('docint:lightweight-extractions', () =>
+              this.processExtractionLocked(documentId, actor, opts),
+            );
+          }
+        }
+        return withDocumentLock('docint:extractions', () => this.processExtractionLocked(documentId, actor, opts));
+      });
     } finally {
       const left = (extractionsInFlight.get(documentId) ?? 1) - 1;
       if (left > 0) extractionsInFlight.set(documentId, left);
@@ -469,12 +541,25 @@ export class DocumentIntelligenceService {
       const buffer = await fs.readFile(filePath);
       const detected = detectFileSignature(buffer, doc.originalName);
 
-      const rawExtraction = await runExtraction({
-        buffer,
-        detectedMimeType: detected.mimeType,
-        originalFilename: doc.originalName,
-        kind: detected.kind,
-      });
+      const reusedExtraction =
+        opts?.firstRunOnly && !state.extraction
+          ? await this.reusableDuplicateExtraction(doc, state)
+          : null;
+      const rawExtraction =
+        reusedExtraction ??
+        (await withExtractionContext(
+          async () => {
+            const current = await this.repo.findById(documentId);
+            return !current || readDocIntelligenceState(current)?.status === 'CANCELLED';
+          },
+          () =>
+            runExtraction({
+              buffer,
+              detectedMimeType: detected.mimeType,
+              originalFilename: doc.originalName,
+              kind: detected.kind,
+            }),
+        ));
       // SSOT: financial summary / chrome never enter matching or inventory adapters.
       // Line numbers are made unique first — removal and matching are keyed by them.
       const { extraction } = sanitizeExtractionProductLines({
@@ -567,6 +652,7 @@ export class DocumentIntelligenceService {
         );
       }
     } catch (err) {
+      if (err instanceof ExtractionCancelledError) return this.extractionDropped(documentId);
       const message = err instanceof Error ? err.message : String(err);
       state = {
         ...state,
@@ -586,6 +672,55 @@ export class DocumentIntelligenceService {
     return latest;
   }
 
+  /**
+   * An identical file already read by the current extractor. Only the original machine extraction
+   * is reused; corrections, matching and business links of the earlier upload stay with that upload.
+   * Manual retries always read the file again.
+   */
+  private async reusableDuplicateExtraction(
+    doc: Document,
+    state: DocIntelligenceState,
+    log = true,
+  ): Promise<DocIntelligenceState['extraction'] | null> {
+    if (!state.contentHash) return null;
+    const ocrOff = ['0', 'false', 'no', 'off'].includes(String(process.env.DOCINT_OCR_ENABLED || '').toLowerCase());
+    if (ocrOff) return null;
+    try {
+      const candidates = await this.repo.findByContentHash(state.contentHash, doc.id);
+      for (const candidate of candidates) {
+        const other = readDocIntelligenceState(candidate);
+        if (!other || other.contentHash !== state.contentHash || other.lifecycle?.purge) continue;
+        // File names participate in document classification.
+        if (candidate.originalName !== doc.originalName) continue;
+        if (['UPLOADED', 'QUEUED', 'PROCESSING', 'FAILED'].includes(other.status)) continue;
+        const original = other.originalExtraction;
+        if (!original?.lines?.length) continue;
+        const provider =
+          original.providerId === pdfEmbeddedTextProvider.id
+            ? pdfEmbeddedTextProvider
+            : original.providerId === imageOcrProvider.id
+              ? imageOcrProvider
+              : null;
+        if (!provider || original.providerVersion !== provider.version) continue;
+        if (extractionNeedsLotHeal(original)) continue;
+        if (original.lotEnrichment?.status === 'UNAVAILABLE') continue;
+        if (log) {
+          logger.info('DocInt reused extraction of an identical file', {
+            documentId: doc.id,
+            sourceDocumentId: candidate.id,
+          });
+        }
+        return { ...structuredClone(original), extractedAt: new Date().toISOString() };
+      }
+    } catch (err) {
+      logger.warn('DocInt could not reuse an earlier extraction; reading the file', {
+        documentId: doc.id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return null;
+  }
+
   async list(filters: {
     status?: DocIntelligenceStatus;
     classification?: DocIntelligenceClassification;
@@ -596,11 +731,22 @@ export class DocumentIntelligenceService {
   }) {
     const offset = (filters.page - 1) * filters.limit;
     const result = await this.repo.list({ ...filters, offset, limit: filters.limit });
-    const items = [];
-    for (const d of result.documents) {
-      const stored = readDocIntelligenceState(d);
-      items.push({ document: d, state: stored ? await this.ensureUsageCurrent(d, stored) : stored });
-    }
+    const items: Array<{ document: Document; state: DocIntelligenceState | null }> = new Array(result.documents.length);
+    let nextIndex = 0;
+    await Promise.all(
+      Array.from({ length: Math.min(4, result.documents.length) }, async () => {
+        while (nextIndex < result.documents.length) {
+          const index = nextIndex++;
+          const d = result.documents[index]!;
+          const stored = readDocIntelligenceState(d);
+          if (stored && !docIntActiveArchive(stored) && !stored.lifecycle?.purge) {
+            if (stored.status === 'PROCESSING') this.resumeOrphanedExtraction(d.id, stored);
+            else if (stored.status === 'QUEUED' || stored.status === 'UPLOADED') this.resumeStrandedQueue(d.id, stored);
+          }
+          items[index] = { document: d, state: stored ? await this.ensureUsageCurrent(d, stored) : stored };
+        }
+      }),
+    );
     return {
       items,
       total: result.total,
@@ -618,10 +764,14 @@ export class DocumentIntelligenceService {
     let state = readDocIntelligenceState(document);
     const evidenceOnly = Boolean(state && (docIntActiveArchive(state) || state.lifecycle?.purge));
     if (state?.status === 'PROCESSING' && !evidenceOnly) this.resumeOrphanedExtraction(document.id, state);
+    if ((state?.status === 'QUEUED' || state?.status === 'UPLOADED') && !evidenceOnly) {
+      this.resumeStrandedQueue(document.id, state);
+    }
     let lotScanPending = false;
     // Live link before the product region: a cancelled PO unfreezes the extraction in this read.
     if (state && !evidenceOnly) state = await this.ensureLinkCurrent(document, state);
     if (state && !evidenceOnly) state = await this.repairAppInvoiceExtraction(document, state);
+    if (state && !evidenceOnly) state = await this.repairStoredReviewData(document, state);
     if (state?.extraction?.lines?.length && !evidenceOnly) {
       // Product-region SSOT first — drop stale Subtotal/Balance Due false products.
       state = await this.ensureProductRegionCurrent(document, state);
@@ -643,6 +793,9 @@ export class DocumentIntelligenceService {
     }
     if (state?.matching?.lines?.length) {
       state = await this.enrichMatchingTrackExpiry(state);
+      if (state.extraction && !evidenceOnly) {
+        state = await this.enrichProductSuggestions(state);
+      }
     }
     const governance = state ? await this.governanceView(document, state) : null;
     return { document, state, governance, lotScanPending };
@@ -664,6 +817,44 @@ export class DocumentIntelligenceService {
       });
     });
     return true;
+  }
+
+  /** Recover an upload whose queue job disappeared or failed before extraction started. */
+  private resumeStrandedQueue(documentId: string, state: DocIntelligenceState): void {
+    if (extractionsInFlight.has(documentId) || queueRecoveryChecks.has(documentId)) return;
+    const updated = Date.parse(state.updatedAt);
+    if (!Number.isFinite(updated) || Date.now() - updated < ORPHANED_EXTRACTION_MS) return;
+    queueRecoveryChecks.add(documentId);
+    void (async () => {
+      let timer: NodeJS.Timeout | undefined;
+      try {
+        let status: string | null = null;
+        try {
+          const job = await Promise.race([
+            jobQueue.getJobStatus('document_intelligence', state.jobId || `docint-extract-${documentId}`),
+            new Promise<never>((_, reject) => {
+              timer = setTimeout(() => reject(new Error('Queue status timed out')), 3000);
+            }),
+          ]);
+          status = job?.state ?? null;
+        } catch {
+          // Redis unavailable: recover locally only after a longer wait.
+          if (Date.now() - updated < 5 * 60 * 1000) return;
+        }
+        if (status && !['failed', 'completed', 'unknown'].includes(status)) return;
+        if (extractionsInFlight.has(documentId)) return;
+        logger.warn('DocInt queued document has no active queue job — resuming', { documentId, status });
+        await this.processExtraction(documentId, undefined, { firstRunOnly: true });
+      } catch (err) {
+        logger.error('DocInt queued extraction recovery failed', {
+          documentId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      } finally {
+        if (timer) clearTimeout(timer);
+        queueRecoveryChecks.delete(documentId);
+      }
+    })();
   }
 
   /**
@@ -1630,7 +1821,142 @@ export class DocumentIntelligenceService {
     return { state: saved, scanFailed: lotFix.scanFailed };
   }
 
+  /** Bring open staging documents up to current rules without changing operator decisions or history. */
+  private async repairStoredReviewData(
+    document: Document,
+    state: DocIntelligenceState,
+  ): Promise<DocIntelligenceState> {
+    const plan = docIntStoredRepairPlan(state);
+    if (!plan.money.length && !plan.matches.length && !plan.supplierName) return state;
+    try {
+      const extraction = state.extraction!;
+      const header = plan.supplierName
+        ? { ...extraction.header, supplierName: plan.supplierName }
+        : extraction.header;
+      const affected = extraction.lines.filter((l) => plan.matches.includes(l.sourceLineNumber));
+      const rematched =
+        plan.supplierName || affected.length
+          ? await runDocumentMatching(
+              this.pool,
+              header,
+              affected,
+              state.matching?.supplier?.supplierId ?? null,
+            )
+          : null;
+
+      return await this.persistHeal(document, (fresh) => {
+        // Do not apply a repair computed from a document that changed meanwhile.
+        if (
+          JSON.stringify(fresh.extraction) !== JSON.stringify(state.extraction) ||
+          JSON.stringify(fresh.matching) !== JSON.stringify(state.matching) ||
+          JSON.stringify(fresh.corrections) !== JSON.stringify(state.corrections) ||
+          !docIntCanRepairStored(fresh)
+        ) {
+          return null;
+        }
+        let next = structuredClone(fresh);
+        const ext = next.extraction!;
+        for (const index of plan.money) {
+          ext.lines[index] = docIntClearUnsupportedMoney(ext.lines[index]!);
+        }
+        if (plan.supplierName) {
+          ext.header = { ...ext.header, supplierName: plan.supplierName };
+          next.businessFingerprint = normalizeBusinessDocKey({
+            externalDocumentNumber: ext.header.externalDocumentNumber,
+            supplierId: null,
+            supplierName: plan.supplierName,
+            currency: ext.header.currency,
+          });
+          if (next.matching && rematched && !next.matching.supplier?.supplierId) {
+            next.matching.supplier = rematched.supplier;
+          }
+        }
+        if (next.matching && rematched) {
+          next.matching.lines = next.matching.lines.map((m) => {
+            if (!plan.matches.includes(m.sourceLineNumber)) return m;
+            const replacement = rematched.lines.find((r) => r.sourceLineNumber === m.sourceLineNumber);
+            const line = ext.lines.find((l) => l.sourceLineNumber === m.sourceLineNumber);
+            const product = replacement?.candidates?.find((c) => c.productId === replacement.localProductId);
+            if (
+              replacement &&
+              (!replacement.localProductId ||
+                (product && line && !productDescriptionConflicts(line.description, product.name).length))
+            ) {
+              return replacement;
+            }
+            return {
+              ...m,
+              status: 'MISSING',
+              localProductId: null,
+              matchedOn: null,
+              candidates: [],
+              uomCompatible: null,
+              selectedPurchaseUomId: null,
+              reason: 'The previous automatic match differs from the invoice. Select the correct product.',
+            };
+          });
+        }
+        next.updatedAt = new Date().toISOString();
+        if (next.status === 'READY_FOR_ADAPTER' && !isReadyForAdapter(next)) {
+          next = applyDocIntelligenceStatus(next, 'NEEDS_REVIEW', {
+            by: null,
+            note: 'stored-review-data-repaired',
+          });
+        }
+        return next;
+      });
+    } catch (err) {
+      logger.warn('DocInt stored review data repair failed', { documentId: document.id, error: err });
+      return state;
+    }
+  }
+
   /** Ensure matched candidates expose catalogue trackExpiry for DocInt lot UI (BR-INV-011). */
+  /** Refresh review suggestions from the current catalogue without saving or changing selected products. */
+  private async enrichProductSuggestions(state: DocIntelligenceState): Promise<DocIntelligenceState> {
+    if (!state.matching || !state.extraction) return state;
+    const needsSuggestions = state.matching.lines.some((l) =>
+      l.status !== 'SKIPPED' && (!l.localProductId || l.status !== 'MATCHED_MANUAL'));
+    if (!needsSuggestions) return state;
+    const catalogue = await docIntCatalogueLookup.activeCatalogue(this.pool);
+    const extracted = new Map(state.extraction.lines.map((l) => [Number(l.sourceLineNumber), l]));
+    const byId = new Map(catalogue.map((c) => [c.productId, c]));
+    const lines = state.matching.lines.map((l) => {
+      if (l.status === 'SKIPPED') return l;
+      const ext = extracted.get(Number(l.sourceLineNumber));
+      if (!ext) return l;
+      if (l.localProductId) {
+        if (l.status === 'MATCHED_MANUAL') return l;
+        const selected = byId.get(l.localProductId) ?? l.candidates?.find((c) => c.productId === l.localProductId);
+        const batchConflict =
+          !!selected &&
+          (l.matchedOn === 'MAPPING' || l.matchedOn === 'SUPPLIER_CODE') &&
+          docIntCodeIsBatchNumber(ext) &&
+          productSuggestionScore(ext.description, selected.name) < 0.8;
+        if (!selected || (!batchConflict && !productDescriptionConflicts(ext.description, selected.name).length)) return l;
+      }
+      const suggestions = rankProductSuggestions(ext.description, catalogue)
+        .map((c) => ({ ...c, matchedOn: 'DESCRIPTION' as const }));
+      if (
+        !l.localProductId &&
+        docIntCodeIsBatchNumber(ext) &&
+        l.matchedOn === 'SUPPLIER_CODE' &&
+        l.reason?.startsWith('The product code refers to "')
+      ) {
+        return {
+          ...l,
+          matchedOn: null,
+          reason: suggestions.length
+            ? 'Description similarity produced candidates only — no automatic selection'
+            : 'No catalogue match — map existing product or create via product service later',
+          suggestions,
+        };
+      }
+      return { ...l, suggestions };
+    });
+    return { ...state, matching: { ...state.matching, lines } };
+  }
+
   private async enrichMatchingTrackExpiry(state: DocIntelligenceState): Promise<DocIntelligenceState> {
     const lines = [];
     for (const ml of state.matching?.lines ?? []) {
@@ -1695,6 +2021,16 @@ export class DocumentIntelligenceService {
     const [raster] = await rasterizePdfPages(await fs.readFile(filePath), { scale: PDF_TABLE_RENDER_SCALE, pageNumbers: [page] });
     if (!raster) throw Object.assign(new Error(`The document has no page ${page}`), { statusCode: 404 });
     return raster.png;
+  }
+
+  async getPdfPageText(id: string, page: number, actor: DocIntelligenceActor) {
+    const { document, filePath } = await this.getFile(id, actor);
+    if (!String(document.mimeType).includes('pdf')) {
+      throw Object.assign(new Error('Page text exists only for PDF documents'), { statusCode: 400 });
+    }
+    const result = await readPdfPageTextPositions(await fs.readFile(filePath), page, PDF_TABLE_RENDER_SCALE);
+    if (!result) throw Object.assign(new Error(`The document has no page ${page}`), { statusCode: 404 });
+    return result;
   }
 
   async classify(
@@ -1781,10 +2117,65 @@ export class DocumentIntelligenceService {
     } catch (err) {
       throw Object.assign(new Error(err instanceof Error ? err.message : String(err)), { statusCode: 400 });
     }
-    assertDocIntelligenceAction(state, target.field === 'proposedLots' ? 'editLots' : 'correctFields');
+    const verificationRequest =
+      target.kind === 'line' && target.field === 'fieldVerification'
+        ? (target.value as { field: string; value: string; decision: 'verified' | 'left_blank' })
+        : null;
+    const verifiesLot = Boolean(verificationRequest && /^(batch|expiry)(:|$)/.test(verificationRequest.field));
+    assertDocIntelligenceAction(
+      state,
+      target.field === 'proposedLots' || verifiesLot ? 'editLots' : 'correctFields',
+    );
 
     const extraction = structuredClone(state.extraction);
     let previousValue: unknown;
+    if (target.kind === 'line' && verificationRequest) {
+      const line = extraction.lines[target.index]!;
+      const ctx = docIntReviewContext(state, line.sourceLineNumber);
+      const field = docIntFieldReviews(line, ctx).find((f) => f.key === verificationRequest.field);
+      if (!field) {
+        throw Object.assign(new Error('This field is not present on the line'), { statusCode: 400 });
+      }
+      if (field.snapshot !== verificationRequest.value) {
+        throw Object.assign(
+          new Error(`${field.label} changed since it was displayed. Check the current value and confirm again.`),
+          { statusCode: 409 },
+        );
+      }
+      if (verificationRequest.decision === 'left_blank') {
+        if (!field.canLeaveBlank) {
+          throw Object.assign(new Error(`${field.label} cannot be left blank`), { statusCode: 409 });
+        }
+      } else if (!field.canVerify) {
+        throw Object.assign(
+          new Error(`Enter a valid ${field.label.toLowerCase()} before confirming this field`),
+          { statusCode: 409 },
+        );
+      }
+      if (
+        (verificationRequest.decision === 'verified' && field.verified) ||
+        (verificationRequest.decision === 'left_blank' && field.leftBlank)
+      ) {
+        return this.get(id);
+      }
+      previousValue = line.fieldVerifications?.[field.key] ?? null;
+      const record: DocIntFieldVerification = {
+        value: field.snapshot,
+        verifiedBy: actor.userId,
+        verifiedAt: new Date().toISOString(),
+        basis: field.basis,
+        decision: verificationRequest.decision,
+      };
+      line.fieldVerifications = { ...(line.fieldVerifications ?? {}), [field.key]: record };
+      line.reviewConfirmed = docIntAllRequiredFieldsVerified(line, state);
+      newValue = record;
+    } else if (target.kind === 'line' && target.field === 'reviewConfirmed' && target.value === true) {
+      throw Object.assign(
+        new Error('Confirm each field individually. A line cannot be confirmed with a single action.'),
+        { statusCode: 409 },
+      );
+    }
+    if (!verificationRequest) {
     if (target.kind === 'header') {
       const header = (extraction.header ?? {}) as Record<string, unknown>;
       previousValue = header[target.field] ?? null;
@@ -1809,6 +2200,51 @@ export class DocumentIntelligenceService {
     }
     if (target.kind === 'header') newValue = target.value;
     if (isDeepStrictEqual(jsonRoundTrip(previousValue), jsonRoundTrip(newValue))) return this.get(id);
+
+    if (target.kind === 'line' && target.field !== 'reviewConfirmed') {
+      const line = extraction.lines[target.index]!;
+      const before = state.extraction.lines[target.index]!;
+      const invalidated = new Set(docIntVerificationKeysForCorrection(target.field));
+      if (['quantity', 'unitPrice', 'lineTotal', 'discount', 'taxRate', 'taxAmount'].includes(target.field)) {
+        const photo = docIntPhotoData(line);
+        for (const f of ['quantity', 'unitPrice', 'lineTotal'] as const) {
+          if (photo?.[f]?.basis === 'derived' || photo?.[f]?.basis === 'computed') invalidated.add(f);
+        }
+      }
+      if (target.field === 'proposedLots') {
+        const oldLots = before.proposedLots ?? [];
+        const newLots = line.proposedLots ?? [];
+        const count = Math.max(oldLots.length, newLots.length);
+        for (let i = 0; i < count; i++) {
+          const o = oldLots[i];
+          const n = newLots[i];
+          if ((o?.batchNumber ?? null) !== (n?.batchNumber ?? null)) invalidated.add(docIntLotFieldKey('batch', i));
+          if (
+            (o?.expiryDate ?? o?.originalExpiryText ?? null) !== (n?.expiryDate ?? n?.originalExpiryText ?? null)
+          ) {
+            invalidated.add(docIntLotFieldKey('expiry', i));
+          }
+        }
+      }
+      if (invalidated.size) {
+        const next = { ...(line.fieldVerifications ?? {}) };
+        for (const key of invalidated) delete next[key];
+        if (line.fieldVerifications) line.fieldVerifications = next;
+        const edited = new Set(line.editedReviewFields ?? []);
+        for (const key of invalidated) {
+          // Saving the batch editor is the existing receiving workflow. The changed value loses
+          // its previous verification; the lot's own flags still determine whether it needs review.
+          if (/^(batch|expiry)/.test(key)) {
+            edited.delete(key);
+            continue;
+          }
+          edited.add(key);
+        }
+        line.editedReviewFields = [...edited];
+        line.reviewConfirmed = false;
+      }
+    }
+    }
 
     if (!state.originalExtraction) {
       state = { ...state, originalExtraction: structuredClone(state.extraction) };
@@ -2117,7 +2553,7 @@ export class DocumentIntelligenceService {
     );
     const code =
       input.supplierProductCode?.trim() ||
-      extractedLine?.supplierProductCode?.trim() ||
+      (docIntCodeIsBatchNumber(extractedLine) ? null : extractedLine?.supplierProductCode?.trim()) ||
       null;
 
     state = applyMatchingToState(state, matching, actor.userId);
@@ -2259,7 +2695,7 @@ export class DocumentIntelligenceService {
     if (!isReadyForAdapter(state)) {
       throw Object.assign(
         new Error(
-          docIntReviewBlocker(state) ??
+          docIntReviewBlocker(state) ?? docIntAutomaticProductConflict(state) ??
             'Not ready: require non-UNKNOWN classification, matched supplier, and every non-skipped line matched to a product',
         ),
         { statusCode: 409 },
@@ -2333,7 +2769,7 @@ export class DocumentIntelligenceService {
     if (!isReadyForAdapter(state)) {
       throw Object.assign(
         new Error(
-          docIntReviewBlocker(state) ??
+          docIntReviewBlocker(state) ?? docIntAutomaticProductConflict(state) ??
             'Document must be READY_FOR_ADAPTER (complete matching + classification) before draft PO',
         ),
         { statusCode: 409 },

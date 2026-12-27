@@ -87,6 +87,16 @@ export const docIntCatalogueLookup = {
     return r.rows.map(mapRow);
   },
 
+  async activeCatalogue(db: Db): Promise<DocCatalogueCandidate[]> {
+    const r = await db.query(
+      `SELECT ${COLS}
+       ${FROM_PRODUCTS}
+       WHERE COALESCE(p.is_active, TRUE) = TRUE
+       ORDER BY p.id`,
+    );
+    return r.rows.map(mapRow);
+  },
+
   async descriptionCandidates(
     db: Db,
     description: string,

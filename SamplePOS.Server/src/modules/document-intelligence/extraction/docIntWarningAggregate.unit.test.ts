@@ -28,6 +28,19 @@ describe('aggregateDocIntWarnings', () => {
     expect(out.some((w) => /Identified as SUPPLIER_TAX_INVOICE/i.test(w))).toBe(true);
   });
 
+  it('summarizes page OCR according to the batch and expiry values actually found', () => {
+    const start = 'Embedded PDF text lacked Batch/Mfg/Expiry labels — running visual OCR on page images for lot fields only.';
+    const none = aggregateDocIntWarnings({
+      warnings: [start, 'Page OCR did not find Batch/Mfg/Expiry labels — confirm lots from the document image; values were not invented.'],
+      pageCount: 1,
+      lineCount: 3,
+      lotsWithBatchOrExpiry: 0,
+    });
+    expect(none[0]).toBe('Extraction summary: 1 page processed; 3 product lines extracted; no batch/expiry found on page images.');
+    const found = aggregateDocIntWarnings({ warnings: [start], pageCount: 1, lineCount: 3, lotsWithBatchOrExpiry: 3 });
+    expect(found[0]).toBe('Extraction summary: 1 page processed; 3 product lines extracted; 3 with batch/expiry.');
+  });
+
   it('rejects unusable salvage junk', () => {
     expect(salvageTextLooksUsable('')).toBe(false);
     expect(salvageTextLooksUsable('\x00\x01\x02binary')).toBe(false);

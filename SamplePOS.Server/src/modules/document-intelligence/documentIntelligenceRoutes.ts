@@ -301,6 +301,21 @@ router.get(
   }),
 );
 
+router.get(
+  '/:id/page/:page/text',
+  requireAnyPermission([...READ_PERMS]),
+  asyncHandler(async (req, res) => {
+    const { id } = DocIntelligenceIdParamSchema.parse(req.params);
+    const { page } = PdfPageParamSchema.parse(req.params);
+    try {
+      const data = await serviceOf(req).getPdfPageText(id, page, actorOf(req));
+      res.json({ success: true, data });
+    } catch (err) {
+      httpError(err);
+    }
+  }),
+);
+
 router.post(
   '/:id/process',
   requireAnyPermission([...WRITE_PERMS]),

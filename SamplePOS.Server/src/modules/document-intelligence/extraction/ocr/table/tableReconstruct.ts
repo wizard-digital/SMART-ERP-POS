@@ -16,7 +16,7 @@
 import { createCanvas, loadImage, type Image } from '@napi-rs/canvas';
 import { applyHomography } from '../geometry/homography.js';
 import { boxToOriginal, type PreparedPage } from '../geometry/imageGeometry.js';
-import { OCR_ENGINE_ID, OCR_ENGINE_VERSION, recognizeWords, wordsToText, type OcrBox, type OcrWord } from '../geometry/ocrWords.js';
+import { OCR_ENGINE_ID, OCR_ENGINE_VERSION, ocrWordConcurrency, recognizeWords, wordsToText, type OcrBox, type OcrWord } from '../geometry/ocrWords.js';
 import { analyseStrokes, type Mark } from '../geometry/imageVariants.js';
 import { fitColumnMap, IDENTITY_MAP, interpolateMap, project, type ColumnMap } from './columnMapping.js';
 import { resolveBatch, resolveExpiry, resolveUnit, type AttributeRead, type AttributeValue, type ExpiryValue } from './itemAttributes.js';
@@ -338,8 +338,10 @@ export async function reconstructTable(page: PreparedPage, deps: { ocr?: Ocr } =
   const warnings: string[] = [];
   const region = (box: OcrBox): Region => ({ box, originalPolygon: boxToOriginal(page, box) });
 
-  const sparse = await ocr(page.png, { psm: '11' });
-  const block = await ocr(page.png, { psm: '6' });
+  const [sparse, block] = await Promise.all([
+    ocr(page.png, { psm: '11' }),
+    ocr(page.png, { psm: '6' }),
+  ]);
   lap('pageOcr');
   const textH = textHeightOf(sparse);
   const header = findHeader([...sparse, ...block], textH) ?? inferHeader([...sparse, ...block], textH);
@@ -420,15 +422,43 @@ export async function reconstructTable(page: PreparedPage, deps: { ocr?: Ocr } =
     bodyBottom: bottom,
   });
   const enhanced = await Raster.load(page.png);
-  const headerText = wordsToText(
-    await ocr(await enhanced.region({ x0: 0, y0: 0, x1: page.width, y1: header.y1 + textH * 0.5 }), { psm: '6' }),
-  );
-  let suppressed: Raster | null = null;
-  const suppressedRaster = async () => (suppressed ??= await Raster.load(await strokes.suppressedPng()));
+  const headerPromise = enhanced
+    .region({ x0: 0, y0: 0, x1: page.width, y1: header.y1 + textH * 0.5 })
+    .then((png) => ocr(png, { psm: '6' }))
+    .then(wordsToText);
+  // Attach a handler immediately; the error is rethrown when the header is awaited below.
+  headerPromise.catch(() => undefined);
+  let suppressed: Promise<Raster> | null = null;
+  const suppressedRaster = () => (suppressed ??= strokes.suppressedPng().then((png) => Raster.load(png)));
   let cellCrops = 0;
+  const cropCache = new Map<Raster, Map<string, Promise<OcrWord[]>>>();
   const crop = async (raster: Raster, box: OcrBox, whitelist?: string) => {
+    let entries = cropCache.get(raster);
+    if (!entries) cropCache.set(raster, (entries = new Map()));
+    const b = raster.clamp(box);
+    const key = JSON.stringify([b.x0, b.y0, b.x1, b.y1, whitelist ?? '']);
+    const existing = entries.get(key);
+    if (existing) return structuredClone(await existing);
     cellCrops++;
-    return readCrop(ocr, raster, box, whitelist);
+    const pending = readCrop(ocr, raster, box, whitelist);
+    entries.set(key, pending);
+    return structuredClone(await pending);
+  };
+  const concurrency = deps.ocr ? 1 : ocrWordConcurrency();
+  const eachRow = async <T,>(items: T[], fn: (item: T, index: number) => Promise<void>) => {
+    let next = 0;
+    let failure: { error: unknown } | null = null;
+    await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+      while (!failure && next < items.length) {
+        const index = next++;
+        try {
+          await fn(items[index]!, index);
+        } catch (error) {
+          failure ??= { error };
+        }
+      }
+    }));
+    if (failure) throw (failure as { error: unknown }).error;
   };
   lap('marks');
 
@@ -462,8 +492,8 @@ export async function reconstructTable(page: PreparedPage, deps: { ocr?: Ocr } =
   };
 
   // First reading: both page passes and a crop of the enhanced page.
-  const rows: Row[] = [];
-  for (const line of lines) {
+  const rows: Row[] = new Array(lines.length);
+  await eachRow(lines, async (line, lineIndex) => {
     const reads: RowReads = { qty: [], rate: [], amount: [] };
     const cells = {} as Record<NumericColumn, OcrBox>;
     const marks: Record<NumericColumn, string[]> = { qty: [], rate: [], amount: [] };
@@ -478,14 +508,41 @@ export async function reconstructTable(page: PreparedPage, deps: { ocr?: Ocr } =
           .sort((a, b) => Math.abs(cy(a.box) - y) - Math.abs(cy(b.box) - y))[0];
         if (near) addNumbers(reads, band.kind, [near], pass);
       }
-      addNumbers(reads, band.kind, await crop(enhanced, box, band.kind === 'qty' ? QTY_CHARS : MONEY_CHARS), 'cell-enhanced');
+    }
+    // Both full-page passes read the same confident values and qty × rate = amount:
+    // another reading of each numeric cell adds no independent evidence.
+    const numericSettled = NUMERIC_COLUMNS.every((k) => {
+      const r = reads[k];
+      if (!cells[k] || marks[k].length) return false;
+      const a = r.filter((x) => x.source === 'page-psm11');
+      const b = r.filter((x) => x.source === 'page-psm6');
+      return a.length === 1 && b.length === 1 && !a[0]!.alternate && !b[0]!.alternate &&
+        a[0]!.confidence >= 90 && b[0]!.confidence >= 90 && a[0]!.value === b[0]!.value;
+    }) && (() => {
+      const choices = rowChoices(reads);
+      return !!choices[0] && finalizeRow(reads, choices, choices[0]).status === 'confirmed';
+    })();
+    if (!numericSettled) {
+      for (const band of numericBands) {
+        addNumbers(reads, band.kind, await crop(enhanced, cells[band.kind], band.kind === 'qty' ? QTY_CHARS : MONEY_CHARS), 'cell-enhanced');
+      }
     }
     // The item's own text line: never down into its labelled lines.
     const firstSubTop = Math.min(...(line.subLines ?? []).map((s) => s.box.y0));
     const descBox = { x0: descBand.x0, y0: line.y - cellH / 2, x1: descBand.x1, y1: Math.max(line.y + textH * 0.5, Math.min(line.y + cellH / 2, firstSubTop)) };
     const descCandidates: DescriptionCandidate[] = [];
     addDesc(descCandidates, line.words, 'page-psm11');
-    addDesc(descCandidates, await crop(enhanced, descBox), 'cell-enhanced');
+    const blockDesc: DescriptionCandidate[] = [];
+    const blockDescWords = wordsIn(block, descBox);
+    addDesc(blockDesc, blockDescWords, 'page-psm6');
+    const descSettled =
+      descCandidates.length > 0 && blockDesc.length > 0 &&
+      descCandidates[0]!.text === blockDesc[0]!.text &&
+      line.words.length > 0 && blockDescWords.length > 0 &&
+      [...line.words, ...blockDescWords].every((w) => w.confidence >= 90) &&
+      marksCrossing(strokes.marks, descBox, minRun).length === 0;
+    if (descSettled) descCandidates.push(blockDesc[0]!);
+    else addDesc(descCandidates, await crop(enhanced, descBox), 'cell-enhanced');
 
     // Unit ("per" column, and the unit printed after the quantity).
     let unit: Row['unit'] = null;
@@ -498,7 +555,11 @@ export async function reconstructTable(page: PreparedPage, deps: { ocr?: Ocr } =
         const t = wordsIn(words, unitBox).filter((w) => /[A-Za-z]/.test(w.text))[0];
         if (t) unitReads.push({ text: t.text, source: pass, confidence: t.confidence });
       }
-      for (const w of await crop(enhanced, unitBox, UNIT_CHARS)) unitReads.push({ text: w.text, source: 'cell-enhanced', confidence: w.confidence });
+      const unitSettled = unitReads.length === 2 && resolveUnit(unitReads).agreed &&
+        unitReads.every((r) => r.confidence >= 90) && marksCrossing(strokes.marks, unitBox, minRun).length === 0;
+      if (!unitSettled) {
+        for (const w of await crop(enhanced, unitBox, UNIT_CHARS)) unitReads.push({ text: w.text, source: 'cell-enhanced', confidence: w.confidence });
+      }
     }
     if (cells.qty) {
       const suffix = wordsIn(sparse, cells.qty).find((w) => /[A-Za-z]{2}/.test(w.text));
@@ -516,7 +577,10 @@ export async function reconstructTable(page: PreparedPage, deps: { ocr?: Ocr } =
       if (sub.text) reads.push({ text: sub.text, source: 'page-psm11', confidence: Math.min(...sub.words.map((w) => w.confidence), 100) });
       const blockText = wordsIn(block, box).map((w) => w.text).join(' ');
       if (blockText) reads.push({ text: blockText, source: 'page-psm6', confidence: Math.min(...wordsIn(block, box).map((w) => w.confidence)) });
-      const cropped = await crop(enhanced, box);
+      const settled = reads.length === 2 && reads.every((r) => r.confidence >= 90) &&
+        (sub.kind === 'batch' ? resolveBatch(reads).agreed : resolveExpiry(reads).agreed) &&
+        marksCrossing(strokes.marks, box, minRun).length === 0;
+      const cropped = settled ? [] : await crop(enhanced, box);
       if (cropped.length) reads.push({ text: cropped.map((w) => w.text).join(' '), source: 'cell-enhanced', confidence: Math.min(...cropped.map((w) => w.confidence)) });
       lot ??= { batch: null, expiry: null };
       if (sub.kind === 'batch' && !lot.batch) lot.batch = { ...resolveBatch(reads), box };
@@ -535,7 +599,10 @@ export async function reconstructTable(page: PreparedPage, deps: { ocr?: Ocr } =
           const w = wordsIn(words, box);
           if (w.length) reads.push({ text: w.map((x) => x.text).join(' '), source, confidence: Math.min(...w.map((x) => x.confidence)) });
         }
-        const cropped = await crop(enhanced, box);
+        const settled = reads.length === 2 && reads.every((r) => r.confidence >= 90) &&
+          (box === codeBox ? resolveBatch(reads).agreed : resolveExpiry(reads).agreed) &&
+          marksCrossing(strokes.marks, box, minRun).length === 0;
+        const cropped = settled ? [] : await crop(enhanced, box);
         if (cropped.length) reads.push({ text: cropped.map((w) => w.text).join(' '), source: 'cell-enhanced', confidence: Math.min(...cropped.map((w) => w.confidence)) });
         return reads;
       };
@@ -543,14 +610,15 @@ export async function reconstructTable(page: PreparedPage, deps: { ocr?: Ocr } =
       if (!lot.batch) lot.batch = { ...resolveBatch(await readsIn(codeBox)), box: codeBox };
       if (!lot.expiry) lot.expiry = { ...resolveExpiry(await readsIn(expBox)), box: expBox };
     }
-    rows.push({ reads, cells, marks, descBox, descMarks: marksCrossing(strokes.marks, descBox, minRun), descCandidates, line, unit, lot });
-  }
+    rows[lineIndex] = { reads, cells, marks, descBox, descMarks: marksCrossing(strokes.marks, descBox, minRun), descCandidates, line, unit, lot };
+  });
+  const headerText = await headerPromise;
   lap('cells');
 
   // Second reading, only where needed: rows the first reading does not settle, descriptions with a
   // stroke through them. Ink suppression is the expensive variant.
   let secondReadRows = 0;
-  for (const row of rows) {
+  await eachRow(rows, async (row) => {
     const choices = rowChoices(row.reads);
     const first = choices[0] ? finalizeRow(row.reads, choices, choices[0]) : null;
     const settled = !!first && first.status === 'confirmed';
@@ -564,7 +632,7 @@ export async function reconstructTable(page: PreparedPage, deps: { ocr?: Ocr } =
     if (row.descMarks.length || !row.descCandidates.length) {
       addDesc(row.descCandidates, await crop(await suppressedRaster(), row.descBox), 'cell-strokes-suppressed');
     }
-  }
+  });
   lap('secondReads');
 
   // Lines with no number anywhere are not line items (handwritten notes, signatures).

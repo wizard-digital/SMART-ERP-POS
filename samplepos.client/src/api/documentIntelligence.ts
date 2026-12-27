@@ -38,6 +38,14 @@ export interface DocIntelligenceListParams {
   limit?: number;
 }
 
+export interface DocIntPdfPageText {
+  page: number;
+  pageCount: number;
+  width: number;
+  height: number;
+  items: Array<{ text: string; x: number; y: number; width: number; height: number }>;
+}
+
 const documentIntelligenceApi = {
   async list(params?: DocIntelligenceListParams) {
     const response = await apiClient.get('/document-intelligence', { params });
@@ -224,6 +232,11 @@ const documentIntelligenceApi = {
     }
     const blob = await response.blob();
     return URL.createObjectURL(blob);
+  },
+
+  async fetchPdfPageText(id: string, page: number): Promise<DocIntPdfPageText> {
+    const response = await apiClient.get(`/document-intelligence/${id}/page/${page}/text`);
+    return response.data.data;
   },
 
   /** One PDF page rendered as the table reader read it (regions are drawn on this image). */

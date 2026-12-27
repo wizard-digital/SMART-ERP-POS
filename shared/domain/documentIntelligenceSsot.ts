@@ -20,6 +20,15 @@
  * until a later increment associates them after that commit.
  */
 import type { DocIntelligenceMatchingState } from './documentIntelligenceMatchingSsot.js';
+import { docIntCodeIsBatchNumber, productDescriptionConflicts, productSuggestionScore } from './documentIntelligenceProductSuggestions.js';
+import {
+  docIntFieldReviews,
+  docIntLineAmountReconciles,
+  docIntLineNeedsFieldReview,
+  docIntReviewContext,
+  type DocIntFieldVerification,
+} from './documentIntelligenceFieldReview.js';
+export { docIntLineAmountReconciles } from './documentIntelligenceFieldReview.js';
 import type { DocIntDuplicateMatch, DocIntLifecycleState } from './documentIntelligenceLifecycleSsot.js';
 export type { DocIntelligenceMatchingState } from './documentIntelligenceMatchingSsot.js';
 
@@ -230,6 +239,10 @@ export interface DocIntelligenceExtractedLine {
   proposedLots?: DocIntelligenceProposedLot[];
   /** Operator checked this line's values against the source (required for photo lines flagged for review). */
   reviewConfirmed?: boolean;
+  /** Independent operator decisions, keyed by field. */
+  fieldVerifications?: Record<string, DocIntFieldVerification>;
+  /** Fields changed by an operator; each changed field needs its own confirmation. */
+  editedReviewFields?: string[];
   raw?: Record<string, unknown>;
   provenance?: DocIntelligenceProvenance[];
 }
@@ -612,6 +625,27 @@ export function resolveDocIntCorrection(
     if (typeof rawValue !== 'boolean') throw new Error('reviewConfirmed must be true or false');
     return { kind: 'line', index, sourceLineNumber, field, value: rawValue, path: canonical };
   }
+  if (field === 'fieldVerification') {
+    if (!rawValue || typeof rawValue !== 'object' || Array.isArray(rawValue)) {
+      throw new Error('Verify one field at a time');
+    }
+    const v = rawValue as Record<string, unknown>;
+    if (typeof v.field !== 'string' || !/^(description|quantity|unit|unitPrice|lineTotal|batch|expiry)(:\d{1,3})?$/.test(v.field)) {
+      throw new Error('Verify one field at a time');
+    }
+    if (typeof v.value !== 'string') throw new Error('The value to verify is required');
+    if (v.decision !== undefined && v.decision !== 'verified' && v.decision !== 'left_blank') {
+      throw new Error('Unsupported verification decision');
+    }
+    return {
+      kind: 'line',
+      index,
+      sourceLineNumber,
+      field,
+      value: { field: v.field, value: v.value, decision: v.decision ?? 'verified' },
+      path: `lineNo.${sourceLineNumber}.verify.${v.field}`,
+    };
+  }
   const numeric = (DOCINT_LINE_NUMBER_FIELDS as readonly string[]).includes(field);
   if (!numeric && !(DOCINT_LINE_TEXT_FIELDS as readonly string[]).includes(field)) {
     throw new Error(`Line field ${field} cannot be corrected`);
@@ -620,28 +654,6 @@ export function resolveDocIntCorrection(
 }
 
 const finiteOrNull = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
-
-/**
- * qty × price (less the line's discount, plus its tax) = the line amount, within the rounding the
- * printed figures allow. Null when the line lacks a quantity, price or amount.
- */
-export function docIntLineAmountReconciles(
-  l: Pick<DocIntelligenceExtractedLine, 'quantity' | 'unitPrice' | 'lineTotal' | 'discount' | 'taxAmount' | 'taxRate'>,
-): boolean | null {
-  const q = finiteOrNull(l.quantity);
-  const p = finiteOrNull(l.unitPrice);
-  const amount = finiteOrNull(l.lineTotal);
-  if (q == null || p == null || amount == null) return null;
-  const base = q * p;
-  const discount = finiteOrNull(l.discount) ?? 0;
-  const tax = finiteOrNull(l.taxAmount) ?? 0;
-  const rate = finiteOrNull(l.taxRate);
-  const readings = [base, base - discount, base + tax, base - discount + tax];
-  if (rate != null) readings.push(base * (1 + rate / 100), (base - discount) * (1 + rate / 100));
-  const tolerance =
-    Math.abs(q) * (Number.isInteger(p) ? 0.5 : 0.005) + (Number.isInteger(amount) ? 0.5 : 0) + 0.01;
-  return readings.some((r) => Math.abs(r - amount) <= tolerance);
-}
 
 function lineArithmeticMismatch(lines: DocIntelligenceExtractedLine[]): string | null {
   const fmt = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 2 });
@@ -716,6 +728,16 @@ function liveSummary(summary: string, lines: DocIntelligenceExtractedLine[]): st
   s = needConfirm
     ? s.replace(/\b\d+ batch\/expiry values? need confirmation/, `${plural(needConfirm, 'batch/expiry value')} need confirmation`)
     : s.replace(/;?\s*\d+ batch\/expiry values? need confirmation/, '');
+  if (/batch\/expiry read from page images|no batch\/expiry (?:found|associated) (?:on|from) page images/.test(s)) {
+    if (withLots > 0) {
+      s = s.replace(
+        /batch\/expiry read from page images|no batch\/expiry (?:found|associated) (?:on|from) page images/,
+        `${withLots} with batch/expiry`,
+      );
+    } else {
+      s = s.replace('batch/expiry read from page images', 'no batch/expiry found on page images');
+    }
+  }
   if (!needConfirm && !/photo\/OCR confidence/i.test(s)) s = s.replace(/^Some fields need review\./i, 'Extraction summary:');
   return s;
 }
@@ -766,12 +788,33 @@ export function docIntPhotoReviewLine(l: Pick<DocIntelligenceExtractedLine, 'raw
   return photo?.status === 'review';
 }
 
-/** Photo lines flagged for review that the operator has not confirmed; null when none. */
-export function docIntUnconfirmedValues(state: Pick<DocIntelligenceState, 'extraction'>): string | null {
-  const open = (state.extraction?.lines ?? []).filter((l) => docIntPhotoReviewLine(l) && l.reviewConfirmed !== true);
+/** Lines whose uncertain fields the operator has not verified individually; null when none. */
+export function docIntUnconfirmedValues(
+  state: Pick<DocIntelligenceState, 'extraction'> &
+    Partial<Pick<DocIntelligenceState, 'matching' | 'linkedBusiness' | 'status'>>,
+): string | null {
+  const historical =
+    Boolean(state.linkedBusiness?.purchaseOrderId || state.linkedBusiness?.goodsReceiptId) ||
+    state.status === 'COMMITTED' ||
+    state.status === 'CANCELLED';
+  const open = (state.extraction?.lines ?? []).filter((l) => {
+    if (historical && l.reviewConfirmed === true && !l.fieldVerifications) return false;
+    if (state.matching?.lines?.some((m) => Number(m.sourceLineNumber) === Number(l.sourceLineNumber) && m.status === 'SKIPPED')) {
+      return false;
+    }
+    return docIntLineNeedsFieldReview(l, docIntReviewContext(state, l.sourceLineNumber));
+  });
   if (!open.length) return null;
   const nums = open.map((l) => l.sourceLineNumber).join(', ');
-  return `Line${open.length > 1 ? 's' : ''} ${nums}: values read from the photo were not all printed clearly. Check ${open.length > 1 ? 'each line' : 'the line'} against the photo, correct any wrong value, then confirm.`;
+  return `Line${open.length > 1 ? 's' : ''} ${nums}: values read from the photo were not all printed clearly. Check ${open.length > 1 ? 'each line' : 'the line'} against the photo, correct any wrong value, then confirm each field.`;
+}
+
+/** True when every required field of the line has its own valid verification. */
+export function docIntAllRequiredFieldsVerified(
+  line: DocIntelligenceExtractedLine,
+  state: Pick<DocIntelligenceState, 'matching'>,
+): boolean {
+  return docIntFieldReviews(line, docIntReviewContext(state, line.sourceLineNumber)).every((f) => !f.unresolved);
 }
 
 /** First reason the document cannot be marked ready on its figures; null when they are settled. */
@@ -779,8 +822,31 @@ export function docIntReviewBlocker(state: Pick<DocIntelligenceState, 'extractio
   return docIntTotalsMismatch(state) ?? docIntUnconfirmedValues(state);
 }
 
+export function docIntAutomaticProductConflict(state: DocIntelligenceState): string | null {
+  for (const line of state.matching?.lines ?? []) {
+    if (!line.localProductId || line.status === 'SKIPPED' || line.status === 'MATCHED_MANUAL') continue;
+    const ext = state.extraction?.lines?.find((l) => Number(l.sourceLineNumber) === Number(line.sourceLineNumber));
+    const product = line.candidates?.find((c) => c.productId === line.localProductId);
+    if (!ext || !product) continue;
+    const conflicts = productDescriptionConflicts(ext.description, product.name);
+    if (conflicts.length) {
+      return `Line ${line.sourceLineNumber}: matched product "${product.name}" differs from "${ext.description}" (${conflicts.join(', ')}). Select the correct product.`;
+    }
+    if (
+      state.status !== 'COMMITTED' &&
+      (line.matchedOn === 'MAPPING' || line.matchedOn === 'SUPPLIER_CODE') &&
+      docIntCodeIsBatchNumber(ext) &&
+      productSuggestionScore(ext.description, product.name) < 0.8
+    ) {
+      return `Line ${line.sourceLineNumber}: matched product "${product.name}" was selected using batch number "${ext.supplierProductCode}". Select the correct product for "${ext.description}".`;
+    }
+  }
+  return null;
+}
+
 export function isReadyForAdapter(state: DocIntelligenceState): boolean {
   if (docIntReviewBlocker(state)) return false;
+  if (docIntAutomaticProductConflict(state)) return false;
   if (state.classification === 'UNKNOWN') return false;
   if (!state.matching?.supplier?.supplierId) return false;
   const lines = state.matching.lines ?? [];

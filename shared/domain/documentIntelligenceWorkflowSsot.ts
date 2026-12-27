@@ -6,6 +6,7 @@ import {
   canReprocessDocIntelligence,
   docIntReuseBlockMessage,
   docIntReviewBlocker,
+  docIntAutomaticProductConflict,
   isReadyForAdapter,
   isTerminalDocIntelligenceStatus,
   type DocIntelligenceState,
@@ -63,7 +64,7 @@ export function docIntelligenceWorkbench(state: DocIntelligenceState): {
   const reviewable =
     status === 'EXTRACTED' || status === 'NEEDS_REVIEW' || status === 'READY_FOR_ADAPTER';
   const ready = reviewable && isReadyForAdapter(state);
-  const totalsMismatch = docIntReviewBlocker(state);
+  const totalsMismatch = docIntReviewBlocker(state) ?? docIntAutomaticProductConflict(state);
   // Another upload of the same file/invoice is already used — this one may only be cancelled.
   const reuse = !po && !gr && state.reuseBlock ? docIntReuseBlockMessage(state.reuseBlock) : null;
 
