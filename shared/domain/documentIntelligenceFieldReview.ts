@@ -7,6 +7,7 @@ import type {
   DocIntelligenceExtractedLine,
   DocIntelligenceProposedLot,
 } from './documentIntelligenceSsot.js';
+import { docIntDateChoices, docIntIsCalendarDate } from './documentIntelligenceDate.js';
 
 export const DOCINT_VERIFY_FIELDS = [
   'description',
@@ -58,6 +59,10 @@ export interface DocIntFieldReview {
   canVerify: boolean;
   canLeaveBlank: boolean;
   verification: DocIntFieldVerification | null;
+  /** Text read from the document, retained after an operator correction. */
+  originalValue?: string | null;
+  /** Dates the operator can choose when correcting an expiry. */
+  choices?: string[];
 }
 
 export interface DocIntFieldReviewContext {
@@ -73,6 +78,7 @@ type Cell = {
   text?: string;
   value?: unknown;
   candidates?: Array<{ text?: string; confidence?: number; source?: string }>;
+  reads?: Array<{ text?: string; confidence?: number; source?: string }>;
 };
 type Photo = {
   status?: string;
@@ -126,9 +132,23 @@ export function docIntLotFieldKey(field: 'batch' | 'expiry', index: number): str
 function lotValue(lot: Partial<DocIntelligenceProposedLot> | undefined, field: 'batch' | 'expiry'): string | null {
   if (!lot) return null;
   if (field === 'batch') return present(lot.batchNumber) ? String(lot.batchNumber) : null;
+  if (lot.operatorValues?.expiry === null) return null;
   if (present(lot.expiryDate)) return String(lot.expiryDate);
+  if (lot.operatorValues?.expiry) return String(lot.operatorValues.expiry);
   return present(lot.originalExpiryText) ? String(lot.originalExpiryText) : null;
 }
+
+/** The current lot value was entered by an operator. */
+export function docIntLotFieldEntered(
+  lot: Partial<DocIntelligenceProposedLot> | null | undefined,
+  field: 'batch' | 'expiry',
+): boolean {
+  const entered = lot?.operatorValues?.[field];
+  if (entered === undefined) return false;
+  return (entered ?? null) === lotValue(lot ?? undefined, field);
+}
+
+const nullableText = (v: unknown): string | null => (present(v) ? String(v) : null);
 
 function basisFromCell(cell: Cell | undefined, value: unknown): DocIntValueBasis {
   switch (cell?.basis) {
@@ -309,14 +329,69 @@ export function docIntFieldReviews(
       }
     }
 
+    const computedSnapshot = basis === 'computed';
     if (edited) {
       required = true;
-      if (basis !== 'computed') basis = hasValue ? 'entered' : basis;
-      message = hasValue ? `Confirm the corrected ${lower(name)}.` : `Enter the ${lower(name)}.`;
+      const dependentCalculation =
+        basis === 'computed' && !(line.directReviewFields ?? []).includes(key);
+      if (!dependentCalculation) {
+        basis = hasValue ? 'entered' : basis === 'computed' ? 'missing' : basis;
+      }
+      message = dependentCalculation
+        ? `${name} was calculated from the other values on this line. Check it again.`
+        : hasValue
+          ? `Confirm the corrected ${lower(name)}.`
+          : `Enter the ${lower(name)}.`;
+    }
+
+    const enteredLot =
+      (field === 'batch' || field === 'expiry') && lotIndex != null
+        ? line.proposedLots?.[lotIndex]
+        : undefined;
+    const operatorLot =
+      (field === 'batch' || field === 'expiry') && docIntLotFieldEntered(enteredLot, field);
+    let operatorResolved = false;
+    if (operatorLot && enteredLot) {
+      const flags = enteredLot.flags ?? [];
+      basis = hasValue ? 'entered' : 'missing';
+      required = true;
+      message = null;
+      if (!hasValue) {
+        if (field === 'expiry' && ctx.trackExpiry) {
+          message = 'This product requires an expiry date. Enter it from the document or the product label.';
+        }
+      } else if (field === 'expiry' && (!enteredLot.expiryDate || !docIntIsCalendarDate(enteredLot.expiryDate)) &&
+                 enteredLot.expiryPrecision !== 'MONTH') {
+        message = 'Enter a valid expiry date.';
+      } else if (field === 'expiry' && flags.includes('EXPIRED')) {
+        message = 'This batch has expired. Check the expiry date.';
+      } else if (field === 'expiry' && flags.includes('MFG_AFTER_EXPIRY')) {
+        message = 'The expiry date is not after the manufacturing date. Check both dates.';
+      } else if (field === 'expiry' && (flags.includes('AMBIGUOUS_DATE') || flags.includes('INVALID_DATE'))) {
+        message = 'Check the expiry date against the original document.';
+      } else if (field === 'expiry' && flags.includes('MONTH_PRECISION')) {
+        message = 'Only the month was entered. Confirm the expiry or enter the full date.';
+      } else {
+        const batch = String(enteredLot.batchNumber ?? '').trim().toLowerCase();
+        const duplicateConflict =
+          flags.includes('CONFLICTING') &&
+          Boolean(batch) &&
+          (line.proposedLots ?? []).some(
+            (other, i) =>
+              i !== lotIndex &&
+              String(other.batchNumber ?? '').trim().toLowerCase() === batch &&
+              lotValue(other, 'expiry') !== lotValue(enteredLot, 'expiry'),
+          );
+        if (duplicateConflict) {
+          message = 'The same batch has different expiry dates. Check the batch and expiry.';
+        } else {
+          operatorResolved = true;
+        }
+      }
     }
 
     let snapshotValue: unknown = hasValue ? value : null;
-    if (basis === 'computed') {
+    if (computedSnapshot) {
       snapshotValue = {
         value: snapshotValue,
         quantity: field === 'quantity' ? undefined : line.quantity ?? null,
@@ -342,7 +417,8 @@ export function docIntFieldReviews(
         lot &&
         ((lot.flags ?? []).includes('AMBIGUOUS_DATE') ||
           (lot.flags ?? []).includes('INVALID_DATE') ||
-          (!present(lot.expiryDate) && lot.expiryPrecision !== 'MONTH'))
+          (!present(lot.expiryDate) && lot.expiryPrecision !== 'MONTH') ||
+          (present(lot.expiryDate) && !docIntIsCalendarDate(lot.expiryDate)))
       ) {
         canVerify = false;
       }
@@ -353,9 +429,45 @@ export function docIntFieldReviews(
         (field === 'expiry' && !ctx.trackExpiry) ||
         (field === 'unit' && Boolean(ctx.matched)));
 
-    const verified = current?.decision === 'verified' && canVerify;
-    const leftBlank = current?.decision === 'left_blank' && !hasValue && canLeaveBlank;
+    // Saving an explicit batch or expiry correction is the operator's decision for that field.
+    const removedLot =
+      (field === 'batch' || field === 'expiry') &&
+      Boolean(line.operatorLotsEdited) &&
+      !(line.proposedLots ?? []).length;
+    if (removedLot) {
+      basis = 'missing';
+      required = field === 'expiry' && Boolean(ctx.trackExpiry);
+      message = required
+        ? 'This product requires an expiry date. Enter it from the document or the product label.'
+        : null;
+    }
+    const verified = (current?.decision === 'verified' || operatorResolved) && canVerify;
+    const leftBlank =
+      (current?.decision === 'left_blank' || ((operatorLot || removedLot) && !hasValue)) &&
+      !hasValue &&
+      canLeaveBlank;
+    const lotForEvidence =
+      (field === 'batch' || field === 'expiry') && lotIndex != null ? line.proposedLots?.[lotIndex] : undefined;
+    const originalValue =
+      field === 'expiry'
+        ? nullableText(cell?.originalText) ?? nullableText(lotForEvidence?.originalExpiryText)
+        : field === 'batch'
+          ? nullableText(cell?.originalText)
+          : null;
     out.push({
+      ...(field === 'batch' || field === 'expiry' ? { originalValue } : {}),
+      ...(field === 'expiry'
+        ? {
+            choices: docIntDateChoices([
+              lotForEvidence?.expiryDate,
+              lotForEvidence?.originalExpiryText,
+              cell?.originalText,
+              cell?.value,
+              ...(cell?.reads ?? []).map((r) => r.text),
+              ...(cell?.candidates ?? []).map((c) => c.text),
+            ]),
+          }
+        : {}),
       key,
       field,
       lotIndex,
@@ -392,6 +504,7 @@ export function docIntFieldReviews(
       const signal =
         present(value) ||
         !!cell ||
+        lot.operatorValues?.[field] !== undefined ||
         (field === 'batch' && flags.includes('MISSING_BATCH') && !!photo?.batch) ||
         (field === 'expiry' && (Boolean(ctx.trackExpiry) || flags.includes('AMBIGUOUS_DATE') || flags.includes('INVALID_DATE')));
       if (!signal) continue;

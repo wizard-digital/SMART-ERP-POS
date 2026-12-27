@@ -141,8 +141,15 @@ export function materializeProposedLotDates(
   lot: DocIntelligenceProposedLot,
   preferDmy: boolean,
 ): DocIntelligenceProposedLot {
-  const exp = interpretLotDate(lot.originalExpiryText, { preferDmy });
-  const mfg = interpretLotDate(lot.originalMfgText, { preferDmy });
+  const entered = lot.operatorValues;
+  const exp = interpretLotDate(
+    entered?.expiry !== undefined ? entered.expiry : lot.originalExpiryText,
+    { preferDmy },
+  );
+  const mfg = interpretLotDate(
+    entered?.manufacturing !== undefined ? entered.manufacturing : lot.originalMfgText,
+    { preferDmy },
+  );
   // Idempotent flag set — re-materialize must not duplicate or invent flags.
   const flags = new Set<DocIntelligenceProposedLot['flags'][number]>(lot.flags);
   if (exp?.ambiguous) flags.add('AMBIGUOUS_DATE');

@@ -27,6 +27,7 @@ import {
   type DocIntelligenceStatus,
 } from '../../../../shared/domain/documentIntelligenceSsot.js';
 import {
+  docIntLotFieldEntered,
   docIntLotFieldKey,
   docIntPhotoData,
   docIntFieldReviews,
@@ -66,7 +67,16 @@ import {
   type DocIntLifecycleState,
   type DocIntPurgeRecord,
 } from '../../../../shared/domain/documentIntelligenceLifecycleSsot.js';
-import { extractLabelBlocks, operatorReviewedLots } from '../../../../shared/domain/documentIntelligenceLotExtract.js';
+import { extractLabelBlocks } from '../../../../shared/domain/documentIntelligenceLotExtract.js';
+import {
+  docIntCorrectLotField,
+  docIntCorrectLots,
+  docIntLotCurrentValue,
+  docIntParseOperatorDate,
+  docIntRestoreLotCorrections,
+  type DocIntLotFieldCorrection,
+  type DocIntSentLot,
+} from '../../../../shared/domain/documentIntelligenceLotCorrection.js';
 import { localOcr } from './extraction/ocr/localOcr.js';
 import { BUSINESS_TIMEZONE, getBusinessDate } from '../../utils/dateRange.js';
 import { purchaseOrderService } from '../purchase-orders/purchaseOrderService.js';
@@ -236,6 +246,31 @@ function asObject(value: unknown): Record<string, unknown> {
     return value as Record<string, unknown>;
   }
   return {};
+}
+
+/** Open documents whose batch and expiry can still be edited. */
+function canRestoreLotCorrections(state: DocIntelligenceState): boolean {
+  return (
+    ['EXTRACTED', 'NEEDS_REVIEW', 'READY_FOR_ADAPTER', 'REVIEWED'].includes(state.status) &&
+    !state.linkedBusiness?.goodsReceiptId &&
+    !state.lifecycle?.purge &&
+    !state.lifecycle?.legalHold &&
+    !docIntActiveArchive(state) &&
+    Boolean(state.extraction)
+  );
+}
+
+function operatorEditedLots(state: DocIntelligenceState, index: number): boolean {
+  const line = state.extraction?.lines?.[index];
+  if (!line) return false;
+  if (line.operatorLotsEdited) return true;
+  return (state.corrections ?? []).some((c, ci) => {
+    if (ci < (line.lotCorrectionOffset ?? 0) || c.reason === 'lot-auto') return false;
+    return (
+      c.path === `lineNo.${line.sourceLineNumber}.proposedLots` ||
+      c.path === `lines.${index}.proposedLots`
+    );
+  });
 }
 
 export function readDocIntelligenceState(doc: Document): DocIntelligenceState | null {
@@ -772,6 +807,24 @@ export class DocumentIntelligenceService {
     if (state && !evidenceOnly) state = await this.ensureLinkCurrent(document, state);
     if (state && !evidenceOnly) state = await this.repairAppInvoiceExtraction(document, state);
     if (state && !evidenceOnly) state = await this.repairStoredReviewData(document, state);
+    if (state && !evidenceOnly && canRestoreLotCorrections(state)) {
+      const restored = docIntRestoreLotCorrections(state);
+      if (restored !== state) {
+        state = await this.persistHeal(document, (fresh) => {
+          if (!canRestoreLotCorrections(fresh)) return null;
+          const repaired = docIntRestoreLotCorrections(fresh);
+          if (repaired === fresh) return null;
+          let next: DocIntelligenceState = { ...repaired, updatedAt: new Date().toISOString() };
+          if (next.status === 'READY_FOR_ADAPTER' && !isReadyForAdapter(next)) {
+            next = applyDocIntelligenceStatus(next, 'NEEDS_REVIEW', {
+              by: null,
+              note: 'stored-lot-corrections-restored',
+            });
+          }
+          return next;
+        });
+      }
+    }
     if (state?.extraction?.lines?.length && !evidenceOnly) {
       // Product-region SSOT first — drop stale Subtotal/Balance Due false products.
       state = await this.ensureProductRegionCurrent(document, state);
@@ -796,6 +849,15 @@ export class DocumentIntelligenceService {
       if (state.extraction && !evidenceOnly) {
         state = await this.enrichProductSuggestions(state);
       }
+    }
+    // Historical documents keep their stored evidence; show the operator decisions recorded in history.
+    if (
+      state &&
+      !evidenceOnly &&
+      !canRestoreLotCorrections(state) &&
+      !['UPLOADED', 'QUEUED', 'PROCESSING'].includes(state.status)
+    ) {
+      state = docIntRestoreLotCorrections(state);
     }
     const governance = state ? await this.governanceView(document, state) : null;
     return { document, state, governance, lotScanPending };
@@ -1710,7 +1772,9 @@ export class DocumentIntelligenceService {
    */
   private enrichExtractionExpiryFromTallyCodes(state: DocIntelligenceState): DocIntelligenceState {
     if (!state.extraction?.lines?.length) return state;
-    const lines = attachTallyCodeExpiryLots(state.extraction.lines);
+    const lines = attachTallyCodeExpiryLots(state.extraction.lines).map((line, i) =>
+      operatorEditedLots(state, i) ? state.extraction!.lines[i]! : line,
+    );
     return {
       ...state,
       extraction: { ...state.extraction, lines },
@@ -1753,7 +1817,11 @@ export class DocumentIntelligenceService {
           pageCount: extraction.pageCount ?? undefined,
         }),
       );
-      const { lines, extraRows } = lotsOnlyFromScan(state.extraction.lines, hybrid.lines);
+      const scanned = lotsOnlyFromScan(state.extraction.lines, hybrid.lines);
+      const extraRows = scanned.extraRows;
+      const lines = scanned.lines.map((line, i) =>
+        operatorEditedLots(state, i) ? state.extraction!.lines[i]! : line,
+      );
       const scanWarnings = [...hybrid.warnings];
       if (extraRows > 0) {
         scanWarnings.push(
@@ -2108,6 +2176,7 @@ export class DocumentIntelligenceService {
     if (!document) throw Object.assign(new Error('Document not found'), { statusCode: 404 });
     let state = readDocIntelligenceState(document);
     if (!state) throw Object.assign(new Error('Invalid staging document'), { statusCode: 400 });
+    if (canRestoreLotCorrections(state)) state = docIntRestoreLotCorrections(state);
     if (!state.extraction) {
       throw Object.assign(new Error('No extraction to correct'), { statusCode: 409 });
     }
@@ -2124,7 +2193,9 @@ export class DocumentIntelligenceService {
     const verifiesLot = Boolean(verificationRequest && /^(batch|expiry)(:|$)/.test(verificationRequest.field));
     assertDocIntelligenceAction(
       state,
-      target.field === 'proposedLots' || verifiesLot ? 'editLots' : 'correctFields',
+      target.field === 'proposedLots' || target.field === 'lotFieldCorrection' || verifiesLot
+        ? 'editLots'
+        : 'correctFields',
     );
 
     const extraction = structuredClone(state.extraction);
@@ -2176,30 +2247,101 @@ export class DocumentIntelligenceService {
       );
     }
     if (!verificationRequest) {
+    let resolvesHeaderDate = false;
     if (target.kind === 'header') {
       const header = (extraction.header ?? {}) as Record<string, unknown>;
       previousValue = header[target.field] ?? null;
-      header[target.field] = target.value;
+      if (target.field === 'documentDate' || target.field === 'dueDate') {
+        const isDocument = target.field === 'documentDate';
+        let parsed: string | null;
+        try {
+          parsed = docIntParseOperatorDate(
+            target.value == null ? null : String(target.value),
+            isDocument ? 'Document date' : 'Due date',
+          ).value;
+        } catch (err) {
+          throw Object.assign(new Error(err instanceof Error ? err.message : String(err)), { statusCode: 400 });
+        }
+        const correctedKey = isDocument ? 'documentDateCorrected' : 'dueDateCorrected';
+        const ambiguousKey = isDocument ? 'documentDateAmbiguous' : 'dueDateAmbiguous';
+        const originalKey = isDocument ? 'originalDocumentDateText' : 'originalDueDateText';
+        resolvesHeaderDate =
+          !header[correctedKey] &&
+          Boolean(header[ambiguousKey] || (header[originalKey] && header[originalKey] !== parsed));
+        target.value = parsed;
+        header[target.field] = parsed;
+        header[correctedKey] = true;
+        header[ambiguousKey] = false;
+      } else {
+        header[target.field] = target.value;
+      }
       extraction.header = header as typeof extraction.header;
     } else {
       const line = extraction.lines[target.index]! as unknown as Record<string, unknown>;
-      previousValue = line[target.field] ?? null;
+      const lotCorrection = target.field === 'proposedLots' || target.field === 'lotFieldCorrection';
+      const storedField = lotCorrection ? 'proposedLots' : target.field;
+      previousValue = line[storedField] ?? null;
       let value = target.value;
-      if (target.field === 'proposedLots') {
+      if (lotCorrection) {
         const typed = extraction.lines[target.index]!;
-        const sent = (value ?? []) as Parameters<typeof operatorReviewedLots>[0];
         const stored = jsonRoundTrip(normalizeProposedLots(typed.proposedLots ?? [], typed));
-        // Same lots as stored → no correction row, no write (stops repeated auto-saves piling up).
-        if (isDeepStrictEqual(jsonRoundTrip(normalizeProposedLots(sent, typed)), stored)) return this.get(id);
-        // A real edit is the operator's review: the date reading is re-derived from their text.
-        value = normalizeProposedLots(operatorReviewedLots(sent, new Date().toISOString().slice(0, 10)), typed);
+        const asOf = getBusinessDate();
+        try {
+          if (target.field === 'lotFieldCorrection') {
+            const request = value as DocIntLotFieldCorrection;
+            if (request.expected !== undefined) {
+              const key = docIntLotFieldKey(request.field, request.lotIndex);
+              const field = docIntFieldReviews(typed, docIntReviewContext(state, typed.sourceLineNumber))
+                .find((f) => f.key === key);
+              if (!field || field.snapshot !== request.expected) {
+                throw Object.assign(
+                  new Error('This batch or expiry changed since it was displayed. Check the current value and try again.'),
+                  { statusCode: 409 },
+                );
+              }
+            }
+            const existing = typed.proposedLots?.[request.lotIndex];
+            const requested =
+              request.field === 'batch'
+                ? (request.value ?? '').trim() || null
+                : docIntParseOperatorDate(request.value, 'Expiry', true).value;
+            if (
+              existing &&
+              existing.operatorValues?.[request.field] !== undefined &&
+              existing.operatorValues[request.field] === requested &&
+              docIntLotCurrentValue(existing, request.field) === requested
+            ) {
+              return this.get(id);
+            }
+            value = docIntCorrectLotField(typed, request, asOf);
+          } else {
+            const sent = (value ?? []) as DocIntSentLot[];
+            const automatic = reason === 'lot-auto';
+            const explicit = sent.some((l) => l && typeof l === 'object' && l.lotEdits && Object.keys(l.lotEdits).length > 0);
+            // Same lots as stored → no correction row, no write (stops repeated auto-saves piling up).
+            if (
+              !explicit &&
+              sent.every((l) => l && typeof l === 'object' && !Array.isArray(l)) &&
+              isDeepStrictEqual(jsonRoundTrip(normalizeProposedLots(sent, typed)), stored)
+            ) {
+              return this.get(id);
+            }
+            value = docIntCorrectLots(typed, sent, asOf, automatic);
+          }
+        } catch (err) {
+          const statusCode = (err as { statusCode?: number }).statusCode ?? 400;
+          throw Object.assign(new Error(err instanceof Error ? err.message : String(err)), { statusCode });
+        }
         if (isDeepStrictEqual(jsonRoundTrip(value), stored)) return this.get(id);
+        if (reason !== 'lot-auto') typed.operatorLotsEdited = true;
       }
-      line[target.field] = value;
+      line[storedField] = value;
       newValue = value;
     }
     if (target.kind === 'header') newValue = target.value;
-    if (isDeepStrictEqual(jsonRoundTrip(previousValue), jsonRoundTrip(newValue))) return this.get(id);
+    if (!resolvesHeaderDate && isDeepStrictEqual(jsonRoundTrip(previousValue), jsonRoundTrip(newValue))) {
+      return this.get(id);
+    }
 
     if (target.kind === 'line' && target.field !== 'reviewConfirmed') {
       const line = extraction.lines[target.index]!;
@@ -2211,16 +2353,25 @@ export class DocumentIntelligenceService {
           if (photo?.[f]?.basis === 'derived' || photo?.[f]?.basis === 'computed') invalidated.add(f);
         }
       }
-      if (target.field === 'proposedLots') {
+      const lotCorrection = target.field === 'proposedLots' || target.field === 'lotFieldCorrection';
+      if (lotCorrection) {
         const oldLots = before.proposedLots ?? [];
         const newLots = line.proposedLots ?? [];
         const count = Math.max(oldLots.length, newLots.length);
         for (let i = 0; i < count; i++) {
           const o = oldLots[i];
           const n = newLots[i];
-          if ((o?.batchNumber ?? null) !== (n?.batchNumber ?? null)) invalidated.add(docIntLotFieldKey('batch', i));
+          for (const f of ['batch', 'expiry'] as const) {
+            if (
+              docIntLotCurrentValue(o, f) !== docIntLotCurrentValue(n, f) ||
+              o?.operatorValues?.[f] !== n?.operatorValues?.[f]
+            ) {
+              invalidated.add(docIntLotFieldKey(f, i));
+            }
+          }
           if (
-            (o?.expiryDate ?? o?.originalExpiryText ?? null) !== (n?.expiryDate ?? n?.originalExpiryText ?? null)
+            (o?.batchNumber ?? null) !== (n?.batchNumber ?? null) &&
+            (oldLots.length > 1 || newLots.length > 1)
           ) {
             invalidated.add(docIntLotFieldKey('expiry', i));
           }
@@ -2232,8 +2383,7 @@ export class DocumentIntelligenceService {
         if (line.fieldVerifications) line.fieldVerifications = next;
         const edited = new Set(line.editedReviewFields ?? []);
         for (const key of invalidated) {
-          // Saving the batch editor is the existing receiving workflow. The changed value loses
-          // its previous verification; the lot's own flags still determine whether it needs review.
+          // Lot decisions are stored on the lot itself, so they follow the lot if rows move.
           if (/^(batch|expiry)/.test(key)) {
             edited.delete(key);
             continue;
@@ -2241,7 +2391,32 @@ export class DocumentIntelligenceService {
           edited.add(key);
         }
         line.editedReviewFields = [...edited];
+        const direct = docIntVerificationKeysForCorrection(target.field);
+        if (direct.length) {
+          line.directReviewFields = [...new Set([...(line.directReviewFields ?? []), ...direct])];
+        }
         line.reviewConfirmed = false;
+      }
+      if (lotCorrection && reason !== 'lot-auto') {
+        const ctx = docIntReviewContext(state, line.sourceLineNumber);
+        const reviews = docIntFieldReviews(line, ctx);
+        const next = { ...(line.fieldVerifications ?? {}) };
+        for (const f of reviews) {
+          if (!invalidated.has(f.key) || (f.field !== 'batch' && f.field !== 'expiry') || f.lotIndex == null) continue;
+          const lot = line.proposedLots?.[f.lotIndex];
+          if (!lot || !docIntLotFieldEntered(lot, f.field)) continue;
+          if (f.verified || f.leftBlank) {
+            next[f.key] = {
+              value: f.snapshot,
+              verifiedBy: actor.userId,
+              verifiedAt: new Date().toISOString(),
+              basis: f.basis,
+              decision: f.verified ? 'verified' : 'left_blank',
+            };
+          }
+        }
+        if (Object.keys(next).length || line.fieldVerifications) line.fieldVerifications = next;
+        line.reviewConfirmed = docIntAllRequiredFieldsVerified(line, state);
       }
     }
     }
@@ -3396,6 +3571,21 @@ export class DocumentIntelligenceService {
       nextLines[idx] = {
         ...existing,
         proposedLots: merged.length ? merged : existing.proposedLots ?? [],
+        ...(merged.length
+          ? {
+              operatorLotsEdited: true,
+              lotCorrectionOffset: (state.corrections ?? []).length,
+              editedReviewFields: (existing.editedReviewFields ?? []).filter((k) => !/^(batch|expiry)(:|$)/.test(k)),
+              ...(existing.fieldVerifications
+                ? {
+                    fieldVerifications: Object.fromEntries(
+                      Object.entries(existing.fieldVerifications).filter(([k]) => !/^(batch|expiry)(:|$)/.test(k)),
+                    ),
+                  }
+                : {}),
+              reviewConfirmed: false,
+            }
+          : {}),
         raw: {
           ...(existing.raw ?? {}),
           labelPhoto: originalName,

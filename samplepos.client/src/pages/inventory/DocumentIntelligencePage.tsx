@@ -13,12 +13,16 @@ import {
   isDocIntReviewBlockingWarning,
   type DocIntelligenceClassification,
   type DocIntelligenceExtractedLine,
-  type DocIntelligenceProposedLot,
   type DocIntelligenceReuseBlock,
   type DocIntelligenceState,
   type DocIntelligenceStatus,
 } from '@shared/domain/documentIntelligenceSsot';
 import { isFinancialSummaryProductCandidate } from '@shared/domain/documentIntelligenceSummarySsot';
+import {
+  docIntHeaderDate,
+  docIntLotCurrentValue,
+  type DocIntSentLot,
+} from '@shared/domain/documentIntelligenceLotCorrection';
 import { uomNamesCompatible } from '@shared/domain/documentIntelligenceMatchingSsot';
 import {
   docIntLinePresentation,
@@ -62,7 +66,7 @@ import { toastApiError } from '../../utils/errorHandler';
 import { docIntDialogStaleAfter } from './docIntActionErrors';
 import { basisLabel, photoLineEvidence, type PhotoField } from './docIntPhotoEvidence';
 import { DocIntDocumentViewer, type DocIntSelection } from './DocIntDocumentViewer';
-import { DocIntFieldReviewList, docIntFormatValue as money } from './DocIntFieldReview';
+import { DocIntFieldReviewList, DocIntHeaderDateField, docIntFormatValue as money } from './DocIntFieldReview';
 import {
   docIntFieldReviews,
   docIntReviewContext,
@@ -1633,10 +1637,54 @@ export default function DocumentIntelligencePage() {
                         <span className="text-stone-500">Document #</span>
                         <div className="font-medium text-stone-900">{money(selected.state?.extraction?.header?.externalDocumentNumber)}</div>
                       </div>
-                      <div>
-                        <span className="text-stone-500">Date</span>
-                        <div className="font-medium text-stone-900">{money(selected.state?.extraction?.header?.originalDocumentDateText || selected.state?.extraction?.header?.documentDate)}</div>
-                      </div>
+                      <DocIntHeaderDateField
+                        key={`${selected.document.id}-documentDate`}
+                        label="Date"
+                        date={docIntHeaderDate(selected.state?.extraction?.header, 'documentDate', selected.state?.corrections)}
+                        current={docIntHeaderDate(selected.state?.extraction?.header, 'documentDate', selected.state?.corrections).current}
+                        disabled={busyAction !== null || !allow('correctFields')}
+                        onSave={async (value) => {
+                          let ok = false;
+                          await runAction('correct-document-date', async () => {
+                            const data = await documentIntelligenceApi.correct(
+                              selected.document.id,
+                              'header.documentDate',
+                              value,
+                              'field-correction',
+                            );
+                            await applySelected(data);
+                            ok = true;
+                            toast.success('Document date saved');
+                          });
+                          return ok;
+                        }}
+                      />
+                      {docIntHeaderDate(selected.state?.extraction?.header, 'dueDate', selected.state?.corrections).value ||
+                      docIntHeaderDate(selected.state?.extraction?.header, 'dueDate', selected.state?.corrections).corrected ||
+                      selected.state?.extraction?.header?.dueDateAmbiguous ? (
+                        <DocIntHeaderDateField
+                          key={`${selected.document.id}-dueDate`}
+                          label="Due date"
+                          date={docIntHeaderDate(selected.state?.extraction?.header, 'dueDate', selected.state?.corrections)}
+                          current={docIntHeaderDate(selected.state?.extraction?.header, 'dueDate', selected.state?.corrections).current}
+                          disabled={busyAction !== null || !allow('correctFields')}
+                          onSave={async (value) => {
+                            let ok = false;
+                            await runAction('correct-due-date', async () => {
+                              const data = await documentIntelligenceApi.correct(
+                                selected.document.id,
+                                'header.dueDate',
+                                value,
+                                'field-correction',
+                              );
+                              await applySelected(data);
+                              ok = true;
+                              toast.success('Due date saved');
+                            });
+                            return ok;
+                          }}
+                        />
+                      ) : null}
                       <div>
                         <span className="text-stone-500">Total</span>
                         <div className="font-medium text-stone-900 tabular-nums">
@@ -1991,10 +2039,13 @@ export default function DocumentIntelligencePage() {
                                 };
                                 const lots = ext?.proposedLots ?? [];
                                 const lotSummary = lots
-                                  .map((l) => [
-                                    l.batchNumber ? `Batch ${l.batchNumber}` : null,
-                                    l.expiryDate || l.originalExpiryText ? `Exp. ${l.expiryDate || l.originalExpiryText}` : null,
-                                  ].filter(Boolean).join(' · '))
+                                  .map((l) => {
+                                    const expiry = docIntLotCurrentValue(l, 'expiry');
+                                    return [
+                                      l.batchNumber ? `Batch ${l.batchNumber}` : null,
+                                      expiry ? `Exp. ${expiry}` : null,
+                                    ].filter(Boolean).join(' · ');
+                                  })
                                   .filter(Boolean);
                                 const status = row.skipped
                                   ? 'Skipped'
@@ -2244,6 +2295,26 @@ export default function DocumentIntelligencePage() {
                                                   });
                                                   return ok;
                                                 }}
+                                                onCorrectLot={async (f, value, expected) => {
+                                                  let ok = false;
+                                                  await runAction(`correct-${lineNo}-${f.key}`, async () => {
+                                                    const data = await documentIntelligenceApi.correct(
+                                                      selected.document.id,
+                                                      `lineNo.${lineNo}.lotFieldCorrection`,
+                                                      {
+                                                        field: f.field,
+                                                        lotIndex: f.lotIndex ?? 0,
+                                                        value,
+                                                        expected,
+                                                      },
+                                                      'field-correction',
+                                                    );
+                                                    await applySelected(data);
+                                                    ok = true;
+                                                    toast.success(`${f.label} saved`);
+                                                  });
+                                                  return ok;
+                                                }}
                                                 onEditLots={() => setLotEditorLine(lineNo)}
                                               />
                                             </>
@@ -2282,16 +2353,19 @@ export default function DocumentIntelligencePage() {
                                 ),
                               )}
                               lots={(ext?.proposedLots as ReviewLot[] | undefined) ?? []}
-                              onSaveLots={(next) =>
+                              onSaveLots={(next, automatic) =>
                                 void runAction(`lots-${line.sourceLineNumber}`, async () => {
                                   const data = await documentIntelligenceApi.correct(
                                     selected.document.id,
                                     `lineNo.${line.sourceLineNumber}.proposedLots`,
                                     next,
-                                    'lot-review',
+                                    automatic ? 'lot-auto' : 'lot-review',
                                   );
                                   await applySelected(data);
-                                  toast.success('Batch / expiry saved for review');
+                                  if (!automatic) {
+                                    setLotEditorLine(null);
+                                    toast.success('Batch / expiry saved for review');
+                                  }
                                 })
                               }
                               onAttachPhoto={(file) =>
@@ -2531,14 +2605,12 @@ export default function DocumentIntelligencePage() {
                               [
                                 'Date',
                                 'header.documentDate',
-                                selected.state?.extraction?.header?.originalDocumentDateText ||
-                                  selected.state?.extraction?.header?.documentDate,
+                                docIntHeaderDate(selected.state?.extraction?.header, 'documentDate', selected.state?.corrections).value,
                               ],
                               [
                                 'Due date',
                                 'header.dueDate',
-                                selected.state?.extraction?.header?.originalDueDateText ||
-                                  selected.state?.extraction?.header?.dueDate,
+                                docIntHeaderDate(selected.state?.extraction?.header, 'dueDate', selected.state?.corrections).value,
                               ],
                               ['Subtotal', 'header.subtotal', selected.state?.extraction?.header?.subtotal],
                               ['Total', 'header.total', selected.state?.extraction?.header?.total],
@@ -2562,10 +2634,13 @@ export default function DocumentIntelligencePage() {
                             const prov = selected.state?.extraction?.header?.provenance as
                               | Array<Record<string, unknown>>
                               | undefined;
+                            const correctedHeader = (selected.state?.corrections ?? []).some((c) => c.path === path);
                             const tone =
                               v == null || v === ''
                                 ? ('Missing' as FieldTone)
-                                : fieldToneFromProvenance(prov, path);
+                                : correctedHeader
+                                  ? ('Corrected' as FieldTone)
+                                  : fieldToneFromProvenance(prov, path);
                             const page = prov?.find((p) => String(p.fieldPath ?? '') === path)
                               ?.pageNumber;
                             return (
@@ -2787,7 +2862,7 @@ export default function DocumentIntelligencePage() {
   );
 }
 
-type ReviewLot = Partial<DocIntelligenceProposedLot>;
+type ReviewLot = DocIntSentLot;
 
 /** QUANTITY_UNCONFIRMED has its own sentence above the rows. */
 const lotFlagShownInline = (f: string) =>
@@ -2821,7 +2896,7 @@ function LotReviewBlock({
   /** Matched catalogue product has trackExpiry — system picks document expiry when usable. */
   productTracksExpiry?: boolean;
   documentExpiryAuto?: string | null;
-  onSaveLots: (next: ReviewLot[]) => void;
+  onSaveLots: (next: ReviewLot[], automatic?: boolean) => void;
   onAttachPhoto: (file: File) => void;
 }) {
   const [manualEntry, setManualEntry] = useState(false);
@@ -2854,7 +2929,7 @@ function LotReviewBlock({
     const key = JSON.stringify(review.autoSaveLots);
     if (lastAutoSaved.current === key) return;
     lastAutoSaved.current = key;
-    onSaveLots(review.autoSaveLots);
+    onSaveLots(review.autoSaveLots, true);
   }, [review, disabled, locked, manualEntry, onSaveLots]);
 
   const draftHasDocumentExpiry = review.draft.some(
@@ -2906,7 +2981,7 @@ function LotReviewBlock({
           <p key={i}>
             {[
               l.batchNumber ? `Batch ${l.batchNumber}` : null,
-              l.expiryDate || l.originalExpiryText ? `Expiry ${l.expiryDate || l.originalExpiryText}` : null,
+              docIntLotCurrentValue(l, 'expiry') ? `Expiry ${docIntLotCurrentValue(l, 'expiry')}` : null,
               savedLots.length > 1 && l.quantity != null ? `Quantity ${l.quantity}` : null,
             ].filter(Boolean).join(' · ')}
           </p>
@@ -2989,8 +3064,9 @@ function LotReviewBlock({
       </p>
       {productTracksExpiry && expiryResolved ? (
         <p className="text-[11px] text-emerald-800" data-docint-expiry-auto="1">
-          Expiry read from the document
-          {documentExpiryAuto ? ` (${documentExpiryAuto})` : ''} — not typed by the user.
+          {draft.some((l) => l.operatorValues?.expiry !== undefined)
+            ? `Expiry entered by user${documentExpiryAuto ? ` (${documentExpiryAuto})` : ''}.`
+            : `Expiry read from the document${documentExpiryAuto ? ` (${documentExpiryAuto})` : ''}.`}
         </p>
       ) : null}
       {productTracksExpiry && !expiryResolved ? (
@@ -3023,13 +3099,17 @@ function LotReviewBlock({
             (saved?.expiryDate && saved.expiryPrecision === 'DAY') ||
             Boolean(saved?.originalExpiryText && saved?.expiryDate),
         );
+        const currentExpiry = lot.lotEdits?.expiry ?? docIntLotCurrentValue(lot, 'expiry') ?? '';
         const expiryValue = String(
-          editRequested
-            ? lot.expiryDate ?? lot.originalExpiryText ?? ''
+          editRequested || lot.lotEdits?.expiry !== undefined || lot.operatorValues?.expiry !== undefined
+            ? currentExpiry
             : (productTracksExpiry && documentExpiryAuto) || expiryFromDocument
-              ? documentExpiryAuto || lot.expiryDate || lot.originalExpiryText || ''
-              : lot.expiryDate ?? lot.originalExpiryText ?? '',
+              ? documentExpiryAuto || currentExpiry
+              : currentExpiry,
         );
+        const savedExpiry = docIntLotCurrentValue(saved, 'expiry') ?? '';
+        const expiryInputType =
+          !savedExpiry || /^\d{4}-\d{2}-\d{2}$/.test(savedExpiry) ? 'date' : 'text';
         const expiryMissing = requireExpiryEntry && !expiryFromDocument && !expiryValue.trim();
         return (
           <div key={i} className="grid grid-cols-2 gap-1.5">
@@ -3043,7 +3123,11 @@ function LotReviewBlock({
                 title={batchValue && !manualEntry ? 'From document' : undefined}
                 onChange={(e) => {
                   const next = [...rows];
-                  next[i] = { ...next[i], batchNumber: e.target.value };
+                  next[i] = {
+                    ...next[i],
+                    batchNumber: e.target.value,
+                    lotEdits: { ...next[i].lotEdits, batch: e.target.value },
+                  };
                   setDraft(next);
                 }}
               />
@@ -3060,7 +3144,7 @@ function LotReviewBlock({
                   </p>
                 ) : (
                   <Input
-                    type={/^\d{4}-\d{2}-\d{2}$/.test(expiryValue) || !expiryValue ? 'date' : 'text'}
+                    type={expiryInputType}
                     value={expiryValue}
                     disabled={disabled}
                     placeholder="Expiry date YYYY-MM-DD"
@@ -3079,8 +3163,8 @@ function LotReviewBlock({
                       next[i] = {
                         ...next[i],
                         expiryDate: v,
-                        originalExpiryText: v,
                         expiryPrecision: /^\d{4}-\d{2}-\d{2}$/.test(v) ? 'DAY' : next[i].expiryPrecision,
+                        lotEdits: { ...next[i].lotEdits, expiry: v },
                       };
                       setDraft(next);
                     }}
@@ -3094,26 +3178,21 @@ function LotReviewBlock({
               </div>
             ) : null}
             {showMfg ? (
-              lot.manufacturingDate || lot.originalMfgText ? (
-                <p
-                  className="rounded border border-emerald-200 bg-emerald-50 px-2 py-1.5 text-sm text-emerald-900"
-                  aria-label={`Manufacturing ${i + 1}`}
-                >
-                  Mfg: {lot.manufacturingDate || lot.originalMfgText}
-                </p>
-              ) : (
-                <Input
-                  value={lot.manufacturingDate ?? ''}
-                  disabled={disabled}
-                  placeholder="MFG date"
-                  aria-label={`Manufacturing ${i + 1}`}
-                  onChange={(e) => {
-                    const next = [...rows];
-                    next[i] = { ...next[i], manufacturingDate: e.target.value };
-                    setDraft(next);
-                  }}
-                />
-              )
+              <Input
+                value={lot.lotEdits?.manufacturing ?? docIntLotCurrentValue(lot, 'manufacturing') ?? ''}
+                disabled={disabled}
+                placeholder="MFG date YYYY-MM-DD"
+                aria-label={`Manufacturing ${i + 1}`}
+                onChange={(e) => {
+                  const next = [...rows];
+                  next[i] = {
+                    ...next[i],
+                    manufacturingDate: e.target.value,
+                    lotEdits: { ...next[i].lotEdits, manufacturing: e.target.value },
+                  };
+                  setDraft(next);
+                }}
+              />
             ) : null}
             {showQty ? (
               <Input

@@ -8,6 +8,7 @@ import {
   normalizeLotDate,
 } from '../inventory-lot/lotRules.js';
 import type { ProductLotPolicy } from '../inventory-lot/lotTypes.js';
+import { docIntIsCalendarDate } from './documentIntelligenceDate.js';
 import type { DocLineMatchResult } from './documentIntelligenceMatchingSsot.js';
 import { reconcileMatchingRowsToExtraction, unresolvedCollisionRow } from './documentIntelligenceSummarySsot.js';
 import {
@@ -49,6 +50,17 @@ export interface InterpretedLotDate {
  * Inventory lots require YYYY-MM-DD — do not invent a calendar day.
  */
 export function interpretLotDate(
+  raw: string | null | undefined,
+  opts?: { preferDmy?: boolean },
+): InterpretedLotDate | null {
+  const parsed = readLotDate(raw, opts);
+  if (parsed?.precision === 'DAY' && parsed.iso != null && !docIntIsCalendarDate(parsed.iso)) {
+    return { iso: null, precision: 'UNKNOWN', original: parsed.original, ambiguous: false, invalid: true };
+  }
+  return parsed;
+}
+
+function readLotDate(
   raw: string | null | undefined,
   opts?: { preferDmy?: boolean },
 ): InterpretedLotDate | null {
@@ -129,6 +141,10 @@ export function interpretLotDate(
     }
     if (a >= 1 && a <= 12 && b >= 1 && b <= 12) {
       void preferDmy;
+      // 05/05/2029 reads the same in either order.
+      if (a === b && yyyy.length === 4) {
+        return { iso: `${yyyy}-${pad(a)}-${pad(b)}`, precision: 'DAY', original, ambiguous: false, invalid: false };
+      }
       return {
         iso: null,
         precision: 'DAY',
@@ -276,6 +292,7 @@ export function proposedLotUsableOnDraftGr(lot: DocIntelligenceProposedLot): {
     lot.batchNumber && !lot.flags.includes('UNREADABLE') ? lot.batchNumber : null;
   const expiry =
     lot.expiryDate &&
+    docIntIsCalendarDate(lot.expiryDate) &&
     lot.expiryPrecision === 'DAY' &&
     !lot.flags.includes('AMBIGUOUS_DATE') &&
     !lot.flags.includes('MONTH_PRECISION')
@@ -330,11 +347,13 @@ export function detectedLotSignals(lot: Partial<DocIntelligenceProposedLot> | nu
   const hasBatch = Boolean(lot?.batchNumber && String(lot.batchNumber).trim());
   const hasExpiry = Boolean(
     (lot?.expiryDate && String(lot.expiryDate).trim()) ||
-      (lot?.originalExpiryText && String(lot.originalExpiryText).trim()),
+      (lot?.operatorValues?.expiry && String(lot.operatorValues.expiry).trim()) ||
+      (lot?.operatorValues?.expiry !== null && lot?.originalExpiryText && String(lot.originalExpiryText).trim()),
   );
   const hasMfg = Boolean(
     (lot?.manufacturingDate && String(lot.manufacturingDate).trim()) ||
-      (lot?.originalMfgText && String(lot.originalMfgText).trim()),
+      (lot?.operatorValues?.manufacturing && String(lot.operatorValues.manufacturing).trim()) ||
+      (lot?.operatorValues?.manufacturing !== null && lot?.originalMfgText && String(lot.originalMfgText).trim()),
   );
   const unreadable = lot?.reviewStatus === 'UNREADABLE' || flags.includes('UNREADABLE');
   const uncertain =
@@ -414,10 +433,13 @@ function cleanText(v: unknown): string {
 }
 
 function lotExpiryKey(lot: Partial<DocIntelligenceProposedLot>): string {
+  if (lot.operatorValues?.expiry === null) return '';
+  if (!lot.expiryDate && lot.operatorValues?.expiry) return cleanText(lot.operatorValues.expiry).toLowerCase();
   return (normalizeLotDate(lot.expiryDate ?? null) || cleanText(lot.originalExpiryText)).toLowerCase();
 }
 
 function lotMfgKey(lot: Partial<DocIntelligenceProposedLot>): string {
+  if (lot.operatorValues?.manufacturing === null) return '';
   return (normalizeLotDate(lot.manufacturingDate ?? null) || cleanText(lot.originalMfgText)).toLowerCase();
 }
 
@@ -453,6 +475,13 @@ function ocrBatchFold(batch: string): string {
 }
 
 function datesCompatible(a: DocIntelligenceProposedLot, b: DocIntelligenceProposedLot): boolean {
+  // A field the operator cleared must not be refilled by merging another reading.
+  for (const field of ['batch', 'expiry', 'manufacturing'] as const) {
+    const read = (l: DocIntelligenceProposedLot) =>
+      field === 'batch' ? l.batchNumber : field === 'expiry' ? l.expiryDate || (l.operatorValues?.expiry === null ? null : l.originalExpiryText) : l.manufacturingDate;
+    if (a.operatorValues?.[field] === null && cleanText(read(b))) return false;
+    if (b.operatorValues?.[field] === null && cleanText(read(a))) return false;
+  }
   const ae = lotExpiryKey(a);
   const be = lotExpiryKey(b);
   const am = lotMfgKey(a);
@@ -479,6 +508,9 @@ function mergeSameLot(a: DocIntelligenceProposedLot, b: DocIntelligenceProposedL
     ...(a.labelAssociationNeedsConfirm || b.labelAssociationNeedsConfirm
       ? { labelAssociationNeedsConfirm: true }
       : {}),
+    ...(a.operatorValues || b.operatorValues
+      ? { operatorValues: { ...(b.operatorValues ?? {}), ...(a.operatorValues ?? {}) } }
+      : {}),
   };
 }
 
@@ -489,7 +521,11 @@ function completeLot(lot: Partial<DocIntelligenceProposedLot>): DocIntelligenceP
     flags: [...(lot.flags ?? [])],
   });
   // ISO day text is never ambiguous; that flag on it is left over from an operator's edit.
-  if (out.flags.includes('AMBIGUOUS_DATE') && /^\d{4}-\d{2}-\d{2}$/.test(cleanText(out.originalExpiryText))) {
+  if (
+    out.flags.includes('AMBIGUOUS_DATE') &&
+    (docIntIsCalendarDate(cleanText(out.originalExpiryText)) ||
+      (docIntIsCalendarDate(out.operatorValues?.expiry) && out.operatorValues?.expiry === out.expiryDate))
+  ) {
     out.flags = out.flags.filter((f) => f !== 'AMBIGUOUS_DATE');
     if (
       out.reviewStatus === 'NEEDS_CONFIRMATION' &&
@@ -756,7 +792,7 @@ export function docIntLotReviewDraft(input: DocIntLotReviewDraftInput): DocIntLo
     draft = base.length
       ? base.map((lot) =>
           // A lot that already has its own expiry keeps it and its precision (never upgraded to DAY).
-          lot.expiryDate
+          lot.expiryDate || lot.operatorValues?.expiry === null
             ? lot
             : {
                 ...lot,
@@ -881,9 +917,14 @@ function lotInDocumentDateOrder(
 ): DocIntelligenceProposedLot {
   // An operator's confirmed lot is theirs; only machine readings are settled here.
   if (lot.reviewStatus === 'CONFIRMED' || lot.reviewStatus === 'UNREADABLE') return lot;
-  const expiry = lot.flags.includes('AMBIGUOUS_DATE') ? dateInOrder(lot.originalExpiryText, order) : null;
+  const expiry =
+    lot.flags.includes('AMBIGUOUS_DATE') && lot.operatorValues?.expiry === undefined
+      ? dateInOrder(lot.originalExpiryText, order)
+      : null;
   const mfg =
-    !lot.manufacturingDate && interpretLotDate(lot.originalMfgText)?.ambiguous
+    !lot.manufacturingDate &&
+    lot.operatorValues?.manufacturing === undefined &&
+    interpretLotDate(lot.originalMfgText)?.ambiguous
       ? dateInOrder(lot.originalMfgText, order)
       : null;
   if (!expiry && !mfg) return lot;

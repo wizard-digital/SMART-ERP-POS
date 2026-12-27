@@ -207,6 +207,8 @@ export interface DocIntelligenceProposedLot {
   reviewStatus: DocLotReviewStatus;
   flags: DocLotFlag[];
   labelAssociationNeedsConfirm?: boolean;
+  /** Values the operator entered. Null records a field the operator deliberately cleared. */
+  operatorValues?: Partial<Record<'batch' | 'expiry' | 'manufacturing', string | null>>;
 }
 
 export interface DocIntelligenceExtractedLine {
@@ -243,6 +245,12 @@ export interface DocIntelligenceExtractedLine {
   fieldVerifications?: Record<string, DocIntFieldVerification>;
   /** Fields changed by an operator; each changed field needs its own confirmation. */
   editedReviewFields?: string[];
+  /** Fields the operator corrected directly, excluding dependent calculated fields. */
+  directReviewFields?: string[];
+  /** Operator edited this line's lots; automatic reading must not restore or replace them. */
+  operatorLotsEdited?: boolean;
+  /** Number of corrections recorded before a label photo replaced this line's lots. */
+  lotCorrectionOffset?: number;
   raw?: Record<string, unknown>;
   provenance?: DocIntelligenceProvenance[];
 }
@@ -273,6 +281,8 @@ export interface DocIntelligenceExtractedHeader {
   originalDueDateText?: string | null;
   documentDateAmbiguous?: boolean;
   dueDateAmbiguous?: boolean;
+  documentDateCorrected?: boolean;
+  dueDateCorrected?: boolean;
   paymentTerms?: string | null;
   rawTextPreview?: string | null;
   provenance?: DocIntelligenceProvenance[];
@@ -620,6 +630,31 @@ export function resolveDocIntCorrection(
   if (field === 'proposedLots') {
     if (!Array.isArray(rawValue)) throw new Error('proposedLots must be an array');
     return { kind: 'line', index, sourceLineNumber, field, value: rawValue, path: canonical };
+  }
+  if (field === 'lotFieldCorrection') {
+    if (!rawValue || typeof rawValue !== 'object' || Array.isArray(rawValue)) {
+      throw new Error('Correct one batch or expiry field at a time');
+    }
+    const v = rawValue as Record<string, unknown>;
+    if (v.field !== 'batch' && v.field !== 'expiry') throw new Error('Only batch and expiry can be corrected here');
+    if (typeof v.lotIndex !== 'number' || !Number.isInteger(v.lotIndex) || v.lotIndex < 0 || v.lotIndex > 999) {
+      throw new Error('Invalid batch index');
+    }
+    if (v.value !== null && typeof v.value !== 'string') throw new Error('Enter a value for the correction');
+    if (v.expected !== undefined && typeof v.expected !== 'string') throw new Error('Invalid field snapshot');
+    return {
+      kind: 'line',
+      index,
+      sourceLineNumber,
+      field,
+      value: {
+        field: v.field,
+        lotIndex: v.lotIndex,
+        value: v.value,
+        ...(v.expected !== undefined ? { expected: v.expected } : {}),
+      },
+      path: `lineNo.${sourceLineNumber}.proposedLots`,
+    };
   }
   if (field === 'reviewConfirmed') {
     if (typeof rawValue !== 'boolean') throw new Error('reviewConfirmed must be true or false');

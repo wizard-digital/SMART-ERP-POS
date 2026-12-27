@@ -357,7 +357,9 @@ export function productCreatePrefillFromDocumentLine(
     Boolean,
   );
   const hasExpiry = (line?.proposedLots ?? []).some(
-    (l) => asTrimmed(l.expiryDate) || asTrimmed(l.originalExpiryText),
+    (l) =>
+      asTrimmed(l.expiryDate) ||
+      (l.operatorValues?.expiry !== undefined ? asTrimmed(l.operatorValues.expiry) : asTrimmed(l.originalExpiryText)),
   );
   return {
     suggestedName: snap.description ?? undefined,
