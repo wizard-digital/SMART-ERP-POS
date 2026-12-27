@@ -273,9 +273,14 @@ export const goodsReceiptService = {
       if (purchaseOrderId) {
         await assertPOAllowsReceiving(client, purchaseOrderId);
         // Serialize concurrent From-PO / DocInt / send-PO creates on the same order.
-        await client.query(`SELECT id FROM purchase_orders WHERE id = $1 FOR UPDATE`, [
-          purchaseOrderId,
-        ]);
+        const lockedPO = await client.query<{ status: string }>(
+          `SELECT id, status FROM purchase_orders WHERE id = $1 FOR UPDATE`,
+          [purchaseOrderId],
+        );
+        const lockedStatus = lockedPO.rows[0]?.status;
+        if (lockedStatus === 'DRAFT' || lockedStatus === 'CANCELLED') {
+          await assertPOAllowsReceiving(client, purchaseOrderId);
+        }
         const existingDraft = await goodsReceiptRepository.findDraftGRByPurchaseOrderId(
           client,
           purchaseOrderId,
@@ -576,11 +581,17 @@ export const goodsReceiptService = {
       }
 
       // Lock the GR row to prevent double-finalization by concurrent requests
-      await client.query(`SELECT id FROM goods_receipts WHERE id = $1 FOR UPDATE`, [id]);
+      const lockedGR = await client.query<{ status: string }>(
+        `SELECT id, status FROM goods_receipts WHERE id = $1 FOR UPDATE`,
+        [id],
+      );
+      const currentGRStatus = lockedGR.rows[0]?.status ?? gr.status;
 
       // High-level validations before side effects
-      if (gr.status === 'COMPLETED') throw new Error('Goods receipt is already completed');
-      if (gr.status === 'CANCELLED') {
+      if (gr.status === 'COMPLETED' || currentGRStatus === 'COMPLETED') {
+        throw new Error('Goods receipt is already completed');
+      }
+      if (gr.status === 'CANCELLED' || currentGRStatus === 'CANCELLED') {
         throw new Error('Cannot finalize a cancelled goods receipt');
       }
 
@@ -1547,7 +1558,19 @@ export const goodsReceiptService = {
         assertCrossTenantDraftCancellable(linkedCrossTenantImport);
       }
 
-      return goodsReceiptRepository.cancelGR(client, id);
+      const purchaseOrderId = grResult.gr.purchaseOrderId;
+      if (!purchaseOrderId) {
+        return goodsReceiptRepository.cancelGR(client, id);
+      }
+
+      // Serialize with receipt creation and other changes to the same purchase order.
+      await client.query(`SELECT id FROM purchase_orders WHERE id = $1 FOR UPDATE`, [purchaseOrderId]);
+      const cancelled = await goodsReceiptRepository.cancelGR(client, id);
+      const { returnPOToDraftAfterGRCancellation } = await import(
+        '../purchase-orders/poReceiptStatusSync.js'
+      );
+      const poStatus = await returnPOToDraftAfterGRCancellation(client, purchaseOrderId);
+      return { ...cancelled, poStatus };
     });
   },
 

@@ -104,6 +104,39 @@ export async function syncPOStatusWithReceipts(
 }
 
 /**
+ * User cancelled a draft goods receipt. Return the linked PO to DRAFT for editing
+ * when no goods remain received. Preserve partially received orders and their lines.
+ * The caller must hold the PO row lock in the same transaction.
+ */
+export async function returnPOToDraftAfterGRCancellation(
+  client: PoolClient,
+  poId: string,
+): Promise<string | null> {
+  const result = await client.query<{ status: string; manual_receipt: boolean | null; net: string }>(
+    `SELECT po.status, po.manual_receipt,
+            (${poNetReceivedQtyTotalSql('po')})::text AS net
+       FROM purchase_orders po
+      WHERE po.id = $1
+      FOR UPDATE OF po`,
+    [poId],
+  );
+  const po = result.rows[0];
+  if (!po) return null;
+
+  const status = String(po.status).toUpperCase();
+  const legacyManual = status === 'COMPLETED' && Boolean(po.manual_receipt);
+  if (status !== 'PENDING' && !legacyManual) return status;
+  if (Number(po.net) > PO_RECEIPT_QTY_EPS) return status;
+
+  // Includes posted receipts and any other remaining draft receipt.
+  const blocking = await goodsReceiptRepository.countActiveGoodsReceiptsBlockingPoClose(client, poId);
+  if (blocking > 0) return status;
+
+  await purchaseOrderRepository.updatePOStatus(client, poId, 'DRAFT');
+  return 'DRAFT';
+}
+
+/**
  * Batch heal: COMPLETED POs with net 0 after GR history → DRAFT.
  * Does not touch PENDING — resubmit after reverse must stay PENDING for Send.
  * Cancels leftover DRAFT GRs on fully-reversed COMPLETED/DRAFT POs only.

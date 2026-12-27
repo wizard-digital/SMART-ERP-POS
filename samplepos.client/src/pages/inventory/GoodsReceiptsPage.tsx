@@ -1206,11 +1206,20 @@ export default function GoodsReceiptsPage() {
       return;
     }
     try {
-      await cancelGRMutation.mutateAsync(grId);
-      toast.success('Draft goods receipt cancelled.');
+      const response = await cancelGRMutation.mutateAsync(grId);
+      const poStatus = (response?.data as { data?: { poStatus?: string | null } } | undefined)?.data
+        ?.poStatus;
+      toast.success(
+        poStatus === 'DRAFT'
+          ? 'Draft goods receipt cancelled. Purchase order returned to Draft and can now be edited.'
+          : poStatus === 'PENDING'
+            ? 'Draft goods receipt cancelled. Purchase order remains Pending because other receipts are still active.'
+            : 'Draft goods receipt cancelled.',
+      );
       setShowDetailsModal(false);
       setSelectedGR(null);
       queryClient.invalidateQueries({ queryKey: ['goods-receipts'] });
+      queryClient.invalidateQueries({ queryKey: ['purchase-orders'] });
     } catch (err) {
       handleApiError(err, { fallback: 'Failed to cancel draft goods receipt' });
     }
@@ -3954,7 +3963,6 @@ function GRItemRow({
   checkBatchDuplicate,
   isFromPO,
   itemIndex,
-  totalItems: _totalItems,
   bundledUoms,
   destinationStores,
   storeLabelMap,

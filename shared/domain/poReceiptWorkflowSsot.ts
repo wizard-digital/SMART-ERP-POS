@@ -9,6 +9,8 @@
  *    No "Reopened (reversed)" noise — the economic document is unwound.
  *    After the user resubmits (DRAFT→PENDING), status stays PENDING for Send to supplier —
  *    list heal must not force PENDING back to DRAFT from historical reversed GRs.
+ *    Cancelling a draft GR also returns its PENDING PO to DRAFT when no net goods remain received.
+ *    If other receipts still contain received goods, the PO remains PENDING.
  * 5. Partial open with remaining net → PENDING (Partially Received).
  * 6. Submitted, never received → PENDING (Awaiting Receipt).
  *

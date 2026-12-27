@@ -578,6 +578,9 @@ export const purchaseOrderService = {
       // Maintenance mode guard (replaces trg_maintenance_check_po)
       await checkMaintenanceMode(client);
 
+      // Serialize sending with cancellation of the linked goods receipt.
+      await client.query('SELECT id FROM purchase_orders WHERE id = $1 FOR UPDATE', [id]);
+
       // Get PO with items
       const poResult = await purchaseOrderRepository.getPOById(client, id);
 
