@@ -66,7 +66,8 @@ import { toastApiError } from '../../utils/errorHandler';
 import { docIntDialogStaleAfter } from './docIntActionErrors';
 import { basisLabel, photoLineEvidence, type PhotoField } from './docIntPhotoEvidence';
 import { DocIntDocumentViewer, type DocIntSelection } from './DocIntDocumentViewer';
-import { DocIntFieldReviewList, DocIntHeaderDateField, docIntFormatValue as money } from './DocIntFieldReview';
+import { DocIntFieldReviewList, DocIntHeaderDateField } from './DocIntFieldReview';
+import { docIntFormatValue as money } from './docIntFieldFormat';
 import {
   docIntFieldReviews,
   docIntReviewContext,
@@ -426,12 +427,14 @@ export default function DocumentIntelligencePage() {
   }, [previewUrl]);
 
   // Poll while OCR / extraction is in flight so queued photos leave "Queued".
+  const selectedDocumentId = selected?.document.id;
+  const selectedStatus = selected?.state?.status;
   useEffect(() => {
-    const status = selected?.state?.status;
-    if (!selected || (status !== 'QUEUED' && status !== 'PROCESSING' && status !== 'UPLOADED')) {
+    const status = selectedStatus;
+    if (!selectedDocumentId || (status !== 'QUEUED' && status !== 'PROCESSING' && status !== 'UPLOADED')) {
       return;
     }
-    const id = selected.document.id;
+    const id = selectedDocumentId;
     let stopped = false;
     let timer: number | undefined;
     const poll = async () => {
@@ -470,7 +473,7 @@ export default function DocumentIntelligencePage() {
       stopped = true;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [selected?.document.id, selected?.state?.status]);
+  }, [selectedDocumentId, selectedStatus]);
 
   // Background PDF lot scan: refresh the open document once it finishes (inputs are kept).
   useEffect(() => {
@@ -1909,7 +1912,7 @@ export default function DocumentIntelligencePage() {
                             : 'No line items extracted. Try a CSV/Excel file, or a PDF with embedded text.')}
                         </p>
                       ) : (
-                        <div className="docint-table-scroll">
+                        <ResponsiveTableWrapper className="docint-table-scroll">
                           <table
                             className="docint-lines"
                             data-docint-lines
@@ -2449,7 +2452,7 @@ export default function DocumentIntelligencePage() {
                               </tr>
                             </tfoot>
                           </table>
-                        </div>
+                        </ResponsiveTableWrapper>
                       )}
                       {summaryRows.length ? (
                         <details className="text-xs text-stone-600">
