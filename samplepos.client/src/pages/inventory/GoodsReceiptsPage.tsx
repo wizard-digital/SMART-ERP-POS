@@ -10,6 +10,7 @@ import { PARTNER_TRANSFER_KEYS, usePartnerImportByGoodsReceipt } from '../../hoo
 import { PARTNER_INBOUND_ROUTE } from '@shared/cross-tenant-transfer/routes';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Decimal from 'decimal.js';
+import { normalizeConversionFactor } from '../../../../shared/utils/po-line-uom';
 import { downloadFile } from '../../utils/download';
 import { getBusinessDate } from '../../utils/businessDate';
 import { grBillableLineTotal, splitGRReceiptQuantities } from '../../utils/grReceiptQuantity';
@@ -4000,7 +4001,6 @@ function GRItemRow({
   const displayUnitCost = Number(es.unitCost ?? item.unitCost ?? item.unit_cost ?? 0);
   const poUnitPrice = Number(item.po_unit_price ?? item.poUnitPrice ?? 0);
   const prodUnitPrice = Number(item.product_cost_price ?? item.productCostPrice ?? 0);
-  const costBaseline = baseline === 'PO' ? poUnitPrice : prodUnitPrice;
 
   // Use bundled UoM data from GR detail response (no per-item fetch)
   const uomList = bundledUoms;
@@ -4012,6 +4012,18 @@ function GRItemRow({
   const defaultUom = poUom || uomList.find(u => u.isDefault) || uomList[0];
   // UomSelector option values use master uoms.id (uomId), not product_uoms.id
   const selectedUomId = es.selectedUomId || defaultUom?.uomId || itemUomId;
+  const storedFactor = normalizeConversionFactor(
+    item.conversionFactor ?? item.conversion_factor ?? defaultUom?.conversionFactor ?? 1,
+  );
+  const activeUom = uomList.find(u => u.uomId === selectedUomId || u.id === selectedUomId);
+  const activeFactor =
+    es.selectedUomId && activeUom && activeUom.uomId !== defaultUom?.uomId
+      ? normalizeConversionFactor(activeUom.conversionFactor)
+      : storedFactor;
+  const costBaseline =
+    baseline === 'PO'
+      ? new Decimal(poUnitPrice).div(storedFactor).times(activeFactor).toNumber()
+      : new Decimal(prodUnitPrice).times(activeFactor).toNumber();
 
   const displayedOrdered = ordered;
   const displayedReceived = receivedQty;
@@ -4098,9 +4110,16 @@ function GRItemRow({
             prefetchedUoms={uomList as ProductUomDetail[]}
             className="text-sm"
             onChange={(params) => {
+              // Saved receipts retain their stored unit cost until the user changes the unit.
+              if (params.initial) return;
               onFieldChange(item.id, 'selectedUomId', params.uomId || '');
               if (!isFromPO) {
-                onFieldChange(item.id, 'unitCost', parseFloat(params.newCost));
+                const convertedCost = new Decimal(displayUnitCost || 0)
+                  .div(activeFactor)
+                  .times(normalizeConversionFactor(params.conversionFactor))
+                  .toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
+                  .toNumber();
+                onFieldChange(item.id, 'unitCost', convertedCost);
               }
             }}
           />

@@ -418,8 +418,8 @@ export const api = {
         uomId: string;
         conversionFactor: number;
         isDefault?: boolean;
-        overrideCost?: number;
-        overridePrice?: number;
+        overrideCost?: number | null;
+        overridePrice?: number | null;
       }
     ) => apiClient.post<ApiResponse>(`products/${id}/uoms`, data),
     updateProductUom: (
@@ -429,8 +429,8 @@ export const api = {
         uomId?: string;
         conversionFactor?: number;
         isDefault?: boolean;
-        overrideCost?: number;
-        overridePrice?: number;
+        overrideCost?: number | null;
+        overridePrice?: number | null;
       }
     ) => apiClient.patch<ApiResponse>(`products/${productId}/uoms/${productUomId}`, data),
     deleteProductUom: (productId: string, productUomId: string) =>

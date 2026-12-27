@@ -1,4 +1,5 @@
 import { Pool, PoolClient } from 'pg';
+import { productUomsJsonSql } from './warehouse/inventoryStockSqlFragments.js';
 import { poItemNetReceivedQuantitySql, poItemOpenQuantitySql } from '../purchase-orders/purchaseOrderNetReceived.js';
 import { UnitOfWork } from '../../db/unitOfWork.js';
 import { lotService } from '../inventory-lot/lotService.js';
@@ -158,54 +159,7 @@ export const inventoryRepository = {
          CASE WHEN COALESCE(SUM(b.remaining_quantity), pi.quantity_on_hand) <= pi.reorder_level THEN true ELSE false END as needs_reorder,
          COALESCE(po_agg.qty_on_order, 0) as qty_on_order,
          0 as qty_reserved,
-         COALESCE(
-         (
-           SELECT json_agg(
-             json_build_object(
-               'uomId', pu.uom_id,
-               'name', u.name,
-               'symbol', u.symbol,
-               'conversionFactor', pu.conversion_factor,
-               'isDefault', pu.is_default,
-               'price', COALESCE(pu.price_override, pv.selling_price * pu.conversion_factor),
-               'cost', COALESCE(
-                 pu.cost_override,
-                 CASE
-                   WHEN pu.price_override IS NOT NULL AND pv.selling_price > 0
-                   THEN ROUND(
-                     (COALESCE(NULLIF(pv.average_cost, 0), pv.cost_price)::numeric / pv.selling_price::numeric)
-                     * pu.price_override::numeric,
-                     2
-                   )
-                   ELSE COALESCE(NULLIF(pv.average_cost, 0), pv.cost_price) * pu.conversion_factor
-                 END
-               ),
-               'priceIsOverridden', (pu.price_override IS NOT NULL),
-               'computedPrice', (pv.selling_price * pu.conversion_factor)
-             )
-           )
-           FROM product_uoms pu
-           JOIN uoms u ON pu.uom_id = u.id
-           WHERE pu.product_id = p.id
-         ),
-         (
-           SELECT json_build_array(
-             json_build_object(
-               'uomId', u.id,
-               'name', u.name,
-               'symbol', u.symbol,
-               'conversionFactor', 1,
-               'isDefault', true,
-               'price', pv.selling_price,
-               'cost', COALESCE(NULLIF(pv.average_cost, 0), pv.cost_price),
-               'priceIsOverridden', false,
-               'computedPrice', pv.selling_price
-             )
-           )
-           FROM uoms u
-           WHERE u.id = p.base_uom_id
-         )
-       ) as uoms
+       ${productUomsJsonSql('p', 'pv')} as uoms
        FROM products p
        LEFT JOIN product_inventory pi ON pi.product_id = p.id
        LEFT JOIN product_valuation pv ON pv.product_id = p.id

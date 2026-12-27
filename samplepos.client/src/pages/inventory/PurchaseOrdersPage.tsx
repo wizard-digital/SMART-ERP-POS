@@ -67,11 +67,10 @@ import {
 import type { ProcurementProduct } from '../../components/inventory/shared';
 import { UomSelector } from '../../components/inventory/UomSelector';
 import {
-  convertPoLineQuantityForUomChange,
+  changePoLineUom,
   finalizePoLineForSave,
   hydratePoLineMoney,
   poLineBaseCostFromDisplay,
-  poLineDisplayUnitCost,
   poLineTotal,
   resolveUnitCostAfterBlur,
   syncPoLineFromEnteredTotal,
@@ -119,6 +118,10 @@ interface POLineItem {
   costSource?: string;
   /** Set when server flagged purchase_uom_id as not in product_uoms */
   purchaseUomIncomplete?: boolean;
+  reorderBaseQty?: string;
+  uomInitialized?: boolean;
+  quantityEdited?: boolean;
+  costEdited?: boolean;
 }
 
 /** PO row — supports both snake_case (raw API) and camelCase (mapped) fields */
@@ -224,7 +227,7 @@ function LineItemRow({
   item: POLineItem;
   index: number;
   onUpdate: (id: string, field: keyof POLineItem, value: string) => void;
-  onUomChange: (id: string, uomId: string | null, newCost: string, factor: string, uomName: string) => void;
+  onUomChange: (id: string, uomId: string | null, newCost: string, factor: string, uomName: string, initial?: boolean) => void;
   onRemove: (id: string) => void;
   disabled: boolean;
   onQtyRef: (el: HTMLInputElement | null) => void;
@@ -320,8 +323,8 @@ function LineItemRow({
             baseCost={item.baseCost || item.unitCost}
             selectedUomId={item.selectedUomId}
             disabled={disabled}
-            onChange={({ uomId, newCost, conversionFactor: cf, uomName }) => {
-              onUomChange(item.id, uomId, newCost, cf, uomName);
+            onChange={({ uomId, newCost, conversionFactor: cf, uomName, initial }) => {
+              onUomChange(item.id, uomId, newCost, cf, uomName, initial);
             }}
             className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:ring-2 focus:ring-blue-500 focus:border-transparent"
           />
@@ -427,6 +430,8 @@ function mapReorderItemsToLineItems(items: ReorderItemState[]): POLineItem[] {
       lineTotal: total,
       baseCost: cost,
       selectedUomId: null,
+      conversionFactor: '1',
+      reorderBaseQty: qty,
       quantityOnHand: item.currentStock,
       reorderLevel: item.reorderPoint,
       reorderQuantity: qtyNum,
@@ -534,6 +539,10 @@ function CreatePOModal({ onClose, onSuccess, initialReorderItems }: CreatePOModa
       baseCost: initialCost, // Base unit cost for UOM recalculation
       selectedUomId: product.effectivePurchaseUomId ?? null,
       conversionFactor: '1',
+      reorderBaseQty:
+        product.quantityOnHand <= product.reorderLevel && product.reorderQuantity > 0
+          ? suggestedQty
+          : undefined,
       quantityOnHand: product.quantityOnHand,
       reorderLevel: product.reorderLevel,
       reorderQuantity: product.reorderQuantity,
@@ -560,6 +569,12 @@ function CreatePOModal({ onClose, onSuccess, initialReorderItems }: CreatePOModa
       prevItems.map((item) => {
         if (item.id !== id) return item;
         const updated = { ...item, [field]: value };
+        if (field === 'quantity') {
+          updated.quantityEdited = true;
+          updated.reorderBaseQty = undefined;
+        } else if ((field === 'unitCost' || field === 'lineTotal') && !item.uomInitialized) {
+          updated.costEdited = true;
+        }
         try {
           if (field === 'unitCost') {
             // Unit cost changed → recalculate line total and keep baseCost in sync
@@ -586,25 +601,14 @@ function CreatePOModal({ onClose, onSuccess, initialReorderItems }: CreatePOModa
     );
   }, []);
 
-  // UOM change: recalc display cost from baseCost × factor; convert qty to preserve base quantity
-  const handleUomChange = useCallback((id: string, uomId: string | null, _newCost: string, factor: string, uomName: string) => {
+  // UOM change: keep the ordered count and convert cost; reorder suggestions retain base demand
+  const handleUomChange = useCallback((id: string, uomId: string | null, _newCost: string, factor: string, uomName: string, initial?: boolean) => {
     setLineItems((prev) =>
-      prev.map((item) => {
-        if (item.id !== id) return item;
-        const oldFactor = item.conversionFactor || '1';
-        const quantity = convertPoLineQuantityForUomChange(item.quantity, oldFactor, factor);
-        const unitCost = poLineDisplayUnitCost(item.baseCost || item.unitCost, factor);
-        const lineTotal = poLineTotal(quantity, unitCost);
-        return {
-          ...item,
-          selectedUomId: uomId,
-          quantity,
-          unitCost,
-          lineTotal,
-          conversionFactor: factor,
-          selectedUomName: uomName,
-        };
-      })
+      prev.map((item) =>
+        item.id === id
+          ? changePoLineUom(item, { uomId, factor, uomName, initial })
+          : item
+      )
     );
   }, []);
 
@@ -958,14 +962,10 @@ function EditPOModal({ po, onClose, onSuccess }: EditPOModalProps) {
       const cost = String(item.unit_price || item.unitCost || 0);
       const qty = String(item.ordered_quantity || item.quantity || 0);
       const factor = Number(item.conversion_factor || item.conversionFactor || 1);
-      const productBaseCost = Number(item.product_cost_price || item.productCostPrice || 0);
       const storedTotal = item.total_price ?? item.totalPrice ?? item.lineTotal;
       const money = hydratePoLineMoney(qty, cost, storedTotal);
-      const derivedBaseCost = productBaseCost > 0
-        ? String(productBaseCost)
-        : factor > 1
-          ? new Decimal(money.unitCost).dividedBy(factor).toFixed(6).replace(/\.?0+$/, '') || '0'
-          : money.unitCost;
+      // The saved purchase line is the source for subsequent unit conversions.
+      const derivedBaseCost = poLineBaseCostFromDisplay(money.unitCost, factor);
       return {
         id: item.id || `existing-${Math.random()}`,
         productId: item.product_id || item.productId || '',
@@ -977,6 +977,8 @@ function EditPOModal({ po, onClose, onSuccess }: EditPOModalProps) {
         selectedUomId: item.uom_id || item.uomId || null,
         selectedUomName: item.uom_name || item.uomName || undefined,
         conversionFactor: String(factor),
+        uomInitialized: true,
+        savedFactorMissing: !(Number(item.conversion_factor || item.conversionFactor || 0) > 0),
         quantityOnHand: undefined,
         reorderLevel: undefined,
         reorderQuantity: undefined,
@@ -1052,6 +1054,10 @@ function EditPOModal({ po, onClose, onSuccess }: EditPOModalProps) {
       baseCost: initialCost,
       selectedUomId: product.effectivePurchaseUomId ?? null,
       conversionFactor: '1',
+      reorderBaseQty:
+        product.quantityOnHand <= product.reorderLevel && product.reorderQuantity > 0
+          ? suggestedQty
+          : undefined,
       quantityOnHand: product.quantityOnHand,
       reorderLevel: product.reorderLevel,
       reorderQuantity: product.reorderQuantity,
@@ -1073,6 +1079,12 @@ function EditPOModal({ po, onClose, onSuccess }: EditPOModalProps) {
       prev.map((item) => {
         if (item.id !== id) return item;
         const updated = { ...item, [field]: value };
+        if (field === 'quantity') {
+          updated.quantityEdited = true;
+          updated.reorderBaseQty = undefined;
+        } else if ((field === 'unitCost' || field === 'lineTotal') && !item.uomInitialized) {
+          updated.costEdited = true;
+        }
         try {
           if (field === 'unitCost') {
             updated.lineTotal = poLineTotal(updated.quantity, value);
@@ -1096,25 +1108,14 @@ function EditPOModal({ po, onClose, onSuccess }: EditPOModalProps) {
     );
   }, []);
 
-  // UOM change: recalc display cost from baseCost × factor; convert qty to preserve base quantity
-  const handleUomChange = useCallback((id: string, uomId: string | null, _newCost: string, factor: string, uomName: string) => {
+  // UOM change: keep the ordered count and convert cost; reorder suggestions retain base demand
+  const handleUomChange = useCallback((id: string, uomId: string | null, _newCost: string, factor: string, uomName: string, initial?: boolean) => {
     setLineItems((prev) =>
-      prev.map((item) => {
-        if (item.id !== id) return item;
-        const oldFactor = item.conversionFactor || '1';
-        const quantity = convertPoLineQuantityForUomChange(item.quantity, oldFactor, factor);
-        const unitCost = poLineDisplayUnitCost(item.baseCost || item.unitCost, factor);
-        const lineTotal = poLineTotal(quantity, unitCost);
-        return {
-          ...item,
-          selectedUomId: uomId,
-          quantity,
-          unitCost,
-          lineTotal,
-          conversionFactor: factor,
-          selectedUomName: uomName,
-        };
-      })
+      prev.map((item) =>
+        item.id === id
+          ? changePoLineUom(item, { uomId, factor, uomName, initial })
+          : item
+      )
     );
   }, []);
 

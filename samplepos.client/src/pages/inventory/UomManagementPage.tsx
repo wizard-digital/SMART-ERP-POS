@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { normalizeUomOverride } from '@shared/utils/uom-pricing';
 
 function authHeaders() {
   const token = localStorage.getItem('auth_token');
@@ -284,8 +285,8 @@ export default function UomManagementPage() {
                     <div className="text-sm text-gray-900">
                       {pu.uomName}{pu.uomSymbol ? ` (${pu.uomSymbol})` : ''} × {pu.conversionFactor} {pu.isDefault ? <span className="ml-2 text-xs px-2 py-0.5 bg-gray-100 rounded">default</span> : null}
                     </div>
-                    {(pu.priceOverride || pu.costOverride || pu.barcode) && (
-                      <div className="text-xs text-gray-500 mt-1">Overrides: {pu.costOverride ? `Cost ${pu.costOverride}` : ''} {pu.priceOverride ? `Price ${pu.priceOverride}` : ''} {pu.barcode ? `Barcode ${pu.barcode}` : ''}</div>
+                    {(normalizeUomOverride(pu.priceOverride) !== null || normalizeUomOverride(pu.costOverride) !== null || pu.barcode) && (
+                      <div className="text-xs text-gray-500 mt-1">Overrides: {normalizeUomOverride(pu.costOverride) !== null ? `Cost ${pu.costOverride}` : ''} {normalizeUomOverride(pu.priceOverride) !== null ? `Price ${pu.priceOverride}` : ''} {pu.barcode ? `Barcode ${pu.barcode}` : ''}</div>
                     )}
                   </li>
                 ))}

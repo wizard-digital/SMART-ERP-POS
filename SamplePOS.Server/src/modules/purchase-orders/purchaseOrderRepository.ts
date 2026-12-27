@@ -64,6 +64,9 @@ export interface PurchaseOrderItem {
   openQuantity?: number;
   uomId?: string | null;
   uomName?: string | null;
+  conversionFactor?: number;
+  baseQty?: number | null;
+  baseUomId?: string | null;
 }
 
 export interface CreatePOData {
@@ -163,6 +166,11 @@ function mapPurchaseOrderItemRow(row: DbRow): PurchaseOrderItem {
           : undefined,
     uomId: (row.uomId ?? row.uom_id ?? null) as string | null,
     uomName: (row.uomName ?? row.uom_name ?? null) as string | null,
+    conversionFactor: Number(
+      row.resolved_conversion_factor ?? row.conversionFactor ?? row.conversion_factor ?? 1,
+    ),
+    baseQty: row.base_qty != null ? Number(row.base_qty) : null,
+    baseUomId: (row.base_uom_id ?? null) as string | null,
   };
 }
 
@@ -224,6 +232,7 @@ export const purchaseOrderRepository = {
       data.items.map((item) => ({ quantity: item.quantity, unitCost: item.unitCost })),
     ).toNumber();
 
+    // Insert as DRAFT until the lines exist; then promote to PENDING.
     // PENDING: open for Finalize; COMPLETED only after GR posts (syncPOStatusWithReceipts)
     const poResult = await pool.query(
       `INSERT INTO purchase_orders (
@@ -250,21 +259,34 @@ export const purchaseOrderRepository = {
         data.expectedDate,
         data.notes || `Auto-generated PO for manual goods receipt`,
         data.createdBy,
-        'PENDING',
-        totalAmount,
+        'DRAFT',
+        0,
         true, // Flag as manual receipt
       ]
     );
 
-    const po = poResult.rows[0];
+    const draft = poResult.rows[0];
 
     // Add PO items
     const itemsWithPOId = data.items.map((item) => ({
       ...item,
-      purchaseOrderId: po.id,
+      purchaseOrderId: draft.id,
     }));
 
     const items = await this.addPOItems(pool, itemsWithPOId);
+
+    // Validate the header against the persisted lines before opening the PO.
+    const pendingResult = await pool.query(
+      `UPDATE purchase_orders
+       SET status = $2, total_amount = $3
+       WHERE id = $1
+       RETURNING status, total_amount as "totalAmount", updated_at as "updatedAt"`,
+      [draft.id, 'PENDING', totalAmount],
+    );
+    if (!pendingResult.rows[0]) {
+      throw new Error(`Failed to open manual purchase order ${draft.id}`);
+    }
+    const po = { ...draft, ...pendingResult.rows[0] };
 
     return { po, items };
   },
@@ -362,6 +384,11 @@ export const purchaseOrderRepository = {
          p.name as product_name,
          COALESCE(u.name, def_u.name) as uom_name,
          COALESCE(pu.conversion_factor, 1)::numeric as conversion_factor,
+         COALESCE(
+           NULLIF((to_jsonb(poi)->>'conversion_factor')::numeric, 0),
+           pu.conversion_factor,
+           1
+         )::numeric as resolved_conversion_factor,
          COALESCE(pv.cost_price, 0)::numeric as product_cost_price,
          ROUND(COALESCE(poi.received_quantity, 0)::numeric, 4) AS gross_received_quantity,
          ROUND((${returnedSql})::numeric, 4) AS returned_quantity,

@@ -22,6 +22,7 @@ import {
   residualFactorChangeBlockedReason,
 } from '../../../../shared/domain/muomLifecycleSsot.js';
 import logger from '../../utils/logger.js';
+import { normalizeUomOverride } from '../../../../shared/utils/uom-pricing.js';
 
 type Queryable = pg.Pool | pg.PoolClient;
 
@@ -848,12 +849,21 @@ async function clearRedundantOverrides(
   costOverride: number | null,
   priceOverride: number | null,
 ): Promise<{ costOverride: number | null; priceOverride: number | null }> {
-  if (conversionFactor <= 1 || (costOverride === null && priceOverride === null)) {
+  // Blank and zero mean automatic conversion.
+  costOverride = normalizeUomOverride(costOverride);
+  priceOverride = normalizeUomOverride(priceOverride);
+
+  if (costOverride === null && priceOverride === null) {
     return { costOverride, priceOverride };
   }
 
+  // Use the same valuation source as POS and procurement.
   const productResult = await pool.query(
-    'SELECT cost_price, selling_price FROM products WHERE id = $1',
+    `SELECT COALESCE(pv.cost_price, p.cost_price) AS cost_price,
+            COALESCE(pv.selling_price, p.selling_price) AS selling_price
+     FROM products p
+     LEFT JOIN product_valuation pv ON pv.product_id = p.id
+     WHERE p.id = $1`,
     [productId]
   );
   const product = productResult.rows[0];
@@ -999,7 +1009,7 @@ export async function addProductUom(input: unknown, auditContext?: AuditContext,
     let costOverride = data.costOverride ?? null;
     let priceOverride = data.priceOverride ?? null;
     ({ costOverride, priceOverride } = await clearRedundantOverrides(
-      pool, data.productId, data.conversionFactor, costOverride, priceOverride
+      client, data.productId, data.conversionFactor, costOverride, priceOverride
     ));
 
     const result = await repo.createProductUom(
@@ -1123,8 +1133,12 @@ export async function updateProductUom(
         client,
         existing.productId,
         factor,
-        costOverride ?? null,
-        priceOverride ?? null,
+        costOverride !== undefined
+          ? costOverride
+          : normalizeUomOverride(existing.costOverride),
+        priceOverride !== undefined
+          ? priceOverride
+          : normalizeUomOverride(existing.priceOverride),
       );
       costOverride = cleared.costOverride;
       priceOverride = cleared.priceOverride;

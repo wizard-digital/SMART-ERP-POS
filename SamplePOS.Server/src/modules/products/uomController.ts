@@ -140,11 +140,12 @@ export const updateProductUom = asyncHandler(async (req, res) => {
   if (validated.isDefault !== undefined) {
     normalized.isDefault = validated.isDefault;
   }
+  // Preserve explicit null so clearing an override restores automatic conversion.
   if (validated.priceOverride !== undefined || validated.overridePrice !== undefined) {
-    normalized.priceOverride = validated.priceOverride ?? validated.overridePrice;
+    normalized.priceOverride = validated.priceOverride ?? validated.overridePrice ?? null;
   }
   if (validated.costOverride !== undefined || validated.overrideCost !== undefined) {
-    normalized.costOverride = validated.costOverride ?? validated.overrideCost;
+    normalized.costOverride = validated.costOverride ?? validated.overrideCost ?? null;
   }
 
   // Build audit context

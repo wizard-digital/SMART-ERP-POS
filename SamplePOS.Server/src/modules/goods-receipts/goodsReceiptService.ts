@@ -452,17 +452,6 @@ export const goodsReceiptService = {
             logger.warn('BR-PO-008: Quantity variance threshold exceeded', qtyVariance);
           }
 
-          // BR-PO-007: Check cost variance (if base cost exists)
-          if (productData && productData.cost_price) {
-            const costVariance = PurchaseOrderBusinessRules.validateCostVariance(
-              Money.parseDb(productData.cost_price).toNumber(),
-              unitCost,
-              10
-            );
-            if (costVariance.exceeded) {
-              logger.warn('BR-PO-007: Cost variance threshold exceeded', costVariance);
-            }
-          }
         }
 
         // BR-INV-003: Validate expiry date
@@ -504,6 +493,18 @@ export const goodsReceiptService = {
           client,
         );
         const grBaseQty = PricingEngine.calculateBaseQuantity(receivedQty, grConversionFactor).toNumber();
+
+        // BR-PO-007: Compare costs in the same base unit.
+        if (receivedQty > 0 && productData && productData.cost_price) {
+          const costVariance = PurchaseOrderBusinessRules.validateCostVariance(
+            Money.parseDb(productData.cost_price).toNumber(),
+            PricingEngine.normalizeDisplayUnitCost(unitCost, grConversionFactor).toNumber(),
+            10
+          );
+          if (costVariance.exceeded) {
+            logger.warn('BR-PO-007: Cost variance threshold exceeded', costVariance);
+          }
+        }
 
         itemsToInsert.push({
           goodsReceiptId: gr.id,

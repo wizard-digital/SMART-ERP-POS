@@ -100,6 +100,141 @@ export function convertPoLineQuantityForUomChange(
   return displayQtyFromBase(baseQty, newFactor);
 }
 
+export interface PoLineUomState {
+  quantity: string;
+  unitCost: string;
+  lineTotal: string;
+  baseCost: string;
+  selectedUomId?: string | null;
+  selectedUomName?: string;
+  conversionFactor?: string;
+  /** Base-unit reorder suggestion, retained until the user edits the quantity. */
+  reorderBaseQty?: string;
+  /** True once the line's displayed values belong to its selected unit. */
+  uomInitialized?: boolean;
+  /** True when the user changed the quantity before the units finished loading. */
+  quantityEdited?: boolean;
+  /** True when the user changed the cost before the units finished loading. */
+  costEdited?: boolean;
+  /** Saved line whose conversion factor was not included in the API response. */
+  savedFactorMissing?: boolean;
+}
+
+export interface PoLineUomSelection {
+  uomId: string | null;
+  factor: string;
+  uomName: string;
+  initial?: boolean;
+}
+
+/** Reorder demand is stored in base units; order enough whole purchase units to cover it. */
+export function poReorderQuantityForUom(baseQty: string | number, factor: string | number): string {
+  const f = new Decimal(normalizeConversionFactor(factor));
+  const base = new Decimal(baseQty || 0);
+  if (f.eq(1)) return base.toFixed();
+  const exact = base.div(f);
+  if (exact.isInteger()) return exact.toFixed(0);
+  return exact.toDecimalPlaces(0, Decimal.ROUND_UP).toFixed(0);
+}
+
+/**
+ * Shared create/edit PO unit change.
+ * User selection keeps the number of ordered units and converts the cost per unit.
+ * Initial selection of a purchase unit converts the base-unit reorder suggestion.
+ */
+export function changePoLineUom<T extends PoLineUomState>(
+  item: T,
+  selection: PoLineUomSelection,
+): T {
+  const factor = normalizeConversionFactor(selection.factor);
+  const oldFactor = normalizeConversionFactor(item.conversionFactor);
+  const sameUnit =
+    (item.selectedUomId ?? null) === selection.uomId &&
+    new Decimal(oldFactor).eq(factor);
+
+  if (
+    item.savedFactorMissing &&
+    (selection.initial || (item.selectedUomId ?? null) === selection.uomId)
+  ) {
+    // Resolve the saved unit from the selector without changing the saved money.
+    return {
+      ...item,
+      baseCost: poLineBaseCostFromDisplay(item.unitCost, factor),
+      conversionFactor: factor,
+      selectedUomId: selection.uomId,
+      selectedUomName: selection.uomName,
+      savedFactorMissing: false,
+    };
+  }
+
+  // Opening or synchronizing an existing line must not rewrite saved values.
+  if (item.uomInitialized && (selection.initial || sameUnit) && new Decimal(oldFactor).eq(factor)) {
+    return {
+      ...item,
+      selectedUomId: selection.uomId,
+      selectedUomName: selection.uomName,
+    };
+  }
+
+  let quantity = item.quantity;
+  if (!item.uomInitialized && selection.initial && item.reorderBaseQty !== undefined && !item.quantityEdited) {
+    quantity = poReorderQuantityForUom(item.reorderBaseQty, factor);
+  }
+
+  let baseCost = item.baseCost;
+  let unitCost: string;
+
+  if (!item.uomInitialized && item.costEdited) {
+    // The user entered a cost while the selector already displayed the target unit.
+    unitCost = item.unitCost;
+    baseCost = poLineBaseCostFromDisplay(unitCost, factor);
+  } else {
+    if (baseCost === '' || baseCost == null) {
+      baseCost = poLineBaseCostFromDisplay(item.unitCost, oldFactor);
+    }
+    unitCost = poLineDisplayUnitCost(baseCost, factor);
+  }
+
+  let lineTotal = item.lineTotal;
+  try {
+    lineTotal = poLineTotal(quantity || 0, unitCost || 0);
+  } catch {
+    // Keep the current total while an input is incomplete.
+  }
+
+  return {
+    ...item,
+    selectedUomId: selection.uomId,
+    quantity,
+    unitCost,
+    lineTotal,
+    baseCost,
+    conversionFactor: factor,
+    selectedUomName: selection.uomName,
+    uomInitialized: true,
+    reorderBaseQty: undefined,
+  };
+}
+
+/** Compare a purchase-unit cost with a reference cost expressed in base or another unit. */
+export function poCostVariance(
+  unitCost: number | string,
+  referenceCost: number | string,
+  referenceFactor: number | string = 1,
+): { absolute: number; percent: number; baseline: number } | null {
+  const baseline = PricingEngine.denormalizeBaseUnitCost(
+    referenceCost || 0,
+    normalizeConversionFactor(referenceFactor),
+  );
+  if (!baseline.gt(0)) return null;
+  const diff = new Decimal(unitCost || 0).minus(baseline);
+  return {
+    absolute: diff.toNumber(),
+    percent: diff.div(baseline).times(100).toNumber(),
+    baseline: baseline.toNumber(),
+  };
+}
+
 export function poLineDisplayUnitCost(
   baseCost: number | string,
   factor: number | string = 1,

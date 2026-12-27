@@ -10,6 +10,7 @@
  */
 
 import apiClient from '../utils/api';
+import { normalizeUomOverride, resolveUomValue } from '@shared/utils/uom-pricing';
 import type { TaxDefinitionLike } from '@shared/utils/taxCompute';
 import { persistLocalStorage, isQuotaExceededError } from '../lib/originStorageQuota';
 
@@ -175,10 +176,36 @@ export async function refreshTaxSnapshot(): Promise<void> {
 }
 
 // ── Catalog: read / write ─────────────────────────────────────
+/** Fill missing or zero unit values from the base unit, including previously cached catalogs. */
+export function normalizeCatalogUoms(product: CachedProduct): CachedProduct {
+    if (!product || !Array.isArray(product.uoms)) return product;
+    let changed = false;
+    const uoms = product.uoms.map((uom) => {
+        const hasPrice = normalizeUomOverride(uom.price) !== null;
+        const hasCost = normalizeUomOverride(uom.cost) !== null;
+        if (hasPrice && hasCost) return uom;
+        const nextPrice = hasPrice
+            ? uom.price
+            : resolveUomValue(product.sellingPrice, uom.conversionFactor);
+        const nextCost = hasCost
+            ? uom.cost
+            : resolveUomValue(product.costPrice, uom.conversionFactor);
+        if (Number(uom.price) === Number(nextPrice) && Number(uom.cost) === Number(nextCost)
+            && uom.price != null && uom.cost != null) {
+            return uom;
+        }
+        changed = true;
+        return { ...uom, price: nextPrice, cost: nextCost };
+    });
+    return changed ? { ...product, uoms } : product;
+}
+
 export function getCachedCatalog(): CachedProduct[] {
     try {
         const raw = localStorage.getItem(CATALOG_KEY);
-        return raw ? JSON.parse(raw) : [];
+        if (!raw) return [];
+        const products: CachedProduct[] = JSON.parse(raw);
+        return Array.isArray(products) ? products.map(normalizeCatalogUoms) : products;
     } catch {
         return [];
     }
@@ -372,6 +399,9 @@ async function syncProductCatalogOnce(): Promise<CachedProduct[]> {
         }
 
         // Persist catalog
+        for (let i = 0; i < products.length; i++) {
+            products[i] = normalizeCatalogUoms(products[i]);
+        }
         setCachedCatalog(products);
 
         // Build stock mirror

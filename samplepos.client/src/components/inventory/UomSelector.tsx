@@ -28,6 +28,8 @@ interface UomSelectorProps {
     newCost: string;
     conversionFactor: string;
     uomName: string;
+    /** True when the selector synchronizes loaded data rather than a user selection. */
+    initial?: boolean;
   }) => void;
   className?: string;
   /** Pre-fetched UoMs — when provided, skips the per-product API call */
@@ -66,13 +68,14 @@ export function UomSelector({
     [defaultUom],
   );
 
-  const emitDefault = () => {
+  const emitDefault = (initial = false) => {
     if (!defaultUom) {
       onChangeRef.current({
         uomId: null,
         newCost: computeUnitCost(baseCost),
         conversionFactor: '1',
         uomName: 'PCS',
+        initial,
       });
       return;
     }
@@ -81,6 +84,7 @@ export function UomSelector({
       newCost: computeUnitCost(baseCost, defaultUom.conversionFactor, defaultUom.costOverride),
       conversionFactor: String(defaultUom.conversionFactor),
       uomName: labelOf(defaultUom),
+      initial,
     });
   };
 
@@ -94,7 +98,7 @@ export function UomSelector({
       // No selection → stock/default UoM (real name), never "Base UoM"
       if (syncedUomRef.current === '__default__') return;
       syncedUomRef.current = '__default__';
-      emitDefault();
+      emitDefault(true);
       return;
     }
 
@@ -103,7 +107,7 @@ export function UomSelector({
     const selected = uoms.find((u) => u.uomId === selectedUomId || u.id === selectedUomId);
     if (!selected) {
       syncedUomRef.current = '__orphan__';
-      emitDefault();
+      emitDefault(true);
       return;
     }
 
@@ -113,6 +117,7 @@ export function UomSelector({
       newCost: computeUnitCost(baseCost, selected.conversionFactor, selected.costOverride),
       conversionFactor: String(selected.conversionFactor),
       uomName: labelOf(selected),
+      initial: true,
     });
   }, [disabled, selectedUomId, uoms, baseCost, defaultUom]);
 

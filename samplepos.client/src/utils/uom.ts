@@ -1,4 +1,5 @@
 import Decimal from 'decimal.js';
+import { normalizeUomOverride } from '../../../shared/utils/uom-pricing';
 
 Decimal.set({ precision: 20, rounding: Decimal.ROUND_HALF_UP });
 
@@ -17,8 +18,9 @@ export function computeUnitCost(
   override?: number | string | null
 ): string {
   const base = toDec(baseCost);
-  if (override !== undefined && override !== null && `${override}` !== '') {
-    return toDec(override).toFixed(2);
+  const explicit = normalizeUomOverride(override);
+  if (explicit !== null) {
+    return toDec(explicit).toFixed(2);
   }
   const f = toDec(factor ?? 1);
   return base.mul(f).toFixed(2);
@@ -30,8 +32,9 @@ export function computeUnitPrice(
   override?: number | string | null
 ): string {
   const base = toDec(basePrice);
-  if (override !== undefined && override !== null && `${override}` !== '') {
-    return toDec(override).toFixed(2);
+  const explicit = normalizeUomOverride(override);
+  if (explicit !== null) {
+    return toDec(explicit).toFixed(2);
   }
   const f = toDec(factor ?? 1);
   return base.mul(f).toFixed(2);

@@ -46,16 +46,18 @@ export function computeUomPrices(input: ComputeUomPricesInput): ComputeUomPrices
     }
 
     // Cost: use override if provided, otherwise derive from base
-    const unitCost = u.costOverride != null
-      ? new Decimal(u.costOverride)
+    const costOverride = normalizeUomOverride(u.costOverride);
+    const priceOverride = normalizeUomOverride(u.priceOverride);
+    const unitCost = costOverride !== null
+      ? new Decimal(costOverride)
       : baseCost.times(factor);
 
     // Price: use override or multiplier
     let sellingPrice: Decimal;
     let usedMultiplier = new Decimal(1);
 
-    if (u.priceOverride != null) {
-      sellingPrice = new Decimal(u.priceOverride);
+    if (priceOverride !== null) {
+      sellingPrice = new Decimal(priceOverride);
     } else {
       const multiplier = new Decimal(u.priceMultiplierOverride ?? defaultMultiplier);
       sellingPrice = unitCost.times(multiplier);
@@ -80,6 +82,30 @@ export function computeUomPrices(input: ComputeUomPricesInput): ComputeUomPrices
     baseCost: baseCost.toDecimalPlaces(currencyDecimals).toNumber(),
     rows,
   };
+}
+
+type UomValue = number | string | null | undefined;
+
+/** Only a positive, explicitly entered override replaces automatic unit conversion. */
+export function normalizeUomOverride(value: UomValue): number | null {
+  if (value === undefined || value === null || `${value}`.trim() === '') return null;
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/** Effective cost or selling price for one selected unit. */
+export function resolveUomValue(
+  baseValue: UomValue,
+  factor: UomValue = 1,
+  override?: UomValue,
+): number {
+  const explicit = normalizeUomOverride(override);
+  if (explicit !== null) return explicit;
+  const base = Number(baseValue ?? 0);
+  const f = Number(factor ?? 1);
+  if (!Number.isFinite(base)) return 0;
+  const safeFactor = Number.isFinite(f) && f > 0 ? f : 1;
+  return new Decimal(base).times(safeFactor).toNumber();
 }
 
 /**

@@ -3,7 +3,13 @@ import { DatePicker } from "@/components/ui/date-picker";
 import { useState } from "react";
 import { useCreateGoodsReceipt } from "@/hooks/useGoodsReceipts";
 import { Loader2, Trash2, Plus } from "lucide-react";
-import Decimal from "decimal.js";
+import {
+  normalizeConversionFactor,
+  poCostVariance,
+  poLineBaseCostFromDisplay,
+  poLineDisplayUnitCost,
+} from "../../../../shared/utils/po-line-uom";
+import { PricingEngine } from "../../../../shared/utils/pricingEngine";
 import type { ApiResponse } from "@/types/api";
 import { AxiosError } from "axios";
 import { getBusinessDate } from "@/utils/businessDate";
@@ -32,6 +38,8 @@ interface ManualGRItem {
   trackExpiry?: boolean;
   selectedUomId?: string | null;
   conversionFactor?: string;
+  /** Base cost of a cost entered by the user; preserved across unit changes. */
+  editedBaseCost?: string;
 }
 
 interface ManualGRModalProps {
@@ -119,17 +127,18 @@ export default function ManualGRModal({ open, onClose }: ManualGRModalProps) {
   };
 
   const calculateVariance = (item: ManualGRItem) => {
-    if (item.productCostPrice === 0) return { percent: 0, color: "text-gray-600" };
+    const variance = poCostVariance(
+      item.unitCost,
+      item.productCostPrice,
+      item.conversionFactor || "1",
+    );
+    if (!variance) return { percent: 0, color: "text-gray-600" };
 
-    const current = new Decimal(item.unitCost);
-    const baseline = new Decimal(item.productCostPrice);
-    const diff = current.minus(baseline);
-    const percent = diff.div(baseline).times(100);
-
-    if (percent.gt(0)) {
-      return { percent: percent.toNumber(), color: "text-red-600", prefix: "+" };
-    } else if (percent.lt(0)) {
-      return { percent: percent.toNumber(), color: "text-green-600", prefix: "" };
+    const percent = variance.percent;
+    if (percent > 0) {
+      return { percent, color: "text-red-600", prefix: "+" };
+    } else if (percent < 0) {
+      return { percent, color: "text-green-600", prefix: "" };
     }
     return { percent: 0, color: "text-gray-600", prefix: "" };
   };
@@ -315,9 +324,38 @@ export default function ManualGRModal({ open, onClose }: ManualGRModalProps) {
                             baseCost={item.productCostPrice}
                             selectedUomId={item.selectedUomId}
                             onChange={(params) => {
-                              updateItem(idx, "unitCost", parseFloat(params.newCost));
-                              updateItem(idx, "selectedUomId", params.uomId);
-                              updateItem(idx, "conversionFactor", params.conversionFactor);
+                              setSelectedItems((prev) =>
+                                prev.map((current, i) => {
+                                  if (i !== idx) return current;
+                                  let unitCost = parseFloat(params.newCost);
+                                  if (current.editedBaseCost !== undefined) {
+                                    unitCost =
+                                      params.initial && !current.conversionFactor
+                                        ? current.unitCost
+                                        : Number(
+                                            poLineDisplayUnitCost(
+                                              current.editedBaseCost,
+                                              params.conversionFactor,
+                                            ),
+                                          );
+                                  }
+                                  return {
+                                    ...current,
+                                    unitCost,
+                                    selectedUomId: params.uomId,
+                                    conversionFactor: params.conversionFactor,
+                                    editedBaseCost:
+                                      params.initial &&
+                                      !current.conversionFactor &&
+                                      current.editedBaseCost !== undefined
+                                        ? poLineBaseCostFromDisplay(
+                                            current.unitCost,
+                                            params.conversionFactor,
+                                          )
+                                        : current.editedBaseCost,
+                                  };
+                                }),
+                              );
                             }}
                             className="text-xs"
                           />
@@ -344,7 +382,23 @@ export default function ManualGRModal({ open, onClose }: ManualGRModalProps) {
                           step="1"
                           className="w-full px-2 py-1.5 border rounded"
                           value={item.unitCost}
-                          onChange={(e) => updateItem(idx, "unitCost", Number(e.target.value))}
+                          onChange={(e) => {
+                            const value = Number(e.target.value);
+                            setSelectedItems((prev) =>
+                              prev.map((current, i) =>
+                                i === idx
+                                  ? {
+                                      ...current,
+                                      unitCost: value,
+                                      editedBaseCost: poLineBaseCostFromDisplay(
+                                        value,
+                                        current.conversionFactor || "1",
+                                      ),
+                                    }
+                                  : current,
+                              ),
+                            );
+                          }}
                           placeholder="0.00"
                         />
                         <div className={`text-xs mt-1 ${variance.color}`}>
@@ -378,7 +432,10 @@ export default function ManualGRModal({ open, onClose }: ManualGRModalProps) {
                         <GrFefoExpiryWarning
                           productId={item.productId}
                           expiryDate={item.expiryDate}
-                          unitCost={item.unitCost}
+                          unitCost={PricingEngine.normalizeDisplayUnitCost(
+                            item.unitCost,
+                            normalizeConversionFactor(item.conversionFactor),
+                          ).toNumber()}
                         />
                       )}
                       <div className="flex justify-end">

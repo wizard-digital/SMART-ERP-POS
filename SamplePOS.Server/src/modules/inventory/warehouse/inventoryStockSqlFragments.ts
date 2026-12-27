@@ -11,11 +11,11 @@ export function productUomsJsonSql(productAlias = 'p', valuationAlias = 'pv'): s
                'symbol', u.symbol,
                'conversionFactor', pu.conversion_factor,
                'isDefault', pu.is_default,
-               'price', COALESCE(pu.price_override, ${valuationAlias}.selling_price * pu.conversion_factor),
+               'price', COALESCE(CASE WHEN pu.price_override > 0 THEN pu.price_override END, ${valuationAlias}.selling_price * pu.conversion_factor),
                'cost', COALESCE(
-                 pu.cost_override,
+                 CASE WHEN pu.cost_override > 0 THEN pu.cost_override END,
                  CASE
-                   WHEN pu.price_override IS NOT NULL AND ${valuationAlias}.selling_price > 0
+                   WHEN pu.price_override > 0 AND ${valuationAlias}.selling_price > 0
                    THEN ROUND(
                      (COALESCE(NULLIF(${valuationAlias}.average_cost, 0), ${valuationAlias}.cost_price)::numeric / ${valuationAlias}.selling_price::numeric)
                      * pu.price_override::numeric,
@@ -24,7 +24,7 @@ export function productUomsJsonSql(productAlias = 'p', valuationAlias = 'pv'): s
                    ELSE COALESCE(NULLIF(${valuationAlias}.average_cost, 0), ${valuationAlias}.cost_price) * pu.conversion_factor
                  END
                ),
-               'priceIsOverridden', (pu.price_override IS NOT NULL),
+               'priceIsOverridden', COALESCE(pu.price_override > 0, false),
                'computedPrice', (${valuationAlias}.selling_price * pu.conversion_factor)
              )
            )

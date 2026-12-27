@@ -4,6 +4,7 @@
 import Decimal from 'decimal.js';
 import type { Product } from '../../../../shared/zod/product.js';
 import type { DbProductUom } from './uomRepository.js';
+import { normalizeUomOverride } from '../../../../shared/utils/uom-pricing.js';
 
 export interface ProductUomData {
   id: string;
@@ -122,12 +123,13 @@ export class ProductWithUom {
     }
 
     // If override exists, use it
-    if (targetUom.costOverride) {
-      return new Decimal(targetUom.costOverride);
+    const costOverride = normalizeUomOverride(targetUom.costOverride);
+    if (costOverride !== null) {
+      return new Decimal(costOverride);
     }
 
     // When price is overridden, keep catalog margin (avoid factor-scaled cost vs flat price)
-    if (targetUom.priceOverride && this.basePrice.gt(0)) {
+    if (normalizeUomOverride(targetUom.priceOverride) !== null && this.basePrice.gt(0)) {
       const displayPrice = new Decimal(targetUom.priceOverride);
       return this.baseCost.div(this.basePrice).mul(displayPrice);
     }
@@ -154,8 +156,9 @@ export class ProductWithUom {
     }
 
     // If override exists, use it
-    if (targetUom.priceOverride) {
-      return new Decimal(targetUom.priceOverride);
+    const priceOverride = normalizeUomOverride(targetUom.priceOverride);
+    if (priceOverride !== null) {
+      return new Decimal(priceOverride);
     }
 
     // Otherwise derive from base price

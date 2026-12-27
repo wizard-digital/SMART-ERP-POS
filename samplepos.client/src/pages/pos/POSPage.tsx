@@ -23,7 +23,7 @@ import {
   DEFAULT_RECEIPT_PRINT_CONFIG,
   type ReceiptPrintConfig,
 } from '../../lib/receiptPrintConfig';
-import { computeUomPrices } from '@shared/utils/uom-pricing';
+import { computeUomPrices, normalizeUomOverride, resolveUomValue } from '@shared/utils/uom-pricing';
 import { buildCheckoutDiscountPayload } from '@shared/domain/saleDiscountSsot';
 import { previewPosCartTax, saleChargeTotal, previewDocumentTax } from '@shared/utils/documentTaxPreview';
 import {
@@ -243,6 +243,7 @@ interface POSProductInput {
   barcode?: string;
   unitOfMeasure?: string;
   costPrice?: number;
+  sellingPrice?: number;
   averageCost?: number;
   average_cost?: number;
   costingMethod?: string;
@@ -1536,10 +1537,23 @@ export default function POSPage() {
 
       // Use computeUomPrices to get correct price/cost for selected UoM
       type UomEntry = NonNullable<POSProductInput['uoms']>[number];
-      const uom: UomEntry | undefined =
+      const selectedCatalogUom: UomEntry | undefined =
         product.selectedUom ||
         product.uoms?.find((u: UomEntry) => u.isDefault) ||
         product.uoms?.[0];
+      const resolveCatalogUom = (entry: UomEntry): UomEntry => ({
+        ...entry,
+        price: resolveUomValue(product.sellingPrice, entry.conversionFactor, entry.price),
+        cost: resolveUomValue(
+          product.costPrice || product.averageCost || product.average_cost || 0,
+          entry.conversionFactor,
+          entry.cost,
+        ),
+      });
+      const uom: UomEntry | undefined = selectedCatalogUom
+        ? resolveCatalogUom(selectedCatalogUom)
+        : undefined;
+      const availableUoms = (product.uoms || []).map(resolveCatalogUom);
 
       // Handle case where UoM already has price/cost (from inventory API)
       if (uom && uom.price && uom.cost) {
@@ -1569,7 +1583,7 @@ export default function POSPage() {
           stockOnHand: product.stockOnHand,
           isTaxable: product.isTaxable ?? false,
           taxRate: product.taxRate || 0,
-          availableUoms: product.uoms || [],
+          availableUoms,
           selectedUomId: uom.uomId,
           baseCost: product.costPrice || product.averageCost || product.average_cost || 0,
         };
@@ -1634,7 +1648,7 @@ export default function POSPage() {
         stockOnHand: product.stockOnHand,
         isTaxable: product.isTaxable ?? false,
         taxRate: product.taxRate || 0,
-        availableUoms: product.uoms || [],
+        availableUoms,
         selectedUomId: uom?.uomId,
         baseCost: baseCost,
       };
@@ -1706,9 +1720,21 @@ export default function POSPage() {
 
       const convertedQty = getPosQuantityAfterUomChange();
 
-      // Update item with new UoM pricing
-      const newUnitPrice = newUom.price;
-      const newCostPrice = newUom.cost;
+      // Update item with new UoM pricing; derive values when the unit has no override.
+      const newFactor = Number(newUom.conversionFactor) || 1;
+      const defaultUom = item.availableUoms.find((u) => u.isDefault);
+      const referenceUom = item.availableUoms.find((u) => normalizeUomOverride(u.computedPrice) !== null);
+      let baseSellingPrice = 0;
+      if (referenceUom) {
+        baseSellingPrice = Number(referenceUom.computedPrice) / (Number(referenceUom.conversionFactor) || 1);
+      } else if (defaultUom && normalizeUomOverride(defaultUom.price) !== null) {
+        baseSellingPrice = Number(defaultUom.price) / (Number(defaultUom.conversionFactor) || 1);
+      } else {
+        const currentUom = item.availableUoms.find((u) => u.uomId === item.selectedUomId);
+        baseSellingPrice = Number(item.unitPrice || 0) / (Number(currentUom?.conversionFactor) || 1);
+      }
+      const newUnitPrice = resolveUomValue(baseSellingPrice, newFactor, newUom.price);
+      const newCostPrice = resolveUomValue(item.baseCost, newFactor, newUom.cost);
 
       const recalc = recalcPosCartLineFields({
         quantity: convertedQty,

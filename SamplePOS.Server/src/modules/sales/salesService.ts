@@ -3560,13 +3560,17 @@ export const salesService = {
           : Money.toNumber(new Decimal(displayQty).times(cf));
         const productId = String(item.productId);
         const batchId = item.batchId;
+        // sale_items.unit_cost is per selling unit; restored inventory is per base unit.
+        const restoredBaseUnitCost = Money.toNumber(
+          Money.parseDb(item.unitCost ?? 0).dividedBy(cf > 0 ? cf : 1),
+        );
 
         const multistoreRestored = await warehouseSaleVoidRestoreService.restoreVoidedSaleLine(
           client,
           {
             productId,
             quantity,
-            unitCost: Money.toNumber(Money.parseDb(item.unitCost ?? 0)),
+            unitCost: restoredBaseUnitCost,
             storeLocationId: item.storeLocationId,
             productLotId: item.productLotId,
             batchId,
@@ -3588,7 +3592,7 @@ export const salesService = {
         if (costingMethod === 'FIFO') {
           try {
             // Add back to cost layers
-            const unitCost = Money.toNumber(Money.parseDb(item.unitCost ?? 0));
+            const unitCost = restoredBaseUnitCost;
             await client.query(
               `INSERT INTO cost_layers (product_id, quantity, remaining_quantity, unit_cost, batch_number, created_at)
                VALUES ($1, $2, $3, $4, $5, CURRENT_TIMESTAMP)`,
@@ -3620,7 +3624,7 @@ export const salesService = {
             saleNumber: sale.sale_number,
           });
         } else {
-          const unitCost = Money.toNumber(Money.parseDb(item.unitCost ?? 0));
+          const unitCost = restoredBaseUnitCost;
           const restoredLot = await lotService.returnLot(client, {
             productId,
             batchId,
@@ -3658,7 +3662,7 @@ export const salesService = {
             batchId || null,
             'ADJUSTMENT_IN',
             quantity,
-            Money.toNumber(Money.parseDb(item.unitCost ?? 0)),
+            restoredBaseUnitCost,
             'VOID',
             saleId,
             `Void sale ${sale.sale_number}: ${voidReason}`,
@@ -4176,7 +4180,10 @@ export const salesService = {
             { saleItemId: saleItem.id, refundQty: refundQty.toNumber(), conversionFactor: storedConvFactor }
           );
         }
-        const unitCost = Money.toNumber(Money.parseDb(saleItem.unitCost));
+        // sale_items.unit_cost is per selling unit; restored inventory is per base unit.
+        const unitCost = Money.toNumber(
+          Money.parseDb(saleItem.unitCost).dividedBy(storedConvFactor > 0 ? storedConvFactor : 1),
+        );
 
         // Skip custom items (no inventory)
         if (!productId || saleItem.itemType === 'custom') {

@@ -47,7 +47,7 @@ import {
 import { useInventoryColumnPrefs } from '../../hooks/useInventoryColumnPrefs';
 import { getErrorMessage, api } from '../../utils/api';
 import Decimal from 'decimal.js';
-import { computeUomPrices } from '@shared/utils/uom-pricing';
+import { computeUomPrices, normalizeUomOverride, resolveUomValue } from '@shared/utils/uom-pricing';
 import { useQueryClient } from '@tanstack/react-query';
 import { DatePicker } from '../../components/ui/date-picker';
 import {
@@ -395,7 +395,6 @@ export default function ProductsPage() {
     conversionFactor: '1',
     isDefault: false,
   });
-  const [uomAutoApplied, setUomAutoApplied] = useState(false);
 
   // Load enterprise tax mappings when editing a product (explains "unticked but taxed" cases)
   useEffect(() => {
@@ -636,8 +635,8 @@ export default function ProductsPage() {
               uomSymbol: uom.uomSymbol ?? uom.uom?.symbol,
               conversionFactor: uom.conversionFactor.toString(),
               isDefault: uom.isDefault,
-              priceOverride: uom.priceOverride?.toString(),
-              costOverride: uom.costOverride?.toString(),
+              priceOverride: normalizeUomOverride(uom.priceOverride)?.toString() ?? '',
+              costOverride: normalizeUomOverride(uom.costOverride)?.toString() ?? '',
             }));
             setProductUoms(uoms);
           }
@@ -985,12 +984,13 @@ export default function ProductsPage() {
               uomId: uom.uomId,
               conversionFactor: parseFloat(uom.conversionFactor),
               isDefault: uom.isDefault,
-              overrideCost: uom.costOverride ? parseFloat(uom.costOverride) : undefined,
-              overridePrice: uom.priceOverride ? parseFloat(uom.priceOverride) : undefined,
+              overrideCost: normalizeUomOverride(uom.costOverride),
+              overridePrice: normalizeUomOverride(uom.priceOverride),
             });
           }
           // Invalidate product detail to refresh UoM data
           queryClient.invalidateQueries({ queryKey: productKeys.detail(productId) });
+          void queryClient.invalidateQueries({ queryKey: ['product-with-uoms', productId] });
         }
 
         setSuccessMessage('Product created successfully!');
@@ -1036,8 +1036,8 @@ export default function ProductsPage() {
                 uomId: uom.uomId,
                 conversionFactor: parseFloat(uom.conversionFactor),
                 isDefault: uom.isDefault,
-                overrideCost: uom.costOverride ? parseFloat(uom.costOverride) : undefined,
-                overridePrice: uom.priceOverride ? parseFloat(uom.priceOverride) : undefined,
+                overrideCost: normalizeUomOverride(uom.costOverride),
+                overridePrice: normalizeUomOverride(uom.priceOverride),
               };
               await api.products.updateProductUom(productId, uom.id, updateData);
             } else {
@@ -1045,8 +1045,8 @@ export default function ProductsPage() {
                 uomId: uom.uomId,
                 conversionFactor: parseFloat(uom.conversionFactor),
                 isDefault: uom.isDefault,
-                overrideCost: uom.costOverride ? parseFloat(uom.costOverride) : undefined,
-                overridePrice: uom.priceOverride ? parseFloat(uom.priceOverride) : undefined,
+                overrideCost: normalizeUomOverride(uom.costOverride),
+                overridePrice: normalizeUomOverride(uom.priceOverride),
               };
               await api.products.addProductUom(productId, addData);
             }
@@ -1059,6 +1059,7 @@ export default function ProductsPage() {
 
         // Invalidate product detail to refresh UoM data immediately
         queryClient.invalidateQueries({ queryKey: productKeys.detail(productId) });
+        void queryClient.invalidateQueries({ queryKey: ['product-with-uoms', productId] });
         queryClient.invalidateQueries({ queryKey: productKeys.lists() });
         setProductUoms([]);
         return; // Exit early since we already handled everything
@@ -1176,6 +1177,7 @@ export default function ProductsPage() {
     void queryClient.invalidateQueries({ queryKey: productKeys.lists() });
     if (formData.id) {
       void queryClient.invalidateQueries({ queryKey: productKeys.detail(formData.id) });
+      void queryClient.invalidateQueries({ queryKey: ['product-with-uoms', formData.id] });
     }
   };
 
@@ -1226,7 +1228,6 @@ export default function ProductsPage() {
       conversionFactor: '1',
       isDefault: !hasBaseUom,
     });
-    setUomAutoApplied(false);
     setEditingUomIndex(null);
     setShowAddUomForm(true);
   };
@@ -1237,10 +1238,9 @@ export default function ProductsPage() {
     setUomFormData({
       ...uom,
       conversionFactor: parseFloat(uom.conversionFactor).toString(),
-      costOverride: uom.costOverride ? Math.round(parseFloat(uom.costOverride)).toString() : undefined,
-      priceOverride: uom.priceOverride ? Math.round(parseFloat(uom.priceOverride)).toString() : undefined,
+      costOverride: normalizeUomOverride(uom.costOverride)?.toString() ?? '',
+      priceOverride: normalizeUomOverride(uom.priceOverride)?.toString() ?? '',
     });
-    setUomAutoApplied(false);
     setEditingUomIndex(index);
     setShowAddUomForm(true);
   };
@@ -1262,6 +1262,7 @@ export default function ProductsPage() {
 
         // Invalidate cache to refresh immediately
         queryClient.invalidateQueries({ queryKey: productKeys.detail(formData.id) });
+        void queryClient.invalidateQueries({ queryKey: ['product-with-uoms', formData.id] });
         queryClient.invalidateQueries({ queryKey: productKeys.lists() });
 
         setSuccessMessage('Unit of measure deleted successfully!');
@@ -1320,12 +1321,13 @@ export default function ProductsPage() {
             uomId: uomWithDetails.uomId,
             conversionFactor: parseFloat(uomWithDetails.conversionFactor),
             isDefault: uomWithDetails.isDefault,
-            overrideCost: uomWithDetails.costOverride ? parseFloat(uomWithDetails.costOverride) : undefined,
-            overridePrice: uomWithDetails.priceOverride ? parseFloat(uomWithDetails.priceOverride) : undefined,
+            overrideCost: normalizeUomOverride(uomWithDetails.costOverride),
+            overridePrice: normalizeUomOverride(uomWithDetails.priceOverride),
           });
 
           // Invalidate cache to refresh immediately
           queryClient.invalidateQueries({ queryKey: productKeys.detail(formData.id) });
+          void queryClient.invalidateQueries({ queryKey: ['product-with-uoms', formData.id] });
           queryClient.invalidateQueries({ queryKey: productKeys.lists() });
 
           setSuccessMessage('Unit of measure updated successfully!');
@@ -1348,8 +1350,8 @@ export default function ProductsPage() {
             uomId: uomWithDetails.uomId,
             conversionFactor: parseFloat(uomWithDetails.conversionFactor),
             isDefault: uomWithDetails.isDefault,
-            overrideCost: uomWithDetails.costOverride ? parseFloat(uomWithDetails.costOverride) : undefined,
-            overridePrice: uomWithDetails.priceOverride ? parseFloat(uomWithDetails.priceOverride) : undefined,
+            overrideCost: normalizeUomOverride(uomWithDetails.costOverride),
+            overridePrice: normalizeUomOverride(uomWithDetails.priceOverride),
           });
 
           // Update local state with returned ID
@@ -1362,6 +1364,7 @@ export default function ProductsPage() {
 
           // Invalidate cache to refresh immediately
           queryClient.invalidateQueries({ queryKey: productKeys.detail(formData.id) });
+          void queryClient.invalidateQueries({ queryKey: ['product-with-uoms', formData.id] });
           queryClient.invalidateQueries({ queryKey: productKeys.lists() });
 
           setSuccessMessage('Unit of measure added successfully!');
@@ -1388,7 +1391,6 @@ export default function ProductsPage() {
       conversionFactor: '1',
       isDefault: !hasBaseUom,
     });
-    setUomAutoApplied(false);
   };
 
   const handleSetDefaultUom = (index: number) => {
@@ -1399,43 +1401,7 @@ export default function ProductsPage() {
     setProductUoms(updated);
   };
 
-  // Persist auto-calculated MUoM values into overrides when empty
-  useEffect(() => {
-    if (!showAddUomForm) return;
-    const baseCost = parseFloat(formData.costPrice || '0') || 0;
-    const selling = parseFloat(formData.sellingPrice || '0') || 0;
-    const factor = parseFloat(uomFormData.conversionFactor || '0');
-    if (!baseCost || !factor || factor <= 0) return;
-
-    const defaultMultiplier = baseCost > 0 && selling > 0 ? selling / baseCost : 1.2;
-    // Only apply if overrides are empty to avoid clobbering user input
-    const needsCost = !uomFormData.costOverride || uomFormData.costOverride === '';
-    const needsPrice = !uomFormData.priceOverride || uomFormData.priceOverride === '';
-    if (!needsCost && !needsPrice && uomAutoApplied) return;
-
-    try {
-      // Get base UOM name from first productUom or use fallback
-      const baseUomName = productUoms[0]?.uomName || 'UNIT';
-
-      const result = computeUomPrices({
-        baseCost,
-        baseUomName,
-        units: [{ name: 'UNIT', factor }],
-        defaultMultiplier,
-        currencyDecimals: 0,
-      });
-      const row = result.rows[0];
-      const next: ProductUomFormData = { ...uomFormData };
-      if (needsCost) next.costOverride = String(row.unitCost);
-      if (needsPrice) next.priceOverride = String(row.sellingPrice);
-      if (needsCost || needsPrice) {
-        setUomFormData(next);
-        setUomAutoApplied(true);
-      }
-    } catch {
-      // UoM auto-fill is best-effort when product row data is incomplete
-    }
-  }, [showAddUomForm, uomFormData.conversionFactor, formData.costPrice, formData.sellingPrice, productUoms]);
+  // Blank override fields remain blank: cost and price are derived from the base unit.
 
   useSubmitOnEnter(showModal, !createProductMutation.isPending && !updateProductMutation.isPending, handleSave);
 
@@ -2836,7 +2802,13 @@ export default function ProductsPage() {
                   defaultMultiplier,
                   currencyDecimals: 0,
                 });
-                const row = result.rows[0];
+                const row = {
+                  ...result.rows[0],
+                  unitCost: resolveUomValue(baseCost, factor),
+                  sellingPrice: selling > 0
+                    ? resolveUomValue(selling, factor)
+                    : result.rows[0].sellingPrice,
+                };
                 const markupPct = Math.round((row.usedMultiplier - 1) * 100);
                 return (
                   <div className="mt-4 p-3 bg-blue-50 border border-blue-200 rounded">
