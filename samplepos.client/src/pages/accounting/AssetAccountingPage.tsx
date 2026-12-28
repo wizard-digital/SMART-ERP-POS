@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { formatCurrency } from '../../utils/currency';
 import { api } from '../../services/api';
-import { DatePicker } from '../../components/ui/date-picker';
+import { DatePicker, YearPicker } from '../../components/ui/date-picker';
 
 // ─── Types ──────────────────────────────────────────────────────────
 interface AssetCategory {
@@ -403,10 +403,16 @@ export default function AssetAccountingPage() {
           </p>
           <form onSubmit={handleRunDep} className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Fiscal Year</label>
-              <input type="number" min={2020} max={2099} value={depForm.year}
-                onChange={e => setDepForm({ ...depForm, year: parseInt(e.target.value) })}
-                required className="w-full px-3 py-2 border rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500" />
+              <label htmlFor="depreciation-fiscal-year" className="block text-sm font-medium text-gray-700 mb-1">Fiscal Year</label>
+              <YearPicker
+                id="depreciation-fiscal-year"
+                minYear={2020}
+                maxYear={2099}
+                value={depForm.year}
+                onChange={year => setDepForm(prev => ({ ...prev, year }))}
+                aria-label="Fiscal Year"
+                className="w-full"
+              />
             </div>
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">Period (Month)</label>

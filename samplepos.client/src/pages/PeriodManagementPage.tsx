@@ -4,7 +4,7 @@ import type { GuardHandle } from '../hooks/useTransactionGuard';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Calendar, Lock, Unlock, RefreshCw, CheckCircle, AlertTriangle, History, X, Plus } from 'lucide-react';
 import { formatTimestamp } from '../utils/businessDate';
-import { DatePicker } from '../components/ui/date-picker';
+import { DatePicker, YearPicker } from '../components/ui/date-picker';
 
 // Auth helper for fetch calls
 const authHeaders = (): HeadersInit => {
@@ -261,18 +261,12 @@ export default function PeriodManagementPage() {
                 <div className="flex items-center space-x-4">
                     <div>
                         <label htmlFor="periodYear" className="block text-sm font-medium text-gray-700 mb-1">Year</label>
-                        <select
+                        <YearPicker
                             id="periodYear"
                             value={selectedYear}
-                            onChange={(e) => setSelectedYear(parseInt(e.target.value))}
-                            className="px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500"
-                            title="Select year"
-                        >
-                            {[...Array(5)].map((_, i) => {
-                                const year = currentYear - 2 + i;
-                                return <option key={year} value={year}>{year}</option>;
-                            })}
-                        </select>
+                            onChange={setSelectedYear}
+                            aria-label="Select year"
+                        />
                     </div>
                     <button
                         onClick={() => refetch()}

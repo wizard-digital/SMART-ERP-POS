@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useFiscalYearStatus, useCloseFiscalYear } from '../../hooks/useAccountingModules';
+import { YearPicker } from '../../components/ui/date-picker';
 import { Calendar, Lock, CheckCircle, AlertTriangle, Loader2, ShieldCheck } from 'lucide-react';
 
 interface FiscalYearStatus {
@@ -46,15 +47,13 @@ export default function FiscalYearClosePage() {
       {/* Year Selector */}
       <div className="bg-white rounded-lg shadow p-4 flex items-center gap-4">
         <label className="text-sm font-medium text-gray-700">Fiscal Year</label>
-        <select
+        <YearPicker
           value={year}
-          onChange={(e) => setYear(Number(e.target.value))}
-          className="border rounded-md px-3 py-2 text-sm"
-        >
-          {Array.from({ length: 5 }, (_, i) => currentYear - i).map((y) => (
-            <option key={y} value={y}>{y}</option>
-          ))}
-        </select>
+          onChange={setYear}
+          minYear={currentYear - 4}
+          maxYear={currentYear}
+          aria-label="Fiscal Year"
+        />
       </div>
 
       {/* Status Card */}

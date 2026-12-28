@@ -11,6 +11,7 @@ import { api } from '../../utils/api';
 import { useCanAccess } from '../../authorization/useAuthorization';
 import { toast } from 'react-hot-toast';
 import { toastApiError } from '../../utils/errorHandler';
+import { DatePicker } from '@/components/ui/date-picker';
 
 interface BuffetLine {
   preparedProductId: string;
@@ -310,12 +311,7 @@ export default function KitchenBuffetSessionsPage() {
               </label>
               <label className="block text-sm">
                 <span className="text-stone-600">Service date</span>
-                <input
-                  type="date"
-                  className="mt-1 w-full rounded border border-stone-300 px-2 py-1.5"
-                  value={serviceDate}
-                  onChange={(e) => setServiceDate(e.target.value)}
-                />
+                <DatePicker value={serviceDate} onChange={setServiceDate} placeholder="Service date" aria-label="Service date" className="mt-1" />
               </label>
               <label className="block text-sm">
                 <span className="text-stone-600">Cover product</span>

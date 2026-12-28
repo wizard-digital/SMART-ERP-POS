@@ -67,6 +67,15 @@ export function formatTimestampTime(isoString: string | null | undefined): strin
     return date.toLocaleTimeString('en-GB', { timeZone: BUSINESS_TIMEZONE });
 }
 
+/** Convert a stored YYYY-MM-DD boundary to a local calendar date. */
+export function datePickerBoundary(value?: string | null): Date | undefined {
+    if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return undefined;
+    const [year, month, day] = value.split('-').map(Number);
+    const date = new Date(2000, 0, 1);
+    date.setFullYear(year, month - 1, day);
+    return Number.isNaN(date.getTime()) ? undefined : date;
+}
+
 /**
  * Add (or subtract) days from a 'YYYY-MM-DD' date string.
  * Pure arithmetic — no timezone drift.

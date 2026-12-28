@@ -12,7 +12,7 @@ import CustomerDeposits from '../../components/customers/CustomerDeposits';
 import StoreCredits from '../../components/customers/StoreCredits';
 import { CustomerQuotationsTab } from '../../components/customers/CustomerQuotationsTab';
 import { InvoiceSourceQuotationPanel } from '../../components/invoices/InvoiceSourceQuotationPanel';
-import { DatePicker } from '../../components/ui/date-picker';
+import { DatePicker, DateTimePicker } from '../../components/ui/date-picker';
 import { getBusinessDate, formatTimestamp, formatTimestampDate } from '../../utils/businessDate';
 import { pricingApi } from '../../api/pricing';
 import { useCustomerGroupsList } from '../../hooks/useCustomerGroups';
@@ -1532,7 +1532,7 @@ export default function CustomerDetailPage() {
                 </div>
                 <div>
                   <label htmlFor="paidAt" className="block text-sm font-medium text-gray-700">Date</label>
-                  <input id="paidAt" name="paidAt" type="datetime-local" value={payDate} onChange={(e) => setPayDate(e.target.value)} className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500" />
+                  <DateTimePicker id="paidAt" name="paidAt" aria-label="Payment date" value={payDate} onChange={setPayDate} className="mt-1 w-full" />
                 </div>
               </div>
               <div>

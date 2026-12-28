@@ -27,6 +27,7 @@ import {
   StoreIssueLinePicker,
   type StoreIssueDraftLine,
 } from './StoreIssueLinePicker';
+import { DatePicker } from '@/components/ui/date-picker';
 
 const ISSUED_TO: Array<{ value: StoreIssueIssuedTo; label: string }> = [
   { value: 'KITCHEN', label: 'Kitchen' },
@@ -298,14 +299,7 @@ export function StoreIssueCreateWorkspace({
             {display ? (
               <p className="mt-1 text-base font-semibold text-gray-900">{issueDate}</p>
             ) : (
-              <Input
-                id="store-issue-date"
-                type="date"
-                className="mt-1"
-                value={issueDate}
-                onChange={(e) => onIssueDateChange(e.target.value)}
-                disabled={disabled}
-              />
+              <DatePicker id="store-issue-date" value={issueDate} disabled={disabled} onChange={onIssueDateChange} placeholder="Date" aria-label="Date" className="mt-1" />
             )}
           </div>
           {warehouseMode ? (

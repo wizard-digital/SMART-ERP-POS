@@ -7,6 +7,7 @@ import { ResponsiveTableWrapper } from '../../components/ui/ResponsiveTableWrapp
 import { useBackendPermission } from '../../hooks/useBackendPermission';
 import { toastApiError } from '../../utils/errorHandler';
 import toast from 'react-hot-toast';
+import { DatePicker } from '@/components/ui/date-picker';
 
 type Profile = {
   legalForm: 'SOLE_PROPRIETOR' | 'COMPANY';
@@ -233,7 +234,7 @@ function RegisterView({ asOf, setAsOf, history }: { asOf: string; setAsOf: (valu
     <div className="bg-white rounded-lg shadow p-4 space-y-3">
       <label className="text-sm text-gray-700 flex flex-col sm:flex-row sm:items-center gap-2">
         As of
-        <input className="border rounded-md px-3 py-2 text-sm" type="date" value={asOf} onChange={(event) => setAsOf(event.target.value)} />
+        <DatePicker value={asOf} onChange={setAsOf} placeholder="As of" aria-label="As of" className="sm:w-auto" />
       </label>
       {!history && (
         <ResponsiveTableWrapper>
@@ -330,7 +331,7 @@ function IssueForm({ canIssue }: { canIssue: boolean }) {
         ))}
       </select>
       <input className="border rounded-md px-3 py-2 text-sm" value={quantity} onChange={(event) => setQuantity(event.target.value)} placeholder="Quantity" required />
-      <input className="border rounded-md px-3 py-2 text-sm" type="date" value={issueDate} onChange={(event) => setIssueDate(event.target.value)} required />
+      <DatePicker value={issueDate} required enforceRequired onChange={setIssueDate} placeholder="Issue date" aria-label="Issue date" />
       <input className="border rounded-md px-3 py-2 text-sm" value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="Consideration" required />
       <select className="border rounded-md px-3 py-2 text-sm" value={cash} onChange={(event) => setCash(event.target.value)}>
         <option value="">No cash received</option>
@@ -387,7 +388,7 @@ function TransferForm({ canTransfer }: { canTransfer: boolean }) {
         {(holders.data ?? []).map((holder) => <option key={holder.id} value={holder.id}>{holder.legal_name}</option>)}
       </select>
       <input className="border rounded-md px-3 py-2 text-sm" value={quantity} onChange={(event) => setQuantity(event.target.value)} placeholder="Quantity" required />
-      <input className="border rounded-md px-3 py-2 text-sm" type="date" value={transferDate} onChange={(event) => setDate(event.target.value)} required />
+      <DatePicker value={transferDate} required enforceRequired onChange={setDate} placeholder="Transfer date" aria-label="Transfer date" />
       <input className="border rounded-md px-3 py-2 text-sm sm:col-span-2" value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Reason or reference" />
       <button className="px-3 py-2 text-sm bg-blue-600 text-white rounded-md disabled:opacity-50" type="submit" disabled={transfer.isPending}>Record private transfer</button>
     </form>

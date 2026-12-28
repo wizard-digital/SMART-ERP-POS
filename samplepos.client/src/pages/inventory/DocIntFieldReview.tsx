@@ -6,6 +6,7 @@ import {
 import { docIntDateChoices, docIntIsCalendarDate } from '@shared/domain/documentIntelligenceDate';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
+import { DatePicker } from '../../components/ui/date-picker';
 import { cn } from '../../lib/utils';
 import type { PhotoField } from './docIntPhotoEvidence';
 import { docIntBasisLabel, docIntFormatValue } from './docIntFieldFormat';
@@ -114,11 +115,30 @@ function FieldRow({
       <div className="min-w-0 text-sm">
         {editing ? (
           <div className="flex flex-wrap items-center gap-1">
+            {inlineLot && f.field === 'expiry' ? (
+              <DatePicker
+                autoFocus
+                value={draft}
+                aria-label={`Correct ${f.label}, line ${lineNo}`}
+                className="h-8 min-h-8 min-w-[8rem] flex-1 w-auto"
+                disabled={disabled || saving}
+                onChange={(date) => {
+                  setDraft(date);
+                  setError(null);
+                }}
+                onTriggerKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    if (!disabled && (canSave || !inlineLot)) void save();
+                  } else if (e.key === 'Escape') {
+                    setEditing(false);
+                  }
+                }}
+              />
+            ) : (
             <Input
               autoFocus
-              type={inlineLot && f.field === 'expiry' ? 'date' : 'text'}
-              min={inlineLot && f.field === 'expiry' ? '0001-01-01' : undefined}
-              max={inlineLot && f.field === 'expiry' ? '9999-12-31' : undefined}
+              type="text"
               value={draft}
               inputMode={numeric ? 'decimal' : undefined}
               aria-label={`Correct ${f.label}, line ${lineNo}`}
@@ -137,6 +157,7 @@ function FieldRow({
                 }
               }}
             />
+            )}
             <Button type="button" size="sm" className="h-8" disabled={disabled || !canSave} onClick={() => void save()}>
               {saving ? 'Saving…' : 'Save'}
             </Button>
@@ -295,20 +316,17 @@ export function DocIntHeaderDateField({
       {editing ? (
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-1">
-            <Input
+            <DatePicker
               autoFocus
-              type="date"
-              min="0001-01-01"
-              max="9999-12-31"
               value={draft}
               disabled={disabled || saving}
               aria-label={`Correct ${label.toLowerCase()}`}
-              className="h-8 w-40"
-              onChange={(e) => {
-                setDraft(e.target.value);
+              className="h-8 min-h-8 w-44"
+              onChange={(date) => {
+                setDraft(date);
                 setError(null);
               }}
-              onKeyDown={(e) => {
+              onTriggerKeyDown={(e) => {
                 if (e.key === 'Enter') {
                   e.preventDefault();
                   void save();

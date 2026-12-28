@@ -19,6 +19,7 @@ import { Loader2, RefreshCw, ArrowLeftRight, Info } from 'lucide-react';
 import { formatCurrency } from '../../utils/currency';
 import { TreasuryFeatureDisabledNotice } from '../../components/treasury/TreasuryFeatureDisabledNotice';
 import { cn } from '../../lib/utils';
+import { DatePicker } from '@/components/ui/date-picker';
 
 /** Hover / focus-within tip — no always-visible essay noise. */
 function QuietHoverHelp({
@@ -299,11 +300,7 @@ export default function TreasuryTransferPage({ embedded = false }: { embedded?: 
           </div>
           <div className="space-y-2">
             <Label>Date</Label>
-            <Input
-              type="date"
-              value={transactionDate}
-              onChange={(e) => setTransactionDate(e.target.value)}
-            />
+            <DatePicker value={transactionDate} onChange={setTransactionDate} placeholder="Date" aria-label="Date" />
           </div>
           <div className="space-y-2">
             <Label>Amount</Label>

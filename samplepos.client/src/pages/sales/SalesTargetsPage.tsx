@@ -15,6 +15,7 @@ import {
   DASHBOARD_KPI_LABEL_CLASS,
   DASHBOARD_KPI_VALUE_CLASS,
 } from '../../lib/adaptiveDashboard';
+import { DatePicker } from '@/components/ui/date-picker';
 
 type TargetRow = {
   id: string;
@@ -434,22 +435,11 @@ export default function SalesTargetsPage() {
             </label>
             <label className="text-sm space-y-1">
               <span className="text-gray-600">Start date</span>
-              <input
-                type="date"
-                className="w-full border rounded-lg px-3 py-2 min-h-[var(--layout-touch-target)]"
-                value={form.periodStart}
-                onChange={(e) => setForm((f) => ({ ...f, periodStart: e.target.value }))}
-              />
+              <DatePicker value={form.periodStart} onChange={(date: string) => setForm((f) => ({ ...f, periodStart: date }))} placeholder="Start date" aria-label="Start date" className="min-h-[var(--layout-touch-target)]" />
             </label>
             <label className="text-sm space-y-1">
               <span className="text-gray-600">End date</span>
-              <input
-                type="date"
-                className="w-full border rounded-lg px-3 py-2 min-h-[var(--layout-touch-target)]"
-                value={form.periodEnd}
-                onChange={(e) => setForm((f) => ({ ...f, periodEnd: e.target.value }))}
-                disabled={form.periodType !== 'CUSTOM'}
-              />
+              <DatePicker value={form.periodEnd} disabled={form.periodType !== 'CUSTOM'} onChange={(date: string) => setForm((f) => ({ ...f, periodEnd: date }))} placeholder="End date" aria-label="End date" className="min-h-[var(--layout-touch-target)]" />
             </label>
             <label className="text-sm space-y-1 sm:col-span-2">
               <span className="text-gray-600">Target amount</span>

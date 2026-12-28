@@ -5,6 +5,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
+import { DatePicker } from '@/components/ui/date-picker';
 import {
   DOC_INTELLIGENCE_CLASSIFICATIONS,
   docIntDisplayWarnings,
@@ -3145,6 +3146,31 @@ function LotReviewBlock({
                   >
                     Expiry: {expiryValue}
                   </p>
+                ) : expiryInputType === 'date' ? (
+                  <DatePicker
+                    value={expiryValue}
+                    disabled={disabled}
+                    placeholder="Expiry date"
+                    aria-label={`Expiry ${i + 1}`}
+                    required={requireExpiryEntry}
+                    data-docint-expiry-input={String(i)}
+                    className={expiryMissing ? 'border-red-500' : undefined}
+                    title={
+                      requireExpiryEntry && expiryMissing
+                        ? 'Required — product tracks expiry (BR-INV-011). Use invoice values or optional label photo.'
+                        : undefined
+                    }
+                    onChange={(v) => {
+                      const next = [...rows];
+                      next[i] = {
+                        ...next[i],
+                        expiryDate: v,
+                        expiryPrecision: /^\d{4}-\d{2}-\d{2}$/.test(v) ? 'DAY' : next[i].expiryPrecision,
+                        lotEdits: { ...next[i].lotEdits, expiry: v },
+                      };
+                      setDraft(next);
+                    }}
+                  />
                 ) : (
                   <Input
                     type={expiryInputType}
@@ -3180,23 +3206,37 @@ function LotReviewBlock({
                 ) : null}
               </div>
             ) : null}
-            {showMfg ? (
-              <Input
-                value={lot.lotEdits?.manufacturing ?? docIntLotCurrentValue(lot, 'manufacturing') ?? ''}
-                disabled={disabled}
-                placeholder="MFG date YYYY-MM-DD"
-                aria-label={`Manufacturing ${i + 1}`}
-                onChange={(e) => {
-                  const next = [...rows];
-                  next[i] = {
-                    ...next[i],
-                    manufacturingDate: e.target.value,
-                    lotEdits: { ...next[i].lotEdits, manufacturing: e.target.value },
-                  };
-                  setDraft(next);
-                }}
-              />
-            ) : null}
+            {showMfg ? (() => {
+              const manufacturingValue = String(
+                lot.lotEdits?.manufacturing ?? docIntLotCurrentValue(lot, 'manufacturing') ?? '',
+              );
+              const changeManufacturing = (value: string) => {
+                const next = [...rows];
+                next[i] = {
+                  ...next[i],
+                  manufacturingDate: value,
+                  lotEdits: { ...next[i].lotEdits, manufacturing: value },
+                };
+                setDraft(next);
+              };
+              return !manufacturingValue || /^\d{4}-\d{2}-\d{2}$/.test(manufacturingValue) ? (
+                <DatePicker
+                  value={manufacturingValue}
+                  disabled={disabled}
+                  placeholder="Manufacturing date"
+                  aria-label={`Manufacturing ${i + 1}`}
+                  onChange={changeManufacturing}
+                />
+              ) : (
+                <Input
+                  value={manufacturingValue}
+                  disabled={disabled}
+                  placeholder="MFG date YYYY-MM-DD"
+                  aria-label={`Manufacturing ${i + 1}`}
+                  onChange={(e) => changeManufacturing(e.target.value)}
+                />
+              );
+            })() : null}
             {showQty ? (
               <Input
                 value={lot.quantity != null ? String(lot.quantity) : ''}

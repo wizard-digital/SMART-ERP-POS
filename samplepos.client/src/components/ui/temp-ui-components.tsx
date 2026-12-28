@@ -3,6 +3,7 @@
 import React from 'react';
 import { format, parse, isValid } from 'date-fns';
 import { DatePicker } from './date-picker';
+import { DateInputAdapter } from './date-input-adapter';
 
 // Basic Card replacement
 export const Card: React.FC<{ className?: string; children: React.ReactNode }> = ({ className = '', children }) => (
@@ -236,6 +237,18 @@ export const Input: React.FC<{
   max?: number | string;
   min?: string;
 }> = ({ id, type = 'text', value, onChange, placeholder, className = '', step, max, min }) => (
+  type === 'date' || type === 'datetime-local' ? (
+    <DateInputAdapter
+      id={id}
+      type={type}
+      value={value}
+      onChange={onChange}
+      placeholder={placeholder}
+      className={className}
+      min={min}
+      max={max}
+    />
+  ) : (
   <input
     id={id}
     type={type}
@@ -247,6 +260,7 @@ export const Input: React.FC<{
     min={min}
     className={`block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 ${className}`}
   />
+  )
 );
 
 // Basic Label replacement

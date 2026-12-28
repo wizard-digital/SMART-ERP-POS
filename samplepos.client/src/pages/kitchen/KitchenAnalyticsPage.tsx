@@ -9,6 +9,7 @@ import { useQuery } from '@tanstack/react-query';
 import Layout from '../../components/Layout';
 import { api } from '../../utils/api';
 import { useCanAccess } from '../../authorization/useAuthorization';
+import { DatePicker } from '@/components/ui/date-picker';
 
 type Summary = {
   range: { from: string; to: string };
@@ -212,21 +213,11 @@ export default function KitchenAnalyticsPage() {
         <div className="flex flex-wrap items-end gap-3 rounded-lg border border-stone-200 bg-white p-3">
           <label className="text-sm">
             <span className="text-stone-600">From</span>
-            <input
-              type="date"
-              className="mt-1 block rounded border border-stone-300 px-2 py-1.5"
-              value={from}
-              onChange={(e) => setFrom(e.target.value)}
-            />
+            <DatePicker value={from} onChange={setFrom} placeholder="From" aria-label="From" className="mt-1" />
           </label>
           <label className="text-sm">
             <span className="text-stone-600">To</span>
-            <input
-              type="date"
-              className="mt-1 block rounded border border-stone-300 px-2 py-1.5"
-              value={to}
-              onChange={(e) => setTo(e.target.value)}
-            />
+            <DatePicker value={to} onChange={setTo} placeholder="To" aria-label="To" className="mt-1" />
           </label>
           {summaryQuery.isFetching && (
             <span className="text-xs text-stone-500">Refreshing…</span>

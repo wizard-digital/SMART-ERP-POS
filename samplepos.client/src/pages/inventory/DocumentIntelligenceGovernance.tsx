@@ -17,7 +17,6 @@ import {
 import type { DocIntelligenceReuseBlock } from '@shared/domain/documentIntelligenceSsot';
 import type { DocIntGovernanceView } from '../../api/documentIntelligence';
 import { Button } from '../../components/ui/button';
-import { Input } from '../../components/ui/input';
 import { Label } from '../../components/ui/label';
 import { Textarea } from '../../components/ui/textarea';
 import { Alert, AlertDescription } from '../../components/ui/alert';
@@ -31,6 +30,8 @@ import {
   DialogTitle,
 } from '../../components/ui/dialog';
 import { cn } from '../../lib/utils';
+import { DatePicker } from '@/components/ui/date-picker';
+import { addDaysToDateString, datePickerBoundary } from '@/utils/businessDate';
 
 export const LIFECYCLE_FILTER_LABEL: Record<DocIntLifecycleFilter, string> = {
   active: 'Active',
@@ -134,14 +135,7 @@ export function DocIntReasonDialog({
           {request?.withDate ? (
             <div>
               <Label htmlFor="docint-governance-date">{request.withDate.label}</Label>
-              <Input
-                id="docint-governance-date"
-                type="date"
-                className="mt-1"
-                value={date}
-                min={request.withDate.min ?? undefined}
-                onChange={(e) => setDate(e.target.value)}
-              />
+              <DatePicker id="docint-governance-date" value={date} onChange={setDate} placeholder={request.withDate.label} aria-label={request.withDate.label} className="mt-1" minDate={request.withDate.min ? datePickerBoundary(addDaysToDateString(request.withDate.min, 1)) : undefined} />
               {request.withDate.min ? (
                 <p className="text-xs text-stone-500 mt-1">Must be after {request.withDate.min}.</p>
               ) : null}

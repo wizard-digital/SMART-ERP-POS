@@ -18,6 +18,7 @@ import {
 import { Loader2, RefreshCw, Landmark, CheckSquare } from 'lucide-react';
 import { formatCurrency } from '../../utils/currency';
 import { TreasuryFeatureDisabledNotice } from '../../components/treasury/TreasuryFeatureDisabledNotice';
+import { DatePicker } from '@/components/ui/date-picker';
 
 type DestinationKind = 'CASH' | 'MOBILE_MONEY' | 'BANK';
 
@@ -439,11 +440,7 @@ export default function DepositWorksheetPage({ embedded = false }: { embedded?: 
 
           <div className="space-y-2">
             <Label>Deposit date</Label>
-            <Input
-              type="date"
-              value={transactionDate}
-              onChange={(e) => setTransactionDate(e.target.value)}
-            />
+            <DatePicker value={transactionDate} onChange={setTransactionDate} placeholder="Deposit date" aria-label="Deposit date" />
           </div>
           <div className="space-y-2">
             <Label>Deposit reference</Label>

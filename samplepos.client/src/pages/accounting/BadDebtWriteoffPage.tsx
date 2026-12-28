@@ -25,6 +25,7 @@ import {
 } from '../../hooks/useAccountingModules';
 import { getBusinessDate } from '../../utils/businessDate';
 import { useBackendPermission } from '../../hooks/useBackendPermission';
+import { DatePicker } from '@/components/ui/date-picker';
 
 type ReasonCode = 'UNCOLLECTIBLE' | 'DISPUTE_LOST' | 'BANKRUPTCY' | 'OTHER';
 
@@ -235,13 +236,7 @@ export default function BadDebtWriteoffPage() {
         </div>
         <div>
           <Label>Write-off date</Label>
-          <Input
-            type="date"
-            value={writeoffDate}
-            onChange={(e) => setWriteoffDate(e.target.value)}
-            className="mt-1"
-            disabled={!featureOn}
-          />
+          <DatePicker value={writeoffDate} disabled={!featureOn} onChange={setWriteoffDate} placeholder="Write-off date" aria-label="Write-off date" className="mt-1" />
         </div>
         <div>
           <Label>Reason</Label>

@@ -49,6 +49,6 @@ describe('DatePicker responsive layout', () => {
   });
 
   it('focuses the type-in field when the popover opens', () => {
-    expect(tsx).toContain('inputRef.current?.focus()');
+    expect(tsx).toContain('inputRef.current?.focus({ preventScroll: true })');
   });
 });

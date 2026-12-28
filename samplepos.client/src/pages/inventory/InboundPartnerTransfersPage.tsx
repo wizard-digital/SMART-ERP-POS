@@ -38,6 +38,7 @@ import type {
 import { DISCREPANCY_TYPES } from '@shared/cross-tenant-transfer/types';
 import { canAcknowledgeImport, isImportTerminal } from '@shared/cross-tenant-transfer/rules';
 import { goodsReceiptDeepLink, PARTNER_INBOUND_ROUTE, partnerInboundDetailRoute } from '@shared/cross-tenant-transfer/routes';
+import { DatePicker } from '@/components/ui/date-picker';
 
 const STATUS_TONE: Record<ImportStatus, string> = {
   IMPORTED: 'bg-slate-100 text-slate-800',
@@ -444,7 +445,7 @@ function VerifyLineForm({ line, disabled, onSubmit }: { line: ImportLine; disabl
           <input value={lot} onChange={(e) => setLot(e.target.value)} disabled={disabled} className="mt-1 w-full rounded border border-slate-300 px-2 py-1.5 font-mono text-sm" data-testid="inbound-observed-lot" />
         </label>
         <label className="text-xs text-slate-600">Expiry
-          <input type="date" value={expiry} onChange={(e) => setExpiry(e.target.value)} disabled={disabled} className="mt-1 w-full rounded border border-slate-300 px-2 py-1.5 text-sm" data-testid="inbound-observed-expiry" />
+          <DatePicker value={expiry} disabled={disabled} data-testid="inbound-observed-expiry" onChange={setExpiry} placeholder="Expiry" aria-label="Expiry" className="mt-1" />
         </label>
         <label className="text-xs text-slate-600">Rejected reason
           <select value={discType} onChange={(e) => setDiscType(e.target.value as DiscrepancyType | '')} disabled={disabled} className="mt-1 w-full rounded border border-slate-300 px-2 py-1.5 text-sm" data-testid="inbound-discrepancy-type">

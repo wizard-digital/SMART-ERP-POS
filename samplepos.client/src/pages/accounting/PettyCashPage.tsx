@@ -19,6 +19,7 @@ import toast from 'react-hot-toast';
 import { formatCurrency } from '../../utils/currency';
 import { handleApiError } from '../../utils/errorHandler';
 import { TreasuryFeatureDisabledNotice } from '../../components/treasury/TreasuryFeatureDisabledNotice';
+import { DatePicker } from '@/components/ui/date-picker';
 
 type Operation = 'FUND' | 'REPLENISH' | 'EXPENSE';
 
@@ -191,11 +192,7 @@ export default function PettyCashPage({ embedded = false }: { embedded?: boolean
         </div>
         <div className="space-y-2">
           <Label>Date</Label>
-          <Input
-            type="date"
-            value={transactionDate}
-            onChange={(e) => setTransactionDate(e.target.value)}
-          />
+          <DatePicker value={transactionDate} onChange={setTransactionDate} placeholder="Date" aria-label="Date" />
         </div>
         <div className="space-y-2">
           <Label>Amount</Label>

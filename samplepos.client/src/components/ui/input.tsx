@@ -1,5 +1,6 @@
 import * as React from "react"
 import { resolveNumberInputStep } from "../../utils/numberInputSsot"
+import { DateInputAdapter } from "./date-input-adapter"
 
 export type InputProps = React.InputHTMLAttributes<HTMLInputElement>
 
@@ -10,6 +11,10 @@ export type InputProps = React.InputHTMLAttributes<HTMLInputElement>
 const Input = React.forwardRef<HTMLInputElement, InputProps>(
   ({ className = "", type, step, ...props }, ref) => {
     const resolvedStep = resolveNumberInputStep(type, step)
+
+    if (type === "date" || type === "datetime-local") {
+      return <DateInputAdapter {...props} type={type} className={className} />
+    }
 
     return (
       <input

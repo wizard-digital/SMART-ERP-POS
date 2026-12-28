@@ -15,6 +15,7 @@ import { useMultistoreEnabled } from '../../hooks/useMultistore';
 import { useRequisitionEngineEnabled } from '../../hooks/useRequisitionEngineEnabled';
 import { useInternalIssueEngineEnabled } from '../../hooks/useInternalIssueEngineEnabled';
 import { resolveStoreIssuePath } from '@shared/domain/internalSupplyWorkbenchSsot';
+import { DatePicker } from '@/components/ui/date-picker';
 
 interface WasteLine {
   productId: string;
@@ -310,12 +311,7 @@ export default function KitchenWastePage() {
               </label>
               <label className="block text-sm">
                 <span className="text-stone-600">Date</span>
-                <input
-                  type="date"
-                  className="mt-1 w-full rounded border border-stone-300 px-2 py-1.5"
-                  value={wasteDate}
-                  onChange={(e) => setWasteDate(e.target.value)}
-                />
+                <DatePicker value={wasteDate} onChange={setWasteDate} placeholder="Date" aria-label="Date" className="mt-1" />
               </label>
               {(storesQuery.data || []).length > 0 && (
                 <label className="block text-sm">

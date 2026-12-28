@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { usePeriodsByYear, useOpenPeriod, useClosePeriod, useCreateSpecialPeriod } from '../../hooks/useAccountingModules';
 import { Calendar, Lock, Unlock, Plus, X, ChevronLeft, ChevronRight } from 'lucide-react';
-import { DatePicker } from '../../components/ui/date-picker';
+import { DatePicker, YearPicker } from '../../components/ui/date-picker';
 
 interface Period {
   id: string;
@@ -69,7 +69,7 @@ export default function PeriodControlPage() {
         </button>
         <div className="flex items-center gap-2">
           <Calendar className="h-5 w-5 text-blue-600" />
-          <span className="text-lg font-semibold">{year}</span>
+          <YearPicker value={year} onChange={setYear} aria-label="Select year" />
         </div>
         <button onClick={() => setYear(year + 1)} className="p-2 rounded-lg border hover:bg-gray-50">
           <ChevronRight className="h-4 w-4" />
