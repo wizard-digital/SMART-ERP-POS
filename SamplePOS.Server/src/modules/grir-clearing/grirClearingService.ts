@@ -23,6 +23,7 @@
 
 import { pool as globalPool } from '../../db/pool.js';
 import type pg from 'pg';
+import { grBillableValueSql } from '../goods-receipts/grBillableSql.js';
 import { v4 as uuidv4 } from 'uuid';
 import { Money } from '../../utils/money.js';
 import { AccountingCore, JournalLine } from '../../services/accountingCore.js';
@@ -350,7 +351,7 @@ export async function clearItem(
        FROM goods_receipts gr
        LEFT JOIN purchase_orders po ON gr.purchase_order_id = po.id
        LEFT JOIN (
-         SELECT goods_receipt_id, SUM(received_quantity * cost_price) AS total
+         SELECT goods_receipt_id, SUM(${grBillableValueSql()}) AS total
          FROM goods_receipt_items GROUP BY goods_receipt_id
        ) items ON items.goods_receipt_id = gr.id
        WHERE gr.id = $1`,

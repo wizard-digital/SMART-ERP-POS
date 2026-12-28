@@ -3,12 +3,13 @@
  */
 
 import type { Pool, PoolClient } from 'pg';
+import { grBillableValueSql } from '../goods-receipts/grBillableSql.js';
 
 export const supplierReassignmentRepository = {
 
     async getGrTotalValue(pool: Pool | PoolClient, grnId: string): Promise<number> {
         const result = await pool.query(
-            `SELECT COALESCE(SUM(gri.received_quantity::numeric * gri.cost_price::numeric), 0)::numeric AS total
+            `SELECT COALESCE(SUM(${grBillableValueSql('gri')}::numeric), 0)::numeric AS total
              FROM goods_receipt_items gri
              WHERE gri.goods_receipt_id = $1`,
             [grnId],

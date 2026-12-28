@@ -311,6 +311,54 @@ describe('goodsReceiptService', () => {
         });
     });
 
+    describe('batchUpdateGRItems bonus quantity', () => {
+        const draft = (over: Record<string, unknown> = {}) => {
+            mockGRRepo.getGRById.mockResolvedValue({
+                gr: { id: 'gr-1', status: 'DRAFT', purchaseOrderId: null },
+                items: [{ id: 'gri-1', productId: 'prod-1', productName: 'Trap tabs', receivedQuantity: 12, unitCost: 15000, expiryDate: null, batchNumber: null, uomId: 'u', isBonus: false, bonusQuantity: 0, ...over }],
+            });
+            mockResolveCanonicalProductUom.mockResolvedValue({ baseUomId: 'b', conversionFactor: 100 });
+            mockGRRepo.updateGRItem.mockResolvedValue({ id: 'gri-1' });
+        };
+        const saved = () => mockGRRepo.updateGRItem.mock.calls[0][2];
+
+        it('stores a partial bonus without marking the whole line free', async () => {
+            draft();
+            await goodsReceiptService.batchUpdateGRItems(mockPool, 'gr-1', [{ itemId: 'gri-1', bonusQuantity: 2 }]);
+            expect(saved()).toEqual({ isBonus: false, bonusQuantity: 2 });
+        });
+
+        it('marks the line free only when every unit is bonus', async () => {
+            draft();
+            await goodsReceiptService.batchUpdateGRItems(mockPool, 'gr-1', [{ itemId: 'gri-1', bonusQuantity: 12 }]);
+            expect(saved()).toEqual({ isBonus: true, bonusQuantity: 12 });
+        });
+
+        it('rejects a bonus larger than the received quantity', async () => {
+            draft();
+            await expect(
+                goodsReceiptService.batchUpdateGRItems(mockPool, 'gr-1', [{ itemId: 'gri-1', bonusQuantity: 13 }]),
+            ).rejects.toThrow(/cannot exceed the received quantity/);
+            expect(mockGRRepo.updateGRItem).not.toHaveBeenCalled();
+        });
+
+        it('keeps the legacy full-line flag consistent', async () => {
+            draft();
+            await goodsReceiptService.batchUpdateGRItems(mockPool, 'gr-1', [{ itemId: 'gri-1', isBonus: true }]);
+            expect(saved()).toEqual({ isBonus: true, bonusQuantity: 12 });
+            mockGRRepo.updateGRItem.mockClear();
+            draft({ isBonus: true, bonusQuantity: 12 });
+            await goodsReceiptService.batchUpdateGRItems(mockPool, 'gr-1', [{ itemId: 'gri-1', isBonus: false }]);
+            expect(saved()).toEqual({ isBonus: false, bonusQuantity: 0 });
+        });
+
+        it('clamps a stored bonus when the received quantity is lowered', async () => {
+            draft({ bonusQuantity: 5 });
+            await goodsReceiptService.batchUpdateGRItems(mockPool, 'gr-1', [{ itemId: 'gri-1', receivedQuantity: 4 }]);
+            expect(saved()).toEqual(expect.objectContaining({ isBonus: true, bonusQuantity: 4 }));
+        });
+    });
+
     describe('cancelGR', () => {
         it('cancels a draft goods receipt including PO-originated drafts', async () => {
             mockGRRepo.getGRById.mockResolvedValue({

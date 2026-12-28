@@ -20,6 +20,7 @@ const GRItemSchema = z.object({
   uomId: z.string().uuid().optional().nullable(),
   batchNumber: z.string().optional().nullable(),
   isBonus: z.boolean().optional().default(false),
+  bonusQuantity: z.number().nonnegative('Bonus quantity must be non-negative').optional(),
   expiryDate: z
     .string()
     .optional()
@@ -77,6 +78,7 @@ const UpdateGRItemSchema = z
     unitCost: z.number().nonnegative().optional(),
     batchNumber: z.string().nullable().optional(),
     isBonus: z.boolean().optional(),
+    bonusQuantity: z.number().nonnegative('Bonus quantity must be non-negative').optional(),
     uomId: z.string().uuid().nullable().optional(),
     expiryDate: z
       .string()
@@ -95,6 +97,7 @@ const BatchUpdateGRItemsSchema = z.object({
     unitCost: z.number().nonnegative().optional(),
     batchNumber: z.string().nullable().optional(),
     isBonus: z.boolean().optional(),
+    bonusQuantity: z.number().nonnegative('Bonus quantity must be non-negative').optional(),
     uomId: z.string().uuid().nullable().optional(),
     expiryDate: z.string().nullable().optional(),
     targetStoreLocationId: z.string().uuid().nullable().optional(),
@@ -363,6 +366,7 @@ export const goodsReceiptController = {
       unitCost: payload.unitCost,
       batchNumber: payload.batchNumber ?? undefined,
       isBonus: payload.isBonus,
+      bonusQuantity: payload.bonusQuantity,
       uomId: payload.uomId ?? undefined,
       expiryDate: payload.expiryDate ?? undefined,
       targetStoreLocationId: payload.targetStoreLocationId ?? undefined,

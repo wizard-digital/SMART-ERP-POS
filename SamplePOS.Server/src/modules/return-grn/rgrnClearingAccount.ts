@@ -23,3 +23,39 @@ export async function resolveRgrnClearingAccountCode(
     );
     return rgrnClearingResult.rows[0]?.account_code ?? AccountCodes.GRIR_CLEARING;
 }
+
+/**
+ * Whether the receipt was billed when the return was posted.
+ * `billedBefore` limits the check to bills that existed at that moment, for repairs.
+ */
+export async function grnHasSupplierInvoiceForReturn(
+    client: PoolClient,
+    grnId: string,
+    billedBefore?: Date | string | null,
+): Promise<boolean> {
+    const invoiceCheck = await client.query<{ has_invoice: boolean }>(
+        `SELECT EXISTS(
+            SELECT 1
+            FROM supplier_invoices si
+            WHERE si.deleted_at IS NULL
+              AND si.document_type = 'SUPPLIER_INVOICE'
+              AND UPPER(COALESCE(si."Status",'')) NOT IN ('CANCELLED', 'VOID', 'VOIDED', 'DELETED')
+              AND ($2::timestamptz IS NULL OR si."CreatedAt" <= $2::timestamptz)
+              AND (
+                si."Id" IN (
+                  SELECT sigl.invoice_id
+                  FROM supplier_invoice_grn_links sigl
+                  WHERE sigl.grn_id = $1
+                )
+                OR si."InternalReferenceNumber" = (
+                  SELECT receipt_number FROM goods_receipts WHERE id = $1
+                )
+                OR si."InternalReferenceNumber" = (
+                  SELECT 'INV-' || receipt_number FROM goods_receipts WHERE id = $1
+                )
+              )
+         ) AS has_invoice`,
+        [grnId, billedBefore ?? null],
+    );
+    return invoiceCheck.rows[0]?.has_invoice ?? false;
+}

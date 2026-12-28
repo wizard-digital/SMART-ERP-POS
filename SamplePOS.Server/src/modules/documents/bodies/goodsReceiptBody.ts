@@ -7,6 +7,7 @@
 import type { LayoutContext } from '../baseDocumentLayout.js';
 import { Layout } from '../baseDocumentLayout.js';
 import { Money } from '../../../utils/money.js';
+import { resolveGrBillableQuantity } from '../../../../../shared/domain/grReceiptBonusSsot.js';
 
 export interface GoodsReceiptBodyData {
     gr: {
@@ -30,12 +31,18 @@ export interface GoodsReceiptBodyData {
         batchNumber: string | null;
         expiryDate: string | null;
         isBonus: boolean;
+        bonusQuantity?: number;
     }>;
 }
 
-export function goodsReceiptLineValue(receivedQuantity: number, unitCost: number, isBonus: boolean): number {
+export function goodsReceiptLineValue(
+    receivedQuantity: number,
+    unitCost: number,
+    isBonus: boolean,
+    bonusQuantity = 0,
+): number {
     if (isBonus) return 0;
-    return Money.lineTotal(receivedQuantity, unitCost).toNumber();
+    return Money.lineTotal(resolveGrBillableQuantity(receivedQuantity, bonusQuantity), unitCost).toNumber();
 }
 
 export function goodsReceiptTotals(items: GoodsReceiptBodyData['items']): {
@@ -90,7 +97,9 @@ export function renderGoodsReceiptBody(ctx: LayoutContext, data: GoodsReceiptBod
                 wrap: true,
                 format: (v, row) => {
                     const r = row as GoodsReceiptBodyData['items'][number];
-                    return r.isBonus ? `${v as string}  (BONUS)` : (v as string);
+                    if (r.isBonus) return `${v as string}  (BONUS)`;
+                    if ((r.bonusQuantity ?? 0) > 0) return `${v as string}  (incl. ${r.bonusQuantity} BONUS)`;
+                    return v as string;
                 },
             },
             {

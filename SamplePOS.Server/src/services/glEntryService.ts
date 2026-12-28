@@ -602,8 +602,7 @@ export async function recordSaleToGL(sale: SaleData, pool?: pg.Pool, txClient?: 
         'This is a latent phantom-journal risk. Pass the active PoolClient.',
         { saleNumber: sale.saleNumber, saleId: sale.saleId }
       );
-      // Do NOT throw here: the repost tool (glValidationService) intentionally
-      // calls outside a transaction for already-committed sales.
+      // Do NOT throw here so an already-committed sale can still be posted.
     }
 
     // Use AccountingCore for audit-safe, idempotent journal entry creation.
@@ -1405,6 +1404,8 @@ export interface SupplierPaymentData {
   whtEntryId?: string;
   /** GL account for supplier WHT payable leg (defaults to 2350). */
   whtAccountCode?: string;
+  /** Recreating the journal of a payment that was already made. */
+  repairMissingJournal?: boolean;
 }
 
 /**
@@ -1453,7 +1454,7 @@ export async function recordSupplierPaymentToGL(
     let whtAccountCode = payment.whtAccountCode?.trim() || AccountCodes.WHT_PAYABLE;
 
     // Block overdrawing cash/bank/MoMo — same SSOT guard as treasury transfers
-    if (cashAmount > 0.009) {
+    if (cashAmount > 0.009 && !payment.repairMissingJournal) {
       const conn = txClient || pool || globalPool;
       const { assertSufficientLiquidityFunds } = await import(
         '../modules/treasury/liquidityFundsGuard.js'

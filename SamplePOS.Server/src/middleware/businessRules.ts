@@ -11,6 +11,7 @@ import logger from '../utils/logger.js';
 import { Money } from '../utils/money.js';
 import { getBusinessDate, formatDateBusiness } from '../utils/dateRange.js';
 import { evaluateCustomerCreditLimit } from '../../../shared/utils/customerCreditLimit.js';
+import { allocateGrReceiptSplits } from '../../../shared/domain/grReceiptBonusSsot.js';
 
 // Configure Decimal for financial calculations
 Decimal.set({ precision: 20, rounding: Decimal.ROUND_HALF_UP });
@@ -677,15 +678,12 @@ export class PurchaseOrderBusinessRules {
     orderedQuantity: number,
     alreadyReceivedOnPo: number,
     receivedQuantity: number,
-    isFullLineBonus: boolean
+    isFullLineBonus: boolean,
+    bonusQuantity = 0
   ): { billableQty: number; bonusQty: number; openQty: number } {
-    const openQty = Math.max(0, orderedQuantity - alreadyReceivedOnPo);
-    if (isFullLineBonus) {
-      return { billableQty: 0, bonusQty: receivedQuantity, openQty };
-    }
-    const billableQty = Math.min(receivedQuantity, openQty);
-    const bonusQty = Math.max(0, receivedQuantity - openQty);
-    return { billableQty, bonusQty, openQty };
+    return allocateGrReceiptSplits([
+      { orderedQuantity, alreadyReceivedOnPo, receivedQuantity, isFullLineBonus, bonusQuantity },
+    ])[0];
   }
 
   /**
@@ -701,35 +699,17 @@ export class PurchaseOrderBusinessRules {
       alreadyReceivedOnPo: number;
       receivedQuantity: number;
       isFullLineBonus: boolean;
+      bonusQuantity?: number;
     }>
   ): Array<{ billableQty: number; bonusQty: number; openQty: number }> {
-    const consumed = new Map<string, Decimal>();
-    return items.map((it) => {
-      if (it.receivedQuantity < 0) {
-        throw new BusinessRuleViolation(
-          'BR-PO-006',
-          'Received quantity cannot be negative',
-          'NEGATIVE_RECEIVED_QTY'
-        );
-      }
-      const key = it.poItemId ? String(it.poItemId) : null;
-      const already = new Decimal(it.alreadyReceivedOnPo || 0).plus(
-        key ? consumed.get(key) ?? 0 : 0
+    if (items.some((it) => it.receivedQuantity < 0)) {
+      throw new BusinessRuleViolation(
+        'BR-PO-006',
+        'Received quantity cannot be negative',
+        'NEGATIVE_RECEIVED_QTY'
       );
-      const remaining = new Decimal(it.orderedQuantity || 0).minus(already);
-      const openQty = remaining.lessThan(0) ? new Decimal(0) : remaining;
-      const received = new Decimal(it.receivedQuantity || 0);
-      if (it.isFullLineBonus) {
-        return { billableQty: 0, bonusQty: received.toNumber(), openQty: openQty.toNumber() };
-      }
-      const billable = received.lessThan(openQty) ? received : openQty;
-      if (key) consumed.set(key, (consumed.get(key) ?? new Decimal(0)).plus(billable));
-      return {
-        billableQty: billable.toNumber(),
-        bonusQty: received.minus(billable).toNumber(),
-        openQty: openQty.toNumber(),
-      };
-    });
+    }
+    return allocateGrReceiptSplits(items);
   }
 
   /**

@@ -12,6 +12,7 @@ import {
 } from '../../../../shared/domain/grnBillPromptSsot.js';
 import { ValidationError } from '../../middleware/errorHandler.js';
 import { PricingEngine } from '../../utils/pricingEngine.js';
+import { grBillableQuantitySql } from '../goods-receipts/grBillableSql.js';
 
 export type SupplierInvoiceVarianceReason =
   | 'SUPPLIER_DISCOUNT'
@@ -25,6 +26,8 @@ export interface GrnVarianceValidationInput {
   invoiceTotal: number | Decimal;
   varianceReason?: string | null;
   grLabel?: string;
+  /** The bill was already accepted and posted; only its journal is being recreated. */
+  alreadyPosted?: boolean;
 }
 
 export interface GrnVarianceValidationResult {
@@ -52,39 +55,62 @@ export function computeGrnBillableTotalFromLines(
 export async function computeGrnBillableTotal(
   conn: DbConn,
   grnIds: string[],
+  returnedBefore?: Date | string | null,
 ): Promise<Decimal> {
   if (grnIds.length === 0) {
     return new Decimal(0);
   }
+  const lines = await loadGrnBillableLines(conn, grnIds, returnedBefore);
+  return computeGrnBillableTotalFromLines(lines);
+}
+
+/**
+ * Returned stock is subtracted from the receipt line it came from.
+ * Returns of free stock do not reduce what is billed.
+ */
+export async function loadGrnBillableLines(
+  conn: DbConn,
+  grnIds: string[],
+  returnedBefore?: Date | string | null,
+): Promise<Array<{ id: string; quantity: string; unitCost: string; isBonus: boolean }>> {
   const result = await conn.query<{
+    id: string;
     net_qty: string;
     cost_price: string;
     is_bonus: boolean;
   }>(
-    `SELECT GREATEST(
+    `SELECT gri.id::text AS id,
+            GREATEST(
               0,
-              COALESCE(gri.received_quantity, 0)::numeric
+              ${grBillableQuantitySql('gri')}::numeric
                 - COALESCE((
                     SELECT SUM(rl.quantity)
                     FROM return_grn_lines rl
                     JOIN return_grn rg ON rg.id = rl.rgrn_id AND rg.status = 'POSTED'
+                    LEFT JOIN inventory_batches rb ON rb.id = rl.batch_id
                     WHERE rg.grn_id = gri.goods_receipt_id
+                      AND ($2::timestamptz IS NULL OR COALESCE(
+                        (SELECT MIN(mv.created_at) FROM stock_movements mv
+                          WHERE mv.reference_type = 'RETURN_GRN' AND mv.reference_id = rg.id),
+                        rg.updated_at
+                      ) <= $2::timestamptz)
                       AND rl.product_id = gri.product_id
+                      AND NOT COALESCE(rb.is_bonus, false)
+                      AND (rb.goods_receipt_item_id IS NULL OR rb.goods_receipt_item_id = gri.id)
                   ), 0)::numeric
             )::text AS net_qty,
             gri.cost_price::text AS cost_price,
             COALESCE(gri.is_bonus, false) AS is_bonus
      FROM goods_receipt_items gri
      WHERE gri.goods_receipt_id = ANY($1::uuid[])`,
-    [grnIds],
+    [grnIds, returnedBefore ?? null],
   );
-  return computeGrnBillableTotalFromLines(
-    result.rows.map((row) => ({
-      quantity: row.net_qty,
-      unitCost: row.cost_price,
-      isBonus: row.is_bonus,
-    })),
-  );
+  return result.rows.map((row) => ({
+    id: row.id,
+    quantity: row.net_qty,
+    unitCost: row.cost_price,
+    isBonus: row.is_bonus,
+  }));
 }
 
 /**
@@ -95,6 +121,7 @@ export async function assertLinkedGrnsReadyForBilling(
   conn: DbConn,
   grnIds: string[],
   supplierId?: string,
+  options: { allowZero?: boolean } = {},
 ): Promise<{ receiptNumbers: string[]; billableTotal: Decimal }> {
   if (grnIds.length === 0) {
     throw new ValidationError('At least one goods receipt id is required for GR-linked billing');
@@ -146,7 +173,7 @@ export async function assertLinkedGrnsReadyForBilling(
   }
 
   const billableTotal = await computeGrnBillableTotal(conn, uniqueIds);
-  if (billableTotal.lessThanOrEqualTo(0.0001)) {
+  if (!options.allowZero && billableTotal.lessThanOrEqualTo(0.0001)) {
     throw new ValidationError(
       `Cannot bill ${result.rows.map((r) => r.receipt_number).join(', ')}: no billable (non-bonus) received value`,
     );
@@ -181,6 +208,9 @@ export function validateSupplierInvoiceGrnVariance(
 
   const varianceAmount = PricingEngine.calculateVariance(grnTotal, invoiceTotal).toNumber();
   const absVar = Math.abs(varianceAmount);
+  if (input.alreadyPosted) {
+    return { hasVariance: true, varianceAmount };
+  }
 
   // Extra/missing-zero typo (≈10× or ≈0.1×) — never allow as discount/rounding/price variance.
   if (isLikelyGrnBillDigitShiftTypo(grnTotal.toNumber(), invoiceTotal.toNumber())) {

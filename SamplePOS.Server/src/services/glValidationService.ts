@@ -9,8 +9,6 @@ import { pool as globalPool } from '../db/pool.js';
 import type pg from 'pg';
 import Decimal from 'decimal.js';
 import logger from '../utils/logger.js';
-import * as glEntryService from './glEntryService.js';
-import { getBusinessDate } from '../utils/dateRange.js';
 import { ACTIVE_GL_REFERENCE_PREDICATE } from '../utils/activeGlReference.js';
 
 interface GLValidationResult {
@@ -391,17 +389,8 @@ export async function runFullIntegrityCheck(dbPool?: pg.Pool): Promise<{
   `);
 
   // Check credit sales without GL
-  const salesNoGL = await pool.query(`
-    SELECT COUNT(*) as count
-    FROM sales s
-    WHERE s.payment_method = 'CREDIT'
-      AND NOT EXISTS (
-        SELECT 1 FROM ledger_transactions lt
-        WHERE lt."ReferenceType" = 'SALE'
-          AND lt."ReferenceId" = s.id
-          AND ${ACTIVE_GL_REFERENCE_PREDICATE}
-      )
-  `);
+  const { countMissingCreditSales } = await import('../modules/system/glRepairService.js');
+  const creditSalesWithoutGL = await countMissingCreditSales(pool);
 
   // Check payments without GL
   const paymentsNoGL = await pool.query(`
@@ -420,7 +409,7 @@ export async function runFullIntegrityCheck(dbPool?: pg.Pool): Promise<{
     apReconciliation: ap,
     inventoryReconciliation: inventory,
     unbalancedJournalEntries: parseInt(unbalanced.rows[0]?.count || '0'),
-    creditSalesWithoutGL: parseInt(salesNoGL.rows[0]?.count || '0'),
+    creditSalesWithoutGL,
     paymentsWithoutGL: parseInt(paymentsNoGL.rows[0]?.count || '0'),
   };
 
@@ -447,152 +436,15 @@ export async function repostMissingGL(dbPool?: pg.Pool): Promise<{
 }> {
   const pool = dbPool || globalPool;
 
-  const grResult = { found: 0, reposted: 0, errors: [] as string[] };
-  const spResult = { found: 0, reposted: 0, errors: [] as string[] };
-  const saleResult = { found: 0, reposted: 0, errors: [] as string[] };
+  const { repairGoodsReceipts, repairSupplierPayments, repairSales } = await import(
+    '../modules/system/glRepairService.js'
+  );
+  const pick = ({ found, reposted, errors }: { found: number; reposted: number; errors: string[] }) =>
+    ({ found, reposted, errors });
 
-  // 1. Repost missing Goods Receipt GL entries
-  const missingGRs = await pool.query(`
-    SELECT gr.id, gr.receipt_number, gr.received_date,
-           po.supplier_id,
-           s."CompanyName" AS supplier_name,
-           COALESCE(SUM(
-             CASE WHEN gri.is_bonus THEN 0
-                  ELSE COALESCE(gri.received_quantity, 0) * COALESCE(gri.cost_price, 0)
-             END
-           ), 0) AS total_value
-    FROM goods_receipts gr
-    LEFT JOIN goods_receipt_items gri ON gri.goods_receipt_id = gr.id
-    LEFT JOIN purchase_orders po ON po.id = gr.purchase_order_id
-    LEFT JOIN suppliers s ON s."Id" = po.supplier_id
-    WHERE gr.status = 'COMPLETED'
-      AND NOT EXISTS (
-        SELECT 1 FROM ledger_transactions lt
-        WHERE lt."ReferenceType" = 'GOODS_RECEIPT'
-          AND lt."ReferenceId" = gr.id
-          AND ${ACTIVE_GL_REFERENCE_PREDICATE}
-      )
-    GROUP BY gr.id, gr.receipt_number, gr.received_date, po.supplier_id, s."CompanyName"
-    HAVING COALESCE(SUM(
-      CASE WHEN gri.is_bonus THEN 0
-           ELSE COALESCE(gri.received_quantity, 0) * COALESCE(gri.cost_price, 0)
-      END
-    ), 0) > 0
-  `);
-
-  grResult.found = missingGRs.rows.length;
-
-  for (const gr of missingGRs.rows) {
-    try {
-      await glEntryService.recordGoodsReceiptToGL({
-        grId: gr.id,
-        grNumber: gr.receipt_number || gr.id,
-        grDate: gr.received_date || getBusinessDate(),
-        totalAmount: parseFloat(gr.total_value),
-        supplierId: gr.supplier_id || '',
-        supplierName: gr.supplier_name || 'Unknown Supplier',
-      }, pool);
-      grResult.reposted++;
-      logger.info('Reposted missing GR GL entry', { grId: gr.id, grNumber: gr.receipt_number });
-    } catch (err) {
-      const msg = `GR ${gr.receipt_number}: ${err instanceof Error ? err.message : String(err)}`;
-      grResult.errors.push(msg);
-      logger.error('Failed to repost GR GL entry', { grId: gr.id, error: msg });
-    }
-  }
-
-  // 2. Repost missing Supplier Payment GL entries
-  const missingSPs = await pool.query(`
-    SELECT sp."Id", sp."PaymentNumber", sp."PaymentDate", sp."Amount",
-           sp."PaymentMethod", sp."SupplierId",
-           s."CompanyName" AS supplier_name
-    FROM supplier_payments sp
-    LEFT JOIN suppliers s ON s."Id" = sp."SupplierId"
-    WHERE sp."Status" = 'COMPLETED'
-      AND sp.deleted_at IS NULL
-      AND NOT EXISTS (
-        SELECT 1 FROM ledger_transactions lt
-        WHERE lt."ReferenceType" = 'SUPPLIER_PAYMENT'
-          AND lt."ReferenceId" = sp."Id"
-          AND ${ACTIVE_GL_REFERENCE_PREDICATE}
-      )
-  `);
-
-  spResult.found = missingSPs.rows.length;
-
-  for (const sp of missingSPs.rows) {
-    try {
-      await glEntryService.recordSupplierPaymentToGL({
-        paymentId: sp.Id,
-        paymentNumber: sp.PaymentNumber || sp.Id,
-        paymentDate: sp.PaymentDate || getBusinessDate(),
-        amount: parseFloat(sp.Amount),
-        paymentMethod: (sp.PaymentMethod as 'CASH' | 'CARD' | 'BANK_TRANSFER' | 'CHECK') || 'CASH',
-        supplierId: sp.SupplierId || '',
-        supplierName: sp.supplier_name || 'Unknown Supplier',
-      }, pool);
-      spResult.reposted++;
-      logger.info('Reposted missing SP GL entry', { spId: sp.Id, spNumber: sp.PaymentNumber });
-    } catch (err) {
-      const msg = `SP ${sp.PaymentNumber}: ${err instanceof Error ? err.message : String(err)}`;
-      spResult.errors.push(msg);
-      logger.error('Failed to repost SP GL entry', { spId: sp.Id, error: msg });
-    }
-  }
-
-  // 3. Repost missing Sale GL entries
-  const missingSales = await pool.query(`
-    SELECT s.id, s.sale_number, s.sale_date, s.total_amount, s.total_cost,
-           s.payment_method, s.amount_paid, s.tax_amount, s.customer_id
-    FROM sales s
-    WHERE s.status = 'COMPLETED'
-      AND COALESCE(s.total_amount, 0) > 0
-      AND NOT EXISTS (
-        SELECT 1 FROM ledger_transactions lt
-        WHERE lt."ReferenceType" = 'SALE'
-          AND lt."ReferenceId" = s.id
-          AND ${ACTIVE_GL_REFERENCE_PREDICATE}
-      )
-    ORDER BY s.sale_date
-  `);
-
-  saleResult.found = missingSales.rows.length;
-
-  for (const sale of missingSales.rows) {
-    try {
-      // Fetch sale items for proper revenue/cost classification
-      const itemsResult = await pool.query(`
-        SELECT product_type, (product_type = 'service') AS is_service, total_price, unit_cost, quantity
-        FROM sale_items WHERE sale_id = $1
-      `, [sale.id]);
-
-      const saleItems = itemsResult.rows.map((item: { product_type: string; is_service: boolean; total_price: string; unit_cost: string; quantity: string }) => ({
-        productType: (item.is_service ? 'service' : 'inventory') as 'inventory' | 'service',
-        totalPrice: parseFloat(item.total_price) || 0,
-        unitCost: parseFloat(item.unit_cost) || 0,
-        quantity: parseFloat(item.quantity) || 0,
-      }));
-
-      await glEntryService.recordSaleToGL({
-        saleId: sale.id,
-        saleNumber: sale.sale_number,
-        saleDate: sale.sale_date || getBusinessDate(),
-        totalAmount: parseFloat(sale.total_amount) || 0,
-        costAmount: parseFloat(sale.total_cost) || 0,
-        paymentMethod: (sale.payment_method as 'CASH' | 'CARD' | 'MOBILE_MONEY' | 'AIRTEL_MONEY' | 'CREDIT' | 'DEPOSIT' | 'GIFT') || 'CASH',
-        amountPaid: sale.amount_paid != null ? parseFloat(sale.amount_paid) : undefined,
-        taxAmount: sale.tax_amount != null ? parseFloat(sale.tax_amount) : undefined,
-        customerId: sale.customer_id || undefined,
-        saleItems,
-      }, pool);
-      saleResult.reposted++;
-      logger.info('Reposted missing Sale GL entry', { saleId: sale.id, saleNumber: sale.sale_number });
-    } catch (err) {
-      const msg = `Sale ${sale.sale_number}: ${err instanceof Error ? err.message : String(err)}`;
-      saleResult.errors.push(msg);
-      logger.error('Failed to repost Sale GL entry', { saleId: sale.id, error: msg });
-    }
-  }
+  const grResult = pick(await repairGoodsReceipts(pool));
+  const saleResult = pick(await repairSales(pool));
+  const spResult = pick(await repairSupplierPayments(pool));
 
   const totalErrors = grResult.errors.length + spResult.errors.length + saleResult.errors.length;
   const summary = `Goods Receipts: ${grResult.reposted}/${grResult.found} reposted. ` +

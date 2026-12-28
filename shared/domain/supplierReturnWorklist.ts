@@ -44,6 +44,12 @@ export interface SupplierReturnWorklistRow {
   reason?: string | null;
   /** Parent GR marked reversed by this (or another) counter-document */
   sourceGrIsReversed?: boolean | null;
+  /** Value of the returned stock. Zero means only free stock was returned. */
+  totalAmount?: number | string | null;
+}
+
+function isFreeStockReturn(row: SupplierReturnWorklistRow): boolean {
+  return row.totalAmount != null && Number(row.totalAmount) <= 0;
 }
 
 /** True when SCN must not be created for this return (full reverse / GR unwound). */
@@ -72,6 +78,7 @@ export function resolveSupplierReturnActionStatus(
   if (status === 'DRAFT') return 'DRAFT';
   // Uninvoiced return / reverse: nothing left to bill or credit
   if (!hasScn && !hasBill) return 'COMPLETE';
+  if (!hasScn && isFreeStockReturn(row)) return 'COMPLETE';
   if (!hasScn) return 'NEED_SCN';
   if (['POSTED', 'OPEN', 'DRAFT'].includes(scnSt)) return 'HAS_SCN';
   return 'COMPLETE';
@@ -82,7 +89,7 @@ export function resolveSupplierReturnActionStatus(
  * Uninvoiced reversals must not clutter this list.
  */
 export function isSupplierReturnNeedsAttention(row: SupplierReturnWorklistRow): boolean {
-  if (isSupplierReturnScnBlocked(row)) return false;
+  if (isSupplierReturnScnBlocked(row) || isFreeStockReturn(row)) return false;
   return (
     String(row.status || '').toUpperCase() === 'POSTED' &&
     !row.hasCreditNote &&
@@ -92,7 +99,7 @@ export function isSupplierReturnNeedsAttention(row: SupplierReturnWorklistRow): 
 
 export function canCreateSupplierCreditNoteFromReturn(row: SupplierReturnWorklistRow): boolean {
   // Full / uninvoiced reverse already cleared GR/IR (and cancelled bills if any) — no SCN.
-  if (isSupplierReturnScnBlocked(row)) return false;
+  if (isSupplierReturnScnBlocked(row) || isFreeStockReturn(row)) return false;
   return (
     String(row.status || '').toUpperCase() === 'POSTED' &&
     !row.hasCreditNote &&
@@ -132,4 +139,27 @@ export function supplierReturnActionLabel(
     return 'Done (no bill)';
   }
   return SUPPLIER_RETURN_ACTION_LABELS[status];
+}
+
+const SUPPLIER_RETURN_ACTION_HINTS: Record<SupplierReturnActionStatus, string> = {
+  DRAFT: 'Post the return to reduce stock.',
+  NEED_BILL: 'Deprecated — uninvoiced returns do not require a bill.',
+  NEED_SCN: 'Create a supplier credit note to clear return clearing (2160) / AP.',
+  HAS_SCN: 'SCN exists — apply it to open bills under Credit / Debit Notes if still open.',
+  COMPLETE: 'Return settled (SCN applied).',
+};
+
+export function supplierReturnActionHint(
+  row: SupplierReturnWorklistRow,
+  status: SupplierReturnActionStatus = resolveSupplierReturnActionStatus(row),
+): string {
+  if (status === 'COMPLETE') {
+    if (!row.hasCreditNote && isFreeStockReturn(row)) {
+      return 'Only free stock was returned — no credit note needed.';
+    }
+    if (!row.hasSupplierBill) {
+      return 'Uninvoiced return/reversal — stock and GR/IR cleared; no bill or credit note needed.';
+    }
+  }
+  return SUPPLIER_RETURN_ACTION_HINTS[status];
 }

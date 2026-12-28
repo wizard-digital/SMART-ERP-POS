@@ -32,7 +32,7 @@ import {
     supplierCreditDebitNoteRepository,
 } from '../credit-debit-notes/creditDebitNoteRepository.js';
 import { recordSupplierCreditNoteToGL, AccountCodes } from '../../services/glEntryService.js';
-import { resolveRgrnClearingAccountCode } from './rgrnClearingAccount.js';
+import { grnHasSupplierInvoiceForReturn, resolveRgrnClearingAccountCode } from './rgrnClearingAccount.js';
 import {
     assertInventoryCouplingUnchanged,
     captureInventoryCoupling,
@@ -264,8 +264,11 @@ export const returnGrnService = {
                 );
 
                 // lineTotal = purchase-UOM qty × purchase-UOM unit cost (gri.cost_price).
+                const isBonusBatch = !!resolvedBatchId
+                    && returnableSnapshot.some((row) => row.batchId === resolvedBatchId && row.isBonus);
+                const unitCost = isBonusBatch ? 0 : line.unitCost;
                 const lineTotal = Money.toNumber(
-                    Money.multiply(Money.parseDb(purchaseQuantity), Money.parseDb(line.unitCost))
+                    Money.multiply(Money.parseDb(purchaseQuantity), Money.parseDb(unitCost))
                 );
 
                 const created = await returnGrnRepository.createLine(client, {
@@ -275,7 +278,7 @@ export const returnGrnService = {
                     uomId: effectiveUomId,
                     quantity: purchaseQuantity,
                     baseQuantity,
-                    unitCost: line.unitCost,
+                    unitCost,
                     lineTotal,
                 });
                 lines.push(created);
@@ -412,7 +415,10 @@ export const returnGrnService = {
                     | 'FIFO'
                     | 'AVCO'
                     | 'STANDARD';
-                if (costingMethod === 'FIFO') {
+                // Bonus stock never created a cost layer.
+                const isBonusBatch = !!effectiveBatchId
+                    && returnableSnapshot.some((row) => row.batchId === effectiveBatchId && row.isBonus);
+                if (costingMethod === 'FIFO' && !isBonusBatch) {
                     await costLayerService.deductFromCostLayers(
                         line.productId,
                         line.baseQuantity,
@@ -488,30 +494,7 @@ export const returnGrnService = {
                 // MR11 PURITY — detect whether the originating GRN already has a
                 // posted supplier invoice.  If yes, the return must route through
                 // Supplier Return Clearing (2160) so GR/IR (2150) is not polluted.
-                const invoiceCheck = await client.query<{ has_invoice: boolean }>(
-                    `SELECT EXISTS(
-                        SELECT 1
-                        FROM supplier_invoices si
-                        WHERE si.deleted_at IS NULL
-                          AND si.document_type = 'SUPPLIER_INVOICE'
-                          AND UPPER(COALESCE(si."Status",'')) NOT IN ('CANCELLED', 'VOID', 'VOIDED', 'DELETED')
-                          AND (
-                            si."Id" IN (
-                              SELECT sigl.invoice_id
-                              FROM supplier_invoice_grn_links sigl
-                              WHERE sigl.grn_id = $1
-                            )
-                            OR si."InternalReferenceNumber" = (
-                              SELECT receipt_number FROM goods_receipts WHERE id = $1
-                            )
-                            OR si."InternalReferenceNumber" = (
-                              SELECT 'INV-' || receipt_number FROM goods_receipts WHERE id = $1
-                            )
-                          )
-                     ) AS has_invoice`,
-                    [rgrn.grnId],
-                );
-                hasInvoice = invoiceCheck.rows[0]?.has_invoice ?? false;
+                hasInvoice = await grnHasSupplierInvoiceForReturn(client, rgrn.grnId);
 
                 await glEntryService.recordReturnGrnToGL(
                     {

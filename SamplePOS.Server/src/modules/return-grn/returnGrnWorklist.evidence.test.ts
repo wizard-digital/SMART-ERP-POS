@@ -13,6 +13,7 @@ import {
   isSupplierReturnNeedsAttention,
   mustBillBeforeSupplierCreditNote,
   resolveSupplierReturnActionStatus,
+  supplierReturnActionHint,
   SUPPLIER_RETURNS_API,
   SUPPLIER_RETURNS_DEFAULT_FILTER,
   SUPPLIER_RETURNS_ROUTE,
@@ -119,6 +120,33 @@ describe('Supplier return worklist — actionStatus SSOT', () => {
         hasSupplierBill: true,
       }),
       'create SCN allowed',
+    );
+    const freeStockReturn = { status: 'POSTED', hasCreditNote: false, hasSupplierBill: true, totalAmount: 0 };
+    gate(
+      'FREE_STOCK_NO_SCN',
+      resolveSupplierReturnActionStatus(freeStockReturn) === 'COMPLETE' &&
+        !isSupplierReturnNeedsAttention(freeStockReturn) &&
+        !canCreateSupplierCreditNoteFromReturn(freeStockReturn) &&
+        canCreateSupplierCreditNoteFromReturn({ ...freeStockReturn, totalAmount: 15000 }),
+      'free stock return needs no SCN',
+    );
+    gate(
+      'FREE_STOCK_HINT',
+      supplierReturnActionHint(freeStockReturn) === 'Only free stock was returned — no credit note needed.' &&
+        supplierReturnActionHint({ ...freeStockReturn, hasSupplierBill: false }) ===
+          'Only free stock was returned — no credit note needed.' &&
+        supplierReturnActionHint({ ...freeStockReturn, status: 'DRAFT' }) === 'Post the return to reduce stock.' &&
+        supplierReturnActionHint({
+          ...freeStockReturn,
+          totalAmount: 15000,
+          hasCreditNote: true,
+          creditNoteStatus: 'APPLIED',
+        }) === 'Return settled (SCN applied).' &&
+        supplierReturnActionHint({ ...freeStockReturn, totalAmount: 15000, hasSupplierBill: false }).startsWith(
+          'Uninvoiced return/reversal',
+        ) &&
+        fileHas('samplepos.client/src/pages/inventory/SupplierReturnsPage.tsx', 'supplierReturnActionHint(row, status)'),
+      'worklist hint explains free stock returns',
     );
     gate(
       'CANNOT_SCN_NO_BILL',

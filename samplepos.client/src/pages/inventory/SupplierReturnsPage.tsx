@@ -42,6 +42,7 @@ import {
   canCreateSupplierCreditNoteFromReturn,
   isSupplierReturnNeedsAttention,
   resolveSupplierReturnActionStatus,
+  supplierReturnActionHint,
   supplierReturnActionLabel,
   SUPPLIER_RETURNS_DEFAULT_FILTER,
   type SupplierReturnActionStatus,
@@ -69,19 +70,10 @@ function actionBadge(row: ReturnGrnRecord): { label: string; className: string; 
     HAS_SCN: 'bg-blue-100 text-blue-900',
     COMPLETE: 'bg-emerald-100 text-emerald-900',
   };
-  const hints: Record<SupplierReturnActionStatus, string> = {
-    DRAFT: 'Post the return to reduce stock.',
-    NEED_BILL: 'Deprecated — uninvoiced returns do not require a bill.',
-    NEED_SCN: 'Create a supplier credit note to clear return clearing (2160) / AP.',
-    HAS_SCN: 'SCN exists — apply it to open bills under Credit / Debit Notes if still open.',
-    COMPLETE: row.hasSupplierBill
-      ? 'Return settled (SCN applied).'
-      : 'Uninvoiced return/reversal — stock and GR/IR cleared; no bill or credit note needed.',
-  };
   return {
     label: supplierReturnActionLabel(row, status),
     className: styles[status],
-    hint: hints[status],
+    hint: supplierReturnActionHint(row, status),
   };
 }
 

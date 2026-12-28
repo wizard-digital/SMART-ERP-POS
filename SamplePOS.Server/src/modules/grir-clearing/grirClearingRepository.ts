@@ -13,6 +13,7 @@
  */
 
 import type pg from 'pg';
+import { grBillableValueSql } from '../goods-receipts/grBillableSql.js';
 import { resolveSupplierFilter } from './supplierFilter.js';
 import {
     GR_HAS_LINES_SQL,
@@ -178,7 +179,7 @@ export async function getOpenItems(
         FROM goods_receipts gr
         LEFT JOIN purchase_orders po ON gr.purchase_order_id = po.id
         LEFT JOIN (
-          SELECT goods_receipt_id, SUM(received_quantity * cost_price) AS total
+          SELECT goods_receipt_id, SUM(${grBillableValueSql()}) AS total
           FROM goods_receipt_items
           GROUP BY goods_receipt_id
         ) gr_items ON gr_items.goods_receipt_id = gr.id
@@ -335,7 +336,7 @@ export async function searchClearingItems(
        FROM goods_receipts gr
        LEFT JOIN purchase_orders po ON gr.purchase_order_id = po.id
        LEFT JOIN (
-         SELECT goods_receipt_id, SUM(received_quantity * cost_price) AS total
+         SELECT goods_receipt_id, SUM(${grBillableValueSql()}) AS total
          FROM goods_receipt_items
          GROUP BY goods_receipt_id
        ) gr_items ON gr_items.goods_receipt_id = gr.id
@@ -445,7 +446,7 @@ export async function getMatchCandidates(
      FROM goods_receipts gr
      LEFT JOIN purchase_orders po ON gr.purchase_order_id = po.id
      LEFT JOIN (
-       SELECT goods_receipt_id, SUM(received_quantity * cost_price) AS total
+       SELECT goods_receipt_id, SUM(${grBillableValueSql()}) AS total
        FROM goods_receipt_items
        GROUP BY goods_receipt_id
      ) gr_items ON gr_items.goods_receipt_id = gr.id
@@ -578,7 +579,7 @@ export async function getBalanceSummary(
          COALESCE(gr_items.total, 0) AS gr_value
        FROM goods_receipts gr
        LEFT JOIN (
-         SELECT goods_receipt_id, SUM(received_quantity * cost_price) AS total
+         SELECT goods_receipt_id, SUM(${grBillableValueSql()}) AS total
          FROM goods_receipt_items
          GROUP BY goods_receipt_id
        ) gr_items ON gr_items.goods_receipt_id = gr.id
@@ -675,7 +676,7 @@ export async function getGrItemDetails(
        p.sku,
        gri.received_quantity::text,
        gri.cost_price::text,
-       (gri.received_quantity * gri.cost_price)::text AS line_total,
+       ${grBillableValueSql('gri')}::text AS line_total,
        COALESCE(poi.unit_price, 0)::text AS po_unit_price,
        COALESCE(poi.ordered_quantity, 0)::text AS po_quantity,
        (gri.cost_price - COALESCE(poi.unit_price, 0))::text AS price_variance,

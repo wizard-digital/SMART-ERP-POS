@@ -8,6 +8,7 @@
 
 import { Pool, PoolClient } from 'pg';
 import Decimal from 'decimal.js';
+import { grBillableValueSql } from '../goods-receipts/grBillableSql.js';
 import { PricingEngine } from '../../utils/pricingEngine.js';
 
 // Configure Decimal.js for currency precision
@@ -1294,8 +1295,7 @@ export async function findUnbilledGRNs(
            gr.received_date::text AS "receiptDate",
            po.supplier_id         AS "supplierId",
            s."CompanyName"        AS "supplierName",
-           COALESCE(SUM(gri.received_quantity * gri.cost_price)
-                    FILTER (WHERE NOT COALESCE(gri.is_bonus, FALSE)), 0) AS "totalAmount",
+           COALESCE(SUM(${grBillableValueSql('gri')}), 0) AS "totalAmount",
            COUNT(gri.id)::int     AS "itemCount"
          FROM goods_receipts gr
          JOIN purchase_orders po ON gr.purchase_order_id = po.id
@@ -1311,8 +1311,7 @@ export async function findUnbilledGRNs(
                AND si.deleted_at IS NULL
            )
          GROUP BY gr.id, gr.receipt_number, gr.received_date, po.supplier_id, s."CompanyName"
-         HAVING COALESCE(SUM(gri.received_quantity * gri.cost_price)
-                         FILTER (WHERE NOT COALESCE(gri.is_bonus, FALSE)), 0) > 0
+         HAVING COALESCE(SUM(${grBillableValueSql('gri')}), 0) > 0
          ORDER BY gr.received_date DESC`,
         params,
     );

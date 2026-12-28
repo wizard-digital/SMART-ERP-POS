@@ -13,7 +13,13 @@ import Decimal from 'decimal.js';
 import { normalizeConversionFactor } from '../../../../shared/utils/po-line-uom';
 import { downloadFile } from '../../utils/download';
 import { getBusinessDate } from '../../utils/businessDate';
-import { grBillableLineTotal, splitGRReceiptQuantities } from '../../utils/grReceiptQuantity';
+import {
+  declaredBonusFromInput,
+  declaredGrBonusQuantity,
+  grBillableValue,
+  resolveGrLineSplits,
+} from '../../utils/grReceiptQuantity';
+import type { GrReceiptSplit } from '@shared/domain/grReceiptBonusSsot';
 import { grItemTrackExpiry, grLineExpirySatisfied } from '../../utils/grExpiryGate';
 import { isGoodsReceiptPosted } from '@shared/domain/pgDomainEnums';
 import {
@@ -258,6 +264,8 @@ interface GRItemRow {
   totalCost?: number | string;
   isBonus?: boolean;
   is_bonus?: boolean;
+  bonusQuantity?: number | string;
+  poItemId?: string | null;
   po_unit_price?: number | string;
   poUnitPrice?: number | string;
   product_cost_price?: number | string;
@@ -318,13 +326,27 @@ interface EditItemState {
   expiryDate?: string | null;
   receivedQuantity?: number;
   unitCost?: number;
-  isBonus?: boolean;
+  bonusQuantity?: number;
   selectedUomId?: string;
   receivedUomQty?: number;
   receivedLooseQty?: number;
   targetStoreLocationId?: string | null;
 }
 
+function storedGrBonus(it: GRItemRow): number {
+  return declaredGrBonusQuantity({
+    receivedQuantity: Number(it.receivedQuantity ?? it.received_quantity ?? 0),
+    bonusQuantity: it.bonusQuantity,
+    isBonus: it.isBonus ?? it.is_bonus,
+  });
+}
+
+function editedGrBonus(it: GRItemRow, es: EditItemState): number {
+  return declaredGrBonusQuantity({
+    receivedQuantity: Number(es.receivedQuantity ?? it.receivedQuantity ?? it.received_quantity ?? 0),
+    bonusQuantity: es.bonusQuantity ?? storedGrBonus(it),
+  });
+}
 
 
 interface ProductUomEntry {
@@ -857,20 +879,44 @@ export default function GoodsReceiptsPage() {
     setTimeout(() => setReceiveAllFlash(''), 2500);
   };
 
+  // Paid/free split for every line — the same allocation the server posts.
+  const grDetailStatus = String(grDetail?.gr?.status || selectedGR?.status || '').toUpperCase();
+  const grSplitPosted = grDetailStatus !== 'DRAFT';
+  const receiptSplits = useMemo(() => resolveGrLineSplits(
+    items.map((it: GRItemRow) => {
+      const es = grSplitPosted ? {} : editItems[it.id] || {};
+      return {
+        poItemId: it.poItemId ?? null,
+        orderedQuantity: Number(it.orderedQuantity ?? it.ordered_quantity ?? 0),
+        alreadyReceivedOnPo: Number(it.poAlreadyReceived ?? it.po_already_received ?? 0),
+        receivedQuantity: Number(es.receivedQuantity ?? it.receivedQuantity ?? it.received_quantity ?? 0),
+        bonusQuantity: editedGrBonus(it, es),
+      };
+    }),
+    { linkedToPo: isFromPO, posted: grSplitPosted },
+  ), [items, editItems, isFromPO, grSplitPosted]);
+
   // Accounting preview: live DR Inventory (1300) / CR GRNI (2200) totals
-  const accountingPreview = useMemo(() => {
-    let total = 0;
-    items.forEach((it: GRItemRow) => {
-      const es = editItems[it.id] || {};
-      const qty = Number(es.receivedQuantity ?? it.receivedQuantity ?? it.received_quantity ?? 0);
-      const cost = Number(es.unitCost ?? it.unitCost ?? it.unit_cost ?? 0);
-      const ordered = Number(it.orderedQuantity ?? it.ordered_quantity ?? 0);
-      const poAlready = Number(it.poAlreadyReceived ?? it.po_already_received ?? 0);
-      const bonus = !!(es.isBonus ?? it.isBonus ?? it.is_bonus ?? false);
-      total += grBillableLineTotal(ordered, poAlready, qty, cost, bonus);
-    });
-    return total;
-  }, [items, editItems]);
+  const accountingPreview = useMemo(() => items.reduce((total: Decimal, it: GRItemRow, idx: number) => {
+    const es = grSplitPosted ? {} : editItems[it.id] || {};
+    const cost = Number(es.unitCost ?? it.unitCost ?? it.unit_cost ?? 0);
+    return total.plus(grBillableValue(receiptSplits[idx]?.billableQty ?? 0, cost));
+  }, new Decimal(0)).toNumber(), [items, editItems, receiptSplits, grSplitPosted]);
+
+  // After a return, the server's net billable total is what the bill will charge.
+  const postedReturnCount = existingReturns.filter((r) => r.status === 'POSTED').length;
+  const netBillableQuery = useQuery({
+    queryKey: ['gr-net-billable', selectedGRId, postedReturnCount],
+    queryFn: async () => {
+      const res = await api.get(`/supplier-payments/grns/${selectedGRId}/billable-total`);
+      return Number((res.data?.data as { billableTotal?: number } | undefined)?.billableTotal ?? 0);
+    },
+    enabled: Boolean(selectedGRId) && isFinalized && postedReturnCount > 0 && !isGrReversed,
+    retry: false,
+  });
+  const billableTotal = postedReturnCount > 0 && netBillableQuery.data !== undefined
+    ? netBillableQuery.data
+    : accountingPreview;
 
   useEffect(() => {
     if (!showDetailsModal || items.length === 0) return;
@@ -899,7 +945,7 @@ export default function GoodsReceiptsPage() {
                 : '',
             receivedQuantity: shouldAutoFill ? ordered : currentReceived,
             unitCost: Number(it.unitCost ?? it.unit_cost ?? 0),
-            isBonus: !!(it.isBonus ?? it.is_bonus ?? false),
+            bonusQuantity: storedGrBonus(it),
             targetStoreLocationId: resolvedStoreId,
           };
           changed = true;
@@ -970,7 +1016,7 @@ export default function GoodsReceiptsPage() {
         receivedQuantity?: number;
         unitCost?: number;
         batchNumber?: string | null;
-        isBonus?: boolean;
+        bonusQuantity?: number;
         uomId?: string | null;
         expiryDate?: string | null;
         targetStoreLocationId?: string | null;
@@ -991,7 +1037,7 @@ export default function GoodsReceiptsPage() {
             edits.receivedQuantity !== (item.receivedQuantity || item.received_quantity)) ||
           (edits.unitCost !== undefined &&
             edits.unitCost !== (item.unitCost || item.unit_cost)) ||
-          (edits.isBonus !== undefined && edits.isBonus !== !!(item.isBonus ?? item.is_bonus)) ||
+          editedGrBonus(item, edits) !== storedGrBonus(item) ||
           (edits.selectedUomId !== undefined &&
             edits.selectedUomId !== (item.uomId || item.uom_id || null)) ||
           (edits.targetStoreLocationId !== undefined &&
@@ -1008,7 +1054,7 @@ export default function GoodsReceiptsPage() {
             entry.expiryDate = edits.expiryDate
               ? String(edits.expiryDate)
               : null;
-          if (edits.isBonus !== undefined) entry.isBonus = !!edits.isBonus;
+          entry.bonusQuantity = editedGrBonus(item, edits);
           if (edits.selectedUomId !== undefined) {
             entry.uomId = edits.selectedUomId || null;
           }
@@ -1309,11 +1355,13 @@ export default function GoodsReceiptsPage() {
 
       const billNum =
         (grDetail?.gr as { supplierBillNumber?: string } | undefined)?.supplierBillNumber || '';
-      if (billNum) {
+      if (billNum && lines.some((line) => line.unitCost > 0)) {
         toast.success(
           `Return posted. Next: Create Credit Note on the return badge (bill ${billNum}).`,
           { duration: 7000 },
         );
+      } else if (billNum) {
+        toast.success('Return posted. Only free stock was returned, so no credit note is needed.', { duration: 7000 });
       } else {
         // Uninvoiced return SSOT: no AP → no SCN. Never tell operators to bill first.
         toast.success(
@@ -2243,9 +2291,9 @@ export default function GoodsReceiptsPage() {
                         )}
                         <th
                           className="px-4 py-2 text-center text-xs font-medium text-gray-500 uppercase tracking-wider"
-                          title="Bonus stock from supplier (zero cost)"
+                          title="Free units included in the received quantity (zero cost, not billed)"
                         >
-                          Bonus
+                          Bonus qty
                         </th>
                         <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                           Variance
@@ -2276,6 +2324,7 @@ export default function GoodsReceiptsPage() {
                             validationTimeout={validationTimeout}
                             checkBatchDuplicate={checkBatchDuplicate}
                             isFromPO={isFromPO}
+                            receiptSplit={receiptSplits[idx]}
                             itemIndex={idx}
                             totalItems={items.length}
                             bundledUoms={productUomsMap[it.productId || it.product_id || ''] || []}
@@ -2581,6 +2630,7 @@ export default function GoodsReceiptsPage() {
                               hasSupplierBill: !!r.hasSupplierBill || supplierBillNum.length > 0,
                               reason: r.reason,
                               sourceGrIsReversed: isGrReversed || r.sourceGrIsReversed,
+                              totalAmount: r.totalAmount,
                             });
                           })
                           .map((r) => (
@@ -2661,11 +2711,7 @@ export default function GoodsReceiptsPage() {
                               grnNumber: grRow.po_sibling_bill.grn_number,
                             }
                           : null);
-                      const totalVal = items.reduce((sum, it) => {
-                        const qty = Number(it.receivedQuantity ?? it.received_quantity ?? 0);
-                        const cost = Number(it.unitCost ?? it.unit_cost ?? 0);
-                        return sum + qty * cost;
-                      }, 0);
+                      const totalVal = billableTotal;
                       const isCreating = creatingBillForGR === grId;
                       // Fully reversed uninvoiced receipt — no AP to create
                       if (isGrReversed) {
@@ -2716,6 +2762,16 @@ export default function GoodsReceiptsPage() {
                             <span className="text-xs text-sky-800">
                               From {poSiblingBill.grnNumber} — finalize links this receipt; no separate supplier invoice.
                             </span>
+                          </div>
+                        );
+                      }
+                      if (items.length > 0 && totalVal <= 0) {
+                        return (
+                          <div
+                            className={`${mobileActionBtnClass} px-4 bg-gray-50 border border-gray-300 text-gray-700 rounded-lg flex gap-2 text-sm font-semibold`}
+                            title="This receipt has no billable value"
+                          >
+                            {receiptSplits.some((s) => s.bonusQty > 0) ? 'Bonus only — nothing to bill' : 'Nothing to bill'}
                           </div>
                         );
                       }
@@ -3962,6 +4018,7 @@ function GRItemRow({
   validationTimeout,
   checkBatchDuplicate,
   isFromPO,
+  receiptSplit,
   itemIndex,
   bundledUoms,
   destinationStores,
@@ -3984,6 +4041,7 @@ function GRItemRow({
   validationTimeout: React.MutableRefObject<Record<string, NodeJS.Timeout>>;
   checkBatchDuplicate: (itemId: string, batchNumber: string) => Promise<void>;
   isFromPO: boolean;
+  receiptSplit: GrReceiptSplit;
   itemIndex: number;
   totalItems: number;
   bundledUoms: ProductUomEntry[];
@@ -4050,13 +4108,11 @@ function GRItemRow({
     costVarPct = dPct.toNumber();
   }
 
-  const poAlready = Number(item.poAlreadyReceived ?? item.po_already_received ?? 0);
-  const openQty = Math.max(0, Number(ordered) - poAlready);
-  const isFullLineBonus = !!(es.isBonus ?? item.isBonus ?? item.is_bonus ?? false);
+  const isDraftRow = selectedGR.status === 'DRAFT';
+  const openQty = receiptSplit.openQty;
   const receivedVal = Number(es.receivedQuantity ?? receivedQty);
-  const receiptSplit = isFromPO
-    ? splitGRReceiptQuantities(Number(ordered), poAlready, receivedVal, isFullLineBonus)
-    : { billableQty: receivedVal, bonusQty: 0, openQty };
+  const automaticExcess = isFromPO && isDraftRow ? Math.max(0, new Decimal(receivedVal || 0).minus(openQty).toNumber()) : 0;
+  const [bonusDraft, setBonusDraft] = useState<string | null>(null);
 
   const receivedError = ((): string | null => {
     if (es.receivedQuantity == null) return null;
@@ -4064,11 +4120,11 @@ function GRItemRow({
     return null;
   })();
   const receivedHint =
-    isFromPO && receiptSplit.bonusQty > 0 && !isFullLineBonus
-      ? `${receiptSplit.bonusQty} unit(s) over open PO qty will post as bonus (free)`
-      : isFromPO && isFullLineBonus && receivedVal > 0
-        ? 'Full line posts as bonus stock (zero cost)'
-        : null;
+    receiptSplit.bonusQty > 0
+      ? receiptSplit.billableQty > 0
+        ? `${receiptSplit.billableQty} paid + ${receiptSplit.bonusQty} bonus (free)`
+        : 'Full line is bonus stock (zero cost)'
+      : null;
   const unitCostError = ((): string | null => {
     if (es.unitCost == null) return null;
     return Number(es.unitCost) < 0 ? 'Must be ≥ 0' : null;
@@ -4139,7 +4195,7 @@ function GRItemRow({
       {/* Ordered / open */}
       <td className="px-4 py-2 text-sm text-center text-gray-700 font-medium">
         <div>{displayedOrdered}</div>
-        {isFromPO && openQty < Number(ordered) && (
+        {isFromPO && isDraftRow && openQty < Number(ordered) && (
           <div className="text-xs text-amber-700">Open: {openQty}</div>
         )}
       </td>
@@ -4284,22 +4340,39 @@ function GRItemRow({
       )}
       {/* Bonus */}
       <td className="px-4 py-2 text-sm text-center">
-        <label
-          className="inline-flex items-center gap-1 cursor-pointer"
-          title="All units on this line are free (bonus). To receive extra units above the PO, enter the full qty — excess over open PO qty posts as bonus automatically."
-        >
-          <input
-            type="checkbox"
-            checked={!!(es.isBonus ?? item.isBonus ?? item.is_bonus ?? false)}
-            disabled={disabled}
-            onChange={(e) => onFieldChange(item.id, 'isBonus', e.target.checked)}
-            className="rounded border-gray-300 text-green-600 focus:ring-green-500"
-            aria-label={`Bonus stock for ${item.productName || item.product_name}`}
-          />
-          {!!(es.isBonus ?? item.isBonus ?? item.is_bonus) && (
-            <span className="text-xs text-green-700 font-medium">FREE</span>
-          )}
-        </label>
+        <input
+          type="number"
+          min={0}
+          max={receivedVal}
+          data-gr-bonus-idx={itemIndex}
+          className={`w-20 border rounded px-2 py-1 text-center font-medium focus:ring-2 focus:ring-green-400 focus:border-green-400 ${receiptSplit.bonusQty > 0 ? 'border-green-400 text-green-700' : ''}`}
+          value={bonusDraft ?? receiptSplit.bonusQty}
+          disabled={disabled || !(receivedVal > 0)}
+          aria-label={`Bonus quantity for ${item.productName || item.product_name}`}
+          title="How many of the received units are free. Quantity above the open PO quantity is always bonus."
+          onFocus={() => setBonusDraft(String(receiptSplit.bonusQty))}
+          onBlur={() => setBonusDraft(null)}
+          onChange={(e) => {
+            const raw = e.target.value;
+            setBonusDraft(raw);
+            onFieldChange(
+              item.id,
+              'bonusQuantity',
+              declaredBonusFromInput(raw === '' ? 0 : Number(raw), receivedVal, automaticExcess),
+            );
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              e.currentTarget.blur();
+            }
+          }}
+        />
+        {receiptSplit.bonusQty > 0 && (
+          <div className="text-xs text-green-700 font-medium mt-0.5">
+            {receiptSplit.billableQty > 0 ? `${receiptSplit.billableQty} billed` : 'FREE'}
+          </div>
+        )}
       </td>
       {/* Combined Variance column */}
       <td className="px-4 py-2 text-sm">

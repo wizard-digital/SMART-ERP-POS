@@ -1172,7 +1172,7 @@ export const api = {
     finalize: (id: string) => apiClient.post<ApiResponse>(`goods-receipts/${id}/finalize`),
     updateItem: (grId: string, itemId: string, data: UpdateGoodsReceiptItemInput) =>
       apiClient.put<ApiResponse>(`goods-receipts/${grId}/items/${itemId}`, data),
-    batchUpdateItems: (grId: string, items: Array<{ itemId: string; receivedQuantity?: number; unitCost?: number; batchNumber?: string | null; isBonus?: boolean; uomId?: string | null; expiryDate?: string | null; targetStoreLocationId?: string | null }>) =>
+    batchUpdateItems: (grId: string, items: Array<{ itemId: string; receivedQuantity?: number; unitCost?: number; batchNumber?: string | null; isBonus?: boolean; bonusQuantity?: number; uomId?: string | null; expiryDate?: string | null; targetStoreLocationId?: string | null }>) =>
       apiClient.put<ApiResponse>(`goods-receipts/${grId}/items`, { items }),
     addItem: (grId: string, data: { productId: string; productName: string; receivedQuantity: number; unitCost: number; batchNumber?: string | null; expiryDate?: string | null }) =>
       apiClient.post<ApiResponse>(`goods-receipts/${grId}/items`, data),

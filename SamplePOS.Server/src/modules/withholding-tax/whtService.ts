@@ -487,6 +487,27 @@ export const listWhtCertificates = async (
   }));
 };
 
+/** The WHT already recorded for a supplier payment, shaped for recordSupplierPaymentToGL. */
+export const findSupplierPaymentWht = async (paymentId: string, client: pg.PoolClient) => {
+  const result = await client.query(
+    `SELECT t.*, e.id AS entry_id, e.wht_amount AS entry_amount
+       FROM withholding_tax_entries e
+       JOIN withholding_tax_types t ON t.id = e.wht_type_id
+      WHERE e.transaction_type = 'SUPPLIER_PAYMENT' AND e.transaction_id = $1
+      LIMIT 1`,
+    [paymentId],
+  );
+  const row = result.rows[0];
+  if (!row) return null;
+  const whtType = normalizeWhtType(row);
+  return {
+    whtEntryId: String(row.entry_id),
+    whtAmount: Money.toNumber(Money.parseDb(row.entry_amount)),
+    whtTypeName: whtType.name,
+    whtAccountCode: resolveWhtGlAccountCode('SUPPLIER', whtType),
+  };
+};
+
 /**
  * Attach the payment journal transaction id to a WHT audit row.
  */

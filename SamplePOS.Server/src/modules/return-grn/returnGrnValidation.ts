@@ -22,6 +22,7 @@ export interface ReturnableItemRow {
     consumedQuantity: number;
     returnableQuantity: number;
     returnBlockReason?: string | null;
+    isBonus?: boolean;
 }
 
 /** Optional entered-UoM context for unit-aware error messages. */
@@ -96,6 +97,7 @@ export function pickReturnableRow(
         const expA = a.expiryDate ?? '9999-12-31';
         const expB = b.expiryDate ?? '9999-12-31';
         if (expA !== expB) return expA.localeCompare(expB);
+        if (!!a.isBonus !== !!b.isBonus) return a.isBonus ? 1 : -1;
         return (a.batchId ?? '').localeCompare(b.batchId ?? '');
     })[0];
 }

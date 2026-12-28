@@ -719,16 +719,18 @@ async function renderGoodsReceipt(
             const receivedQuantity = num(it.receivedQuantity);
             const unitCost = num(it.unitCost);
             const isBonus = Boolean(it.isBonus);
+            const bonusQuantity = num(it.effectiveBonusQuantity ?? it.bonusQuantity ?? 0);
             return {
                 productName: (it.productName as string) ?? '—',
                 orderedQuantity: num(it.orderedQuantity),
                 receivedQuantity,
                 uomName: (it.uomName as string) ?? null,
                 unitCost,
-                lineTotal: goodsReceiptLineValue(receivedQuantity, unitCost, isBonus),
+                lineTotal: goodsReceiptLineValue(receivedQuantity, unitCost, isBonus, bonusQuantity),
                 batchNumber: (it.batchNumber as string) ?? null,
                 expiryDate: isoDate(it.expiryDate),
                 isBonus,
+                bonusQuantity,
             };
         }),
     };

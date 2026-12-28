@@ -275,28 +275,8 @@ async function checkCreditSalesWithoutGL(
   fromDate: string | null,
   toDate: string | null
 ): Promise<IntegrityCheck> {
-  const filters: string[] = [
-    `s.payment_method = 'CREDIT'`,
-    `NOT EXISTS (
-       SELECT 1 FROM ledger_transactions lt
-       WHERE lt."ReferenceType" = 'SALE'
-         AND lt."ReferenceId" = s.id
-         AND lt."IsReversed" = FALSE)`,
-  ];
-  const params: unknown[] = [];
-  if (fromDate) {
-    params.push(fromDate);
-    filters.push(`s.sale_date >= $${params.length}`);
-  }
-  if (toDate) {
-    params.push(toDate);
-    filters.push(`s.sale_date <= $${params.length}`);
-  }
-  const r = await pool.query(
-    `SELECT COUNT(*)::int AS count FROM sales s WHERE ${filters.join(' AND ')}`,
-    params
-  );
-  const count = parseInt(r.rows[0]?.count || '0', 10);
+  const { countMissingCreditSales } = await import('../modules/system/glRepairService.js');
+  const count = await countMissingCreditSales(pool, fromDate, toDate);
   const status: IntegrityCheckStatus = count === 0 ? 'PASS' : 'FAIL';
   return {
     id: 'credit_sales_with_gl',
@@ -306,7 +286,7 @@ async function checkCreditSalesWithoutGL(
       status === 'PASS'
         ? 'All credit sales are posted to GL'
         : `${count} credit sale${count === 1 ? '' : 's'} without GL posting — revenue understated`,
-    remediation: status === 'FAIL' ? 'Run /api/accounting/repost-missing-gl' : undefined,
+    remediation: status === 'FAIL' ? 'Run GL Repair in Settings (POST /api/system/gl/repair)' : undefined,
   };
 }
 
@@ -345,7 +325,7 @@ async function checkPaymentsWithoutGL(
       status === 'PASS'
         ? 'All customer payments are posted to GL'
         : `${count} payment${count === 1 ? '' : 's'} without GL — cash overstated vs AR`,
-    remediation: status === 'FAIL' ? 'Run /api/accounting/repost-missing-gl' : undefined,
+    remediation: status === 'FAIL' ? 'Review the customer payments that have no journal entry' : undefined,
   };
 }
 

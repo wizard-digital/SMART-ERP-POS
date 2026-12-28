@@ -150,6 +150,7 @@ export interface UpdateGoodsReceiptItemInput {
   expiryDate?: string | null;
   notes?: string;
   isBonus?: boolean;
+  bonusQuantity?: number;
   targetStoreLocationId?: string | null;
 }
 

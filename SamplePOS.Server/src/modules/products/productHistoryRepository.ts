@@ -6,6 +6,7 @@
 import { pool as globalPool } from '../../db/pool.js';
 import type pg from 'pg';
 import { toUtcRange, BUSINESS_TIMEZONE } from '../../utils/dateRange.js';
+import { grBillableQuantitySql } from '../goods-receipts/grBillableSql.js';
 
 export interface HistoryFilters {
   startDate?: string;
@@ -76,6 +77,7 @@ export const productHistoryRepository = {
                 1
               )
             ) * gri.cost_price
+            * COALESCE(${grBillableQuantitySql('gri')} / NULLIF(gri.received_quantity, 0), 0)
           )::numeric,
           2
         ) AS total_cost,
@@ -137,7 +139,14 @@ export const productHistoryRepository = {
       LEFT JOIN product_uoms pu ON pu.product_id = gri.product_id AND pu.uom_id = gri.uom_id
       LEFT JOIN uoms entry_uom ON entry_uom.id = gri.uom_id
       LEFT JOIN uoms base_uom ON base_uom.id = COALESCE(gri.base_uom_id, p.base_uom_id)
-      LEFT JOIN inventory_batches ib ON ib.goods_receipt_item_id = gri.id
+      LEFT JOIN LATERAL (
+        SELECT b.batch_number, b.expiry_date, b.status,
+               (SELECT SUM(s.remaining_quantity) FROM inventory_batches s WHERE s.goods_receipt_item_id = gri.id) AS remaining_quantity
+          FROM inventory_batches b
+         WHERE b.goods_receipt_item_id = gri.id
+         ORDER BY COALESCE(b.is_bonus, false), b.batch_number
+         LIMIT 1
+      ) ib ON true
       WHERE ${where.join(' AND ')}
       ORDER BY gri.created_at DESC`;
 

@@ -13,6 +13,11 @@ import {
   poItemReturnedQuantitySql,
 } from '../purchase-orders/purchaseOrderNetReceived.js';
 import { resolveGrBillingLane } from '@shared/domain/grBillingStatusSsot.js';
+import {
+  allocateGrReceiptSplits,
+  postedGrReceiptSplit,
+} from '@shared/domain/grReceiptBonusSsot.js';
+import { grBillableValueSql, grBonusQuantitySql } from './grBillableSql.js';
 
 const GR_SORT_COLUMNS: Record<string, string> = {
   grNumber: 'gr.receipt_number',
@@ -94,6 +99,7 @@ function buildGrItemRowSelectSql(options: {
          expiry_date as "expiryDate",
          cost_price as "unitCost",
          COALESCE(is_bonus, false) as "isBonus",
+         ${grBonusQuantitySql()} as "bonusQuantity",
          uom_id as "uomId",
          ${baseQtySelect},
          ${baseUomSelect},
@@ -157,6 +163,12 @@ export interface GoodsReceiptItem {
   batchNumber: string | null;
   expiryDate: string | null;  // DATE column — returned as YYYY-MM-DD string
   isBonus: boolean;
+  /** Free portion of receivedQuantity. Drafts hold the declared amount; posted receipts hold the posted amount. */
+  bonusQuantity?: number;
+  /** Paid quantity that will post (draft) or was posted. */
+  billableQuantity?: number;
+  /** Free quantity that will post (draft) or was posted. */
+  effectiveBonusQuantity?: number;
   // Computed join fields — present from getGRById items query
   poUnitPrice?: number | null;
   productCostPrice?: number | null;
@@ -194,6 +206,8 @@ export interface CreateGRItemData {
   baseUomId?: string | null; // SAP UoM snapshot: base UoM ID at posting time
   conversionFactor?: number; // SAP UoM snapshot: conversion factor at posting time
   targetStoreLocationId?: string | null;
+  isBonus?: boolean;
+  bonusQuantity?: number;
 }
 
 export interface UpdateGRItemData {
@@ -201,6 +215,7 @@ export interface UpdateGRItemData {
   unitCost?: number;
   batchNumber?: string | null;
   isBonus?: boolean;
+  bonusQuantity?: number;
   expiryDate?: string | null;
   uomId?: string | null;
   baseQty?: number | null;
@@ -285,7 +300,8 @@ export const goodsReceiptRepository = {
     const hasTargetStore = await tableHasColumn(pool, 'goods_receipt_items', 'target_store_location_id');
     const values: unknown[] = [];
     const placeholders: string[] = [];
-    const fieldsPerRow = (hasUomSnapshot ? 11 : 8) + (hasTargetStore ? 1 : 0);
+    const withBonus = items.some((item) => item.isBonus || (item.bonusQuantity ?? 0) > 0);
+    const fieldsPerRow = (hasUomSnapshot ? 11 : 8) + (hasTargetStore ? 1 : 0) + (withBonus ? 2 : 0);
 
     items.forEach((item, index) => {
       const offset = index * fieldsPerRow;
@@ -306,6 +322,9 @@ export const goodsReceiptRepository = {
         if (hasTargetStore) {
           rowValues.push(item.targetStoreLocationId ?? null);
         }
+        if (withBonus) {
+          rowValues.push(!!item.isBonus, item.bonusQuantity ?? 0);
+        }
         placeholders.push(
           `(${rowValues.map((_, i) => `$${offset + i + 1}`).join(', ')})`
         );
@@ -324,6 +343,9 @@ export const goodsReceiptRepository = {
         if (hasTargetStore) {
           rowValues.push(item.targetStoreLocationId ?? null);
         }
+        if (withBonus) {
+          rowValues.push(!!item.isBonus, item.bonusQuantity ?? 0);
+        }
         placeholders.push(
           `(${rowValues.map((_, i) => `$${offset + i + 1}`).join(', ')})`
         );
@@ -334,9 +356,10 @@ export const goodsReceiptRepository = {
     const baseColumns = hasUomSnapshot
       ? `goods_receipt_id, product_id, received_quantity, batch_number, expiry_date, cost_price, uom_id, po_item_id, base_qty, base_uom_id, conversion_factor`
       : `goods_receipt_id, product_id, received_quantity, batch_number, expiry_date, cost_price, uom_id, po_item_id`;
-    const insertColumns = hasTargetStore
+    const storeColumns = hasTargetStore
       ? `${baseColumns}, target_store_location_id`
       : baseColumns;
+    const insertColumns = withBonus ? `${storeColumns}, is_bonus, bonus_quantity` : storeColumns;
 
     const result = await pool.query(
       `INSERT INTO goods_receipt_items (${insertColumns})
@@ -352,6 +375,7 @@ export const goodsReceiptRepository = {
         cost_price as "unitCost",
         uom_id as "uomId",
         is_bonus as "isBonus",
+        bonus_quantity as "bonusQuantity",
         created_at as "createdAt",
         version`,
       values
@@ -443,6 +467,7 @@ export const goodsReceiptRepository = {
          gri.expiry_date as "expiryDate",
          ROUND(gri.cost_price::numeric, 2) as "unitCost",
          ${isBonusExpr} as "isBonus",
+         ROUND((${grBonusQuantitySql('gri')})::numeric, 2) as "bonusQuantity",
          ROUND(poi.unit_price::numeric, 2) as "poUnitPrice",
          ROUND(pv.cost_price::numeric, 2) as "productCostPrice",
          ROUND((gri.received_quantity - COALESCE(poi.ordered_quantity, gri.received_quantity))::numeric, 2) as "qtyVariance",
@@ -459,15 +484,23 @@ export const goodsReceiptRepository = {
        LEFT JOIN products p ON gri.product_id = p.id
        LEFT JOIN product_valuation pv ON pv.product_id = p.id
        LEFT JOIN purchase_order_items poi ON poi.id = gri.po_item_id
-       LEFT JOIN inventory_batches ib ON ib.goods_receipt_id = gri.goods_receipt_id
-         AND ib.product_id = gri.product_id
-         AND gri.batch_number IS NULL
+       LEFT JOIN LATERAL (
+         SELECT b.batch_number
+           FROM inventory_batches b
+          WHERE gri.batch_number IS NULL
+            AND b.goods_receipt_id = gri.goods_receipt_id
+            AND b.product_id = gri.product_id
+          ORDER BY (b.goods_receipt_item_id = gri.id) DESC NULLS LAST,
+                   COALESCE(b.is_bonus, false),
+                   b.batch_number
+          LIMIT 1
+       ) ib ON true
        LEFT JOIN uoms u ON u.id = COALESCE(gri.uom_id, poi.uom_id)
        LEFT JOIN product_uoms pu ON pu.product_id = gri.product_id AND pu.uom_id = COALESCE(gri.uom_id, poi.uom_id)
        LEFT JOIN product_uoms def_pu ON def_pu.product_id = gri.product_id AND def_pu.is_default = true
        LEFT JOIN uoms def_u ON def_u.id = def_pu.uom_id
        WHERE gri.goods_receipt_id = $1
-       ORDER BY gri.created_at`,
+       ORDER BY gri.created_at, gri.id`,
       [id]
     );
 
@@ -517,6 +550,25 @@ export const goodsReceiptRepository = {
     }
 
     const grRow = grResult.rows[0] as GoodsReceipt;
+    const itemRows = itemsResult.rows as Array<GoodsReceiptItem & { poAlreadyReceived?: number }>;
+    const splits = grRow.status === 'DRAFT'
+      ? allocateGrReceiptSplits(
+          itemRows.map((it) => ({
+            poItemId: it.poItemId,
+            orderedQuantity: Number(it.orderedQuantity ?? 0),
+            alreadyReceivedOnPo: Number(it.poAlreadyReceived ?? 0),
+            receivedQuantity: Number(it.receivedQuantity ?? 0),
+            isFullLineBonus: !!it.isBonus,
+            bonusQuantity: Number(it.bonusQuantity ?? 0),
+          })),
+          !!grRow.purchaseOrderId,
+        )
+      : itemRows.map((it) => postedGrReceiptSplit(it.receivedQuantity, it.bonusQuantity, !!it.isBonus));
+    itemRows.forEach((it, index) => {
+      it.bonusQuantity = Number(it.bonusQuantity ?? 0);
+      it.billableQuantity = splits[index].billableQty;
+      it.effectiveBonusQuantity = splits[index].bonusQty;
+    });
     return {
       gr: {
         ...grRow,
@@ -605,6 +657,8 @@ export const goodsReceiptRepository = {
          gri.expiry_date as "expiryDate",
          gri.cost_price as "unitCost",
          ${isBonusExpr} as "isBonus",
+         ${grBonusQuantitySql('gri')} as "bonusQuantity",
+         COALESCE(gri.uom_id, poi.uom_id) as "uomId",
          COALESCE(poi.ordered_quantity, gri.received_quantity) as "orderedQuantity",
          ROUND(poi.unit_price::numeric, 2) as "poUnitPrice",
          ROUND(COALESCE(poi.received_quantity, 0)::numeric, 2) as "poGrossReceived",
@@ -669,6 +723,10 @@ export const goodsReceiptRepository = {
     if (data.isBonus !== undefined) {
       fields.push(`is_bonus = $${idx++}`);
       values.push(data.isBonus);
+    }
+    if (data.bonusQuantity !== undefined) {
+      fields.push(`bonus_quantity = $${idx++}`);
+      values.push(data.bonusQuantity);
     }
     if (data.expiryDate !== undefined) {
       fields.push(`expiry_date = $${idx++}`);
@@ -1020,7 +1078,7 @@ export const goodsReceiptRepository = {
        SET status = $1,
            version = version + 1,
            total_value = (
-             SELECT COALESCE(SUM(received_quantity * cost_price), 0)
+             SELECT COALESCE(SUM(${grBillableValueSql()}), 0)
              FROM goods_receipt_items
              WHERE goods_receipt_id = $2
            ),

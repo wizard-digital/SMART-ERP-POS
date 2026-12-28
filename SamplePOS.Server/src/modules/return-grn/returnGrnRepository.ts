@@ -307,6 +307,7 @@ export const returnGrnRepository = {
             conditions.push(`r.status = 'POSTED'`);
             conditions.push(`NOT (${hasActiveScnSql})`);
             conditions.push(`(${hasSupplierBillSql})`);
+            conditions.push(`EXISTS (SELECT 1 FROM return_grn_lines rl WHERE rl.rgrn_id = r.id AND rl.line_total > 0)`);
             conditions.push(
               `COALESCE(r.reason, '') NOT LIKE '%[Full reverse]%'`
               + ` AND COALESCE(r.reason, '') NOT LIKE '%[Uninvoiced reversal]%'`
@@ -354,6 +355,7 @@ export const returnGrnRepository = {
              OR COALESCE(r.reason, '') LIKE '%[Uninvoiced reversal]%' THEN 'COMPLETE'
            WHEN g.reversed_by_return_grn_id IS NOT NULL THEN 'COMPLETE'
            WHEN NOT (${hasActiveScnSql}) AND NOT (${hasSupplierBillSql}) THEN 'COMPLETE'
+           WHEN NOT (${hasActiveScnSql}) AND COALESCE(lines.total, 0) <= 0 THEN 'COMPLETE'
            WHEN NOT (${hasActiveScnSql}) THEN 'NEED_SCN'
            WHEN UPPER(COALESCE(scn."Status",'')) IN ('POSTED', 'OPEN', 'DRAFT') THEN 'HAS_SCN'
            ELSE 'COMPLETE'
@@ -451,6 +453,7 @@ export const returnGrnRepository = {
         availableUoms: unknown;
         receivedQuantity: number;
         unitCost: number;
+        isBonus?: boolean;
         returnedQuantity: number;
         /** Received (or batch qty) minus prior posted returns — document entitlement */
         documentReturnableQuantity: number;
@@ -505,7 +508,8 @@ export const returnGrnRepository = {
            ELSE gri.received_quantity::numeric
                 * COALESCE(pu.conversion_factor, def_pu.conversion_factor, 1)::numeric
          END AS "receivedQuantity",
-         ROUND(gri.cost_price::numeric, 2) AS "unitCost",
+         CASE WHEN COALESCE(ib.is_bonus, false) THEN 0 ELSE ROUND(gri.cost_price::numeric, 2) END AS "unitCost",
+         COALESCE(ib.is_bonus, false) AS "isBonus",
          COALESCE(returned.qty, 0) AS "returnedQuantity",
          GREATEST(0, (${docEntitlementSql})) AS "documentReturnableQuantity",
          ${onHandSql} AS "onHandQuantity",
@@ -585,6 +589,7 @@ export const returnGrnRepository = {
          r.created_by          AS "createdBy",
          r.created_at          AS "createdAt",
          r.updated_at          AS "updatedAt",
+         COALESCE((SELECT SUM(rl.line_total) FROM return_grn_lines rl WHERE rl.rgrn_id = r.id), 0)::float8 AS "totalAmount",
          EXISTS (
            SELECT 1 FROM supplier_invoices si
            WHERE si.return_grn_id = r.id

@@ -13,6 +13,7 @@ import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, CheckCircle, RefreshCw, Wrench, XCircle } from 'lucide-react';
 import ErrorBoundary from './ErrorBoundary';
+import { apiClient, getErrorMessage, RECONCILIATION_API_TIMEOUT } from '../utils/api';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -22,6 +23,7 @@ interface MissingGL {
     supplierInvoicesWithoutGL: number;
     supplierPaymentsWithoutGL: number;
     stockMovementsWithoutGL: number;
+    openingStockWithoutGL: number;
     salesWithoutGL: number;
 }
 
@@ -146,6 +148,7 @@ function MissingGLTable({ missing }: { missing: MissingGL }) {
         { label: 'Supplier Invoices', count: missing.supplierInvoicesWithoutGL },
         { label: 'Supplier Payments', count: missing.supplierPaymentsWithoutGL },
         { label: 'Stock Movements', count: missing.stockMovementsWithoutGL },
+        { label: 'Opening Stock', count: missing.openingStockWithoutGL ?? 0 },
         { label: 'Sales', count: missing.salesWithoutGL },
     ];
 
@@ -249,8 +252,10 @@ function GLIntegrityPanelInner() {
     } = useQuery<GLIntegrityStatus>({
         queryKey: ['gl-integrity'],
         queryFn: async () => {
-            const res = await fetch('/api/system/gl/integrity', { credentials: 'include' });
-            const json = await res.json() as { success: boolean; data: GLIntegrityStatus; error?: string };
+            const { data: json } = await apiClient.get<{ success: boolean; data: GLIntegrityStatus; error?: string }>(
+                'system/gl/integrity',
+                { timeout: RECONCILIATION_API_TIMEOUT },
+            );
             if (!json.success) throw new Error(json.error ?? 'Integrity check failed');
             return json.data;
         },
@@ -260,12 +265,11 @@ function GLIntegrityPanelInner() {
 
     const repairMutation = useMutation({
         mutationFn: async () => {
-            const res = await fetch('/api/system/gl/repair', {
-                method: 'POST',
-                credentials: 'include',
-                headers: { 'Content-Type': 'application/json' },
-            });
-            const json = await res.json() as { success: boolean; data: GLRepairResult; message?: string; error?: string };
+            const { data: json } = await apiClient.post<{ success: boolean; data: GLRepairResult; message?: string; error?: string }>(
+                'system/gl/repair',
+                {},
+                { timeout: RECONCILIATION_API_TIMEOUT },
+            );
             if (!json.success) throw new Error(json.error ?? 'Repair failed');
             return json.data;
         },
@@ -423,9 +427,7 @@ function GLIntegrityPanelInner() {
                     {/* Repair mutation error */}
                     {repairMutation.isError && (
                         <div className="bg-red-50 border border-red-200 rounded-xl p-4 text-red-700 text-sm">
-                            {repairMutation.error instanceof Error
-                                ? repairMutation.error.message
-                                : 'GL repair failed. Check server logs.'}
+                            {getErrorMessage(repairMutation.error) || 'GL repair failed. Check server logs.'}
                         </div>
                     )}
 

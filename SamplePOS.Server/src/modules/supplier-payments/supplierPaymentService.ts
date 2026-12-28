@@ -14,7 +14,7 @@ import { UnitOfWork } from '../../db/unitOfWork.js';
 import * as documentFlowService from '../document-flow/documentFlowService.js';
 import { AccountingCore, AccountingError } from '../../services/accountingCore.js';
 import { checkAccountingPeriodOpen } from '../../utils/periodGuard.js';
-import { getBusinessDate } from '../../utils/dateRange.js';
+import { formatDateBusiness, getBusinessDate } from '../../utils/dateRange.js';
 import { logOpeningBalanceAudit } from '../../utils/openingBalanceAudit.js';
 import { assertPositiveFinite, fiscalPartsFromIsoDate, safeParseInt } from '../../utils/safeParse.js';
 import * as auditRepository from '../audit/auditRepository.js';
@@ -28,6 +28,7 @@ import * as whtService from '../withholding-tax/whtService.js';
 import {
     assertLinkedGrnsReadyForBilling,
     computeGrnBillableTotal,
+    loadGrnBillableLines,
     validateSupplierInvoiceGrnVariance,
 } from './supplierInvoiceGrnValidation.js';
 import {
@@ -1042,8 +1043,8 @@ export interface CreateInvoiceFromGRNInput {
  * to plain 'YYYY-MM-DD' for downstream Zod schemas / DATE columns.
  */
 function normalizeToDateOnly(value: string | Date | null | undefined): string {
-    if (!value) return new Date().toISOString().slice(0, 10);
-    if (value instanceof Date) return value.toISOString().slice(0, 10);
+    if (!value) return getBusinessDate();
+    if (value instanceof Date) return formatDateBusiness(value);
     const s = String(value).trim();
     // Already a date-only string
     if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
@@ -1052,8 +1053,8 @@ function normalizeToDateOnly(value: string | Date | null | undefined): string {
     if (m) return m[1];
     // Last resort: try Date()
     const d = new Date(s);
-    if (!isNaN(d.getTime())) return d.toISOString().slice(0, 10);
-    return new Date().toISOString().slice(0, 10);
+    if (!isNaN(d.getTime())) return formatDateBusiness(d);
+    return getBusinessDate();
 }
 
 export async function createInvoiceFromGRN(
@@ -1123,13 +1124,17 @@ export async function createInvoiceFromGRN(
     // Build line items from received non-bonus items.
     // RULE: Totals are derived exclusively from GRN quantities × unit costs.
     //       The supplier-reported total is a REFERENCE field only.
-    const billableItems = items.filter((it) => !it.isBonus);
-    const lineItems = billableItems.map((it) => ({
-        productName: it.productName || 'Item',
-        description: it.batchNumber ? `Batch ${it.batchNumber}` : undefined,
-        quantity: new Decimal(it.receivedQuantity).toNumber(),
-        unitPrice: new Decimal(it.unitCost).toNumber(),
-    }));
+    const netLines = new Map(
+        (await loadGrnBillableLines(pool, [input.grnId])).map((line) => [line.id, line]),
+    );
+    const lineItems = items
+        .map((it) => ({
+            productName: it.productName || 'Item',
+            description: it.batchNumber ? `Batch ${it.batchNumber}` : undefined,
+            quantity: new Decimal(netLines.get(it.id)?.quantity ?? 0).toNumber(),
+            unitPrice: new Decimal(it.unitCost).toNumber(),
+        }))
+        .filter((line) => line.quantity > 0);
 
     if (lineItems.length === 0) {
         throw new ValidationError(`GR ${gr.grNumber} has no billable (non-bonus) items`);
@@ -1220,13 +1225,18 @@ export async function createInvoiceFromGRN(
 // System rule: AP (2100) is created ONLY when a Supplier Invoice is posted.
 // Flow: DR GRN/IR Clearing (2150) → CR Accounts Payable (2100)
 
-export async function postInvoiceToGL(pool: Pool, invoiceId: string): Promise<void> {
+export async function postInvoiceToGL(
+    pool: Pool,
+    invoiceId: string,
+    options: { repairMissingJournal?: boolean } = {},
+): Promise<void> {
     return UnitOfWork.run(pool, async (client) => {
         // Fetch invoice with lock to prevent concurrent posting
         const result = await client.query(
             `SELECT si."Id", si."SupplierInvoiceNumber", si."SupplierId",
                     TO_CHAR(si."InvoiceDate", 'YYYY-MM-DD') AS "InvoiceDate",
                     si."TotalAmount", si.is_posted_to_gl, si."Status", si.deleted_at,
+                    COALESCE(si.posted_to_gl_at, si."CreatedAt") AS posted_at,
                     si.document_type, si."InternalReferenceNumber",
                     si.grn_computed_total, si.variance_reason,
                     si."PurchaseOrderId",
@@ -1247,7 +1257,7 @@ export async function postInvoiceToGL(pool: Pool, invoiceId: string): Promise<vo
         if (inv.deleted_at) {
             throw new Error(`Supplier invoice ${inv.SupplierInvoiceNumber} has been deleted`);
         }
-        if (inv.is_posted_to_gl) {
+        if (inv.is_posted_to_gl && !options.repairMissingJournal) {
             throw new Error(`Supplier invoice ${inv.SupplierInvoiceNumber} is already posted to GL`);
         }
         if (inv.Status === 'Cancelled') {
@@ -1271,12 +1281,14 @@ export async function postInvoiceToGL(pool: Pool, invoiceId: string): Promise<vo
             throw new Error(`Supplier invoice ${inv.SupplierInvoiceNumber} has zero amount — nothing to post`);
         }
 
-        await assertSupplierCreditHeadroom(
-            client,
-            inv.SupplierId,
-            totalAmount,
-            `supplier invoice ${inv.SupplierInvoiceNumber}`,
-        );
+        if (!options.repairMissingJournal) {
+            await assertSupplierCreditHeadroom(
+                client,
+                inv.SupplierId,
+                totalAmount,
+                `supplier invoice ${inv.SupplierInvoiceNumber}`,
+            );
+        }
 
         // Determine routing path:
         //   GR-linked invoice → DR GR/IR Clearing (2150) / CR AP (2100)  [2-line or 3-line]
@@ -1370,7 +1382,11 @@ export async function postInvoiceToGL(pool: Pool, invoiceId: string): Promise<vo
                 ? new Decimal(inv.grn_computed_total).toNumber()
                 : null;
 
-        if (hasGrReference && (computedTotal === null || !Number.isFinite(computedTotal))) {
+        // Bills posted before grn_computed_total was stored were posted without a variance line.
+        const legacyPostedBill = Boolean(options.repairMissingJournal && inv.is_posted_to_gl && computedTotal === null);
+        if (hasGrReference && !legacyPostedBill && (computedTotal === null || !Number.isFinite(computedTotal))) {
+            // A repair must not net off goods returned after the bill was posted.
+            const returnedBefore = options.repairMissingJournal ? inv.posted_at : null;
             const linkIds = await client.query<{ grn_id: string }>(
                 `SELECT sigl.grn_id::text AS grn_id
                    FROM supplier_invoice_grn_links sigl
@@ -1379,7 +1395,7 @@ export async function postInvoiceToGL(pool: Pool, invoiceId: string): Promise<vo
             );
             const grnIds = linkIds.rows.map((row) => row.grn_id);
             if (grnIds.length > 0) {
-                computedTotal = (await computeGrnBillableTotal(client, grnIds)).toNumber();
+                computedTotal = (await computeGrnBillableTotal(client, grnIds, returnedBefore)).toNumber();
             } else if (linkedGrNumber) {
                 const one = await client.query<{ id: string }>(
                     `SELECT gr.id::text AS id
@@ -1390,7 +1406,7 @@ export async function postInvoiceToGL(pool: Pool, invoiceId: string): Promise<vo
                 );
                 if (one.rows[0]?.id) {
                     computedTotal = (
-                        await computeGrnBillableTotal(client, [one.rows[0].id])
+                        await computeGrnBillableTotal(client, [one.rows[0].id], returnedBefore)
                     ).toNumber();
                 }
             }
@@ -1398,6 +1414,8 @@ export async function postInvoiceToGL(pool: Pool, invoiceId: string): Promise<vo
 
         if (hasGrReference && computedTotal !== null && Number.isFinite(computedTotal)) {
             const varianceCheck = validateSupplierInvoiceGrnVariance({
+                // Recreate the variance this bill was originally posted with.
+                alreadyPosted: Boolean(options.repairMissingJournal && inv.is_posted_to_gl && inv.grn_computed_total != null),
                 grnComputedTotal: computedTotal,
                 invoiceTotal: totalAmount,
                 varianceReason: inv.variance_reason,
@@ -1428,7 +1446,9 @@ export async function postInvoiceToGL(pool: Pool, invoiceId: string): Promise<vo
         );
 
         // Mark posted
-        await supplierPaymentRepository.markInvoicePostedToGL(client, invoiceId);
+        if (!inv.is_posted_to_gl) {
+            await supplierPaymentRepository.markInvoicePostedToGL(client, invoiceId);
+        }
 
         const { syncSupplierApCache } = await import('./apBalanceGovernance.js');
         await syncSupplierApCache(client, inv.SupplierId, 'POST_INVOICE_TO_GL');
@@ -1447,7 +1467,7 @@ export async function getGrnBillableTotalPreview(pool: Pool, grnId: string) {
     if (gr.status !== 'COMPLETED') {
         throw new ValidationError(`GR ${gr.grNumber} is ${gr.status} — billable total requires COMPLETED`);
     }
-    const linked = await assertLinkedGrnsReadyForBilling(pool, [grnId]);
+    const linked = await assertLinkedGrnsReadyForBilling(pool, [grnId], undefined, { allowZero: true });
     return {
         grnId,
         grNumber: gr.grNumber,

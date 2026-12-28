@@ -3,6 +3,7 @@
 
 import { Pool } from 'pg';
 import Decimal from 'decimal.js';
+import { grBillableValueSql } from '../goods-receipts/grBillableSql.js';
 import logger from '../../utils/logger.js';
 import { toUtcRange, BUSINESS_TIMEZONE, formatDateBusiness, getBusinessDate } from '../../utils/dateRange.js';
 import { computeDaysUntilExpiry } from '../inventory-lot/lotReportHelpers.js';
@@ -1334,7 +1335,7 @@ export const reportsRepository = {
         gr.received_date,
         gr.status,
         COUNT(gri.id) as items_count,
-        SUM(gri.received_quantity * gri.cost_price) as total_value
+        SUM(${grBillableValueSql('gri')}) as total_value
       FROM goods_receipts gr
       INNER JOIN purchase_orders po ON po.id = gr.purchase_order_id
       INNER JOIN suppliers s ON s."Id" = po.supplier_id
@@ -6290,7 +6291,7 @@ export const reportsRepository = {
         gr.received_date                  AS received_date,
         gr.receipt_number                 AS gr_number,
         SUM(gri.received_quantity)        AS total_qty_received,
-        SUM(gri.received_quantity * gri.cost_price) AS total_purchase_value,
+        SUM(${grBillableValueSql('gri')}) AS total_purchase_value,
         AVG(gri.cost_price)               AS avg_unit_cost
       FROM goods_receipt_items   gri
       JOIN goods_receipts        gr  ON gr.id  = gri.goods_receipt_id

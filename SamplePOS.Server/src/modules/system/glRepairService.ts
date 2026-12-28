@@ -7,10 +7,10 @@
  * Covered document types:
  *   1. Goods Receipts         (COMPLETED, DR Inventory / CR GRIR Clearing)
  *   2. Return GRNs            (POSTED, DR GRIR Clearing / CR Inventory)
- *   3. Supplier Invoices      (POSTED / Paid / PartiallyPaid, DR GRIR / CR AP)
+ *   3. Supplier Invoices      (posted bills, DR GRIR / CR AP)
  *   4. Supplier Payments      (COMPLETED, DR AP / CR Cash)
  *   5. Stock Movements        (ADJUSTMENT_IN/OUT, DAMAGE, EXPIRY)
- *   6. Opening Stock          (OPENING_BALANCE movements)
+ *   6. Opening Stock          (opening imports and opening stock movements)
  *   7. Sales                  (COMPLETED, DR Cash / CR Revenue + COGS)
  *
  * ALL calls are fully idempotent — AccountingCore.createJournalEntry enforces a
@@ -23,7 +23,21 @@ import type pg from 'pg';
 import Decimal from 'decimal.js';
 import logger from '../../utils/logger.js';
 import * as glEntryService from '../../services/glEntryService.js';
-import { getBusinessDate } from '../../utils/dateRange.js';
+import { formatDateBusiness, getBusinessDate } from '../../utils/dateRange.js';
+import { UnitOfWork } from '../../db/unitOfWork.js';
+import { grBillableValueSql } from '../goods-receipts/grBillableSql.js';
+import { CROSS_TENANT_RECEIPT_REFERENCE_TYPE } from '@shared/cross-tenant-transfer/index.js';
+import {
+    GIFT_PAYMENT_METHOD,
+    isGiftPaymentMethod,
+    isGiftSale,
+    resolveGiftSettlement,
+} from '@shared/domain/saleGiftFocSsot.js';
+import { shouldSkipGlRepairForMovement } from '@shared/loss-quarantine/index.js';
+import {
+    RESTAURANT_KOT_REFERENCE_TYPE,
+    RESTAURANT_KOT_VOID_REFERENCE_TYPE,
+} from '@shared/restaurant/restaurantKotStockPolicy.js';
 import { Money } from '../../utils/money.js';
 import { AccountingCore } from '../../services/accountingCore.js';
 import { LEDGER_NET_ACTIVE_SQL } from '../../utils/ledgerNetActive.js';
@@ -91,6 +105,7 @@ export interface GLIntegrityStatus {
             supplierInvoicesWithoutGL: number;
             supplierPaymentsWithoutGL: number;
             stockMovementsWithoutGL: number;
+            openingStockWithoutGL: number;
             salesWithoutGL: number;
         };
         unbalancedJournals: number;
@@ -118,10 +133,11 @@ export async function repostAllMissingGL(dbPool?: pg.Pool): Promise<GLRepairResu
     const grResult = await repairGoodsReceipts(pool);
     const rgrResult = await repairReturnGrns(pool);
     const siResult = await repairSupplierInvoices(pool);
-    const spResult = await repairSupplierPayments(pool);
     const smResult = await repairStockMovements(pool);
     const osResult = await repairOpeningStock(pool);
+    // Sales bring in the cash that supplier payments are drawn from.
     const saleResult = await repairSales(pool);
+    const spResult = await repairSupplierPayments(pool);
 
     const totalFound =
         grResult.found + rgrResult.found + siResult.found + spResult.found +
@@ -162,51 +178,330 @@ export async function repostAllMissingGL(dbPool?: pg.Pool): Promise<GLRepairResu
 }
 
 // ============================================================================
+// MISSING GL DETECTION — shared by the integrity check and the repair engine
+// ============================================================================
+
+const sqlList = (values: readonly string[]) => values.map((value) => `'${value}'`).join(', ');
+
+const GR_JOURNAL_TYPES = ['GOODS_RECEIPT', CROSS_TENANT_RECEIPT_REFERENCE_TYPE, 'OPENING_STOCK'] as const;
+const RETURN_JOURNAL_TYPES = ['RETURN_GRN'] as const;
+const INVOICE_JOURNAL_TYPES = [
+    'SUPPLIER_INVOICE', 'SUPPLIER_CREDIT_NOTE', 'SUPPLIER_DEBIT_NOTE', 'SUPPLIER_OPENING_BALANCE',
+] as const;
+const PAYMENT_JOURNAL_TYPES = ['SUPPLIER_PAYMENT'] as const;
+const MOVEMENT_JOURNAL_TYPES = ['STOCK_MOVEMENT', 'OPENING_STOCK', 'STOCK_ADJUSTMENT'] as const;
+const OPENING_JOURNAL_TYPES = ['OPENING_STOCK', 'OPENING_BALANCE', 'STOCK_MOVEMENT'] as const;
+
+/**
+ * A reversed journal was reversed on purpose, so a document that was ever posted is not missing.
+ */
+function neverPosted(referenceTypes: readonly string[], idExpr: string): string {
+    return `NOT EXISTS (
+        SELECT 1 FROM ledger_transactions lt
+        WHERE lt."ReferenceType" IN (${sqlList(referenceTypes)})
+          AND lt."ReferenceId" = ${idExpr}
+      )`;
+}
+
+async function hasActiveJournal(pool: pg.Pool, referenceTypes: readonly string[], id: string): Promise<boolean> {
+    const res = await pool.query(
+        `SELECT EXISTS (
+           SELECT 1 FROM ledger_transactions lt
+           WHERE lt."ReferenceType" = ANY($1::text[])
+             AND lt."ReferenceId" = $2::uuid
+             AND ${ACTIVE_GL_REFERENCE_PREDICATE}
+         ) AS found`,
+        [referenceTypes, id],
+    );
+    return Boolean(res.rows[0]?.found);
+}
+
+/** Movements whose ledger entry belongs to another document or to a reversal. */
+const MOVEMENTS_POSTED_ELSEWHERE = [
+    'VOID',
+    'KITCHEN_WASTE',
+    'LOSS_REVERSAL',
+    'OPENING_STOCK',
+    RESTAURANT_KOT_REFERENCE_TYPE,
+    RESTAURANT_KOT_VOID_REFERENCE_TYPE,
+];
+
+/** Adjustment sources that posted to the ledger before posts_gl was recorded. */
+const LEGACY_ADJUSTMENT_SOURCES = new Set(['ADJ_DOC', 'ADJUSTMENT', 'PHYSICAL_COUNT', 'STOCK_COUNT', 'WRITE_OFF', 'MANUAL']);
+
+/** Value of the stock a document moved, as recorded when it was posted. */
+function movedStockValue(referenceType: string, movementType: string, idExpr: string): string {
+    return `(SELECT SUM(ABS(mv.quantity) * COALESCE(mv.unit_cost, 0))
+               FROM stock_movements mv
+              WHERE mv.reference_type = '${referenceType}'
+                AND mv.reference_id = ${idExpr}
+                AND mv.movement_type = '${movementType}')`;
+}
+
+// Only supplier receipts post GOODS_RECEIPT. Partner transfers and opening imports have their own journals.
+const MISSING_GR_SQL = `
+    SELECT * FROM (
+      SELECT
+        gr.id,
+        gr.receipt_number,
+        gr.received_date,
+        po.supplier_id,
+        s."CompanyName" AS supplier_name,
+        COALESCE(
+          ${movedStockValue('GOODS_RECEIPT', 'GOODS_RECEIPT', 'gr.id')},
+          (SELECT SUM(${grBillableValueSql('gri')}) FROM goods_receipt_items gri WHERE gri.goods_receipt_id = gr.id),
+          0
+        ) AS total_value
+      FROM goods_receipts gr
+      JOIN purchase_orders po ON po.id = gr.purchase_order_id
+      LEFT JOIN suppliers s ON s."Id" = po.supplier_id
+      WHERE gr.status = 'COMPLETED'
+        AND po.supplier_id IS NOT NULL
+        AND ${neverPosted(GR_JOURNAL_TYPES, 'gr.id')}
+    ) missing
+    WHERE total_value > 0`;
+
+const MISSING_RETURN_SQL = `
+    SELECT * FROM (
+      SELECT
+        r.id,
+        r.grn_id,
+        r.return_grn_number,
+        r.return_date,
+        COALESCE(
+          (SELECT MIN(mv.created_at) FROM stock_movements mv
+            WHERE mv.reference_type = 'RETURN_GRN' AND mv.reference_id = r.id),
+          r.updated_at
+        ) AS posted_at,
+        sup.supplier_id,
+        s."CompanyName" AS supplier_name,
+        COALESCE(
+          ${movedStockValue('RETURN_GRN', 'SUPPLIER_RETURN', 'r.id')},
+          (SELECT SUM(rl.line_total) FROM return_grn_lines rl WHERE rl.rgrn_id = r.id),
+          0
+        ) AS total_amount,
+        gr.receipt_number AS original_gr_number
+      FROM return_grn r
+      LEFT JOIN goods_receipts gr ON gr.id = r.grn_id
+      LEFT JOIN purchase_orders po ON po.id = gr.purchase_order_id
+      CROSS JOIN LATERAL (
+        SELECT COALESCE(
+          po.supplier_id,
+          (SELECT bpo.supplier_id FROM inventory_batches ib
+             JOIN purchase_orders bpo ON bpo.id = ib.purchase_order_id
+            WHERE ib.goods_receipt_id = gr.id AND bpo.supplier_id IS NOT NULL
+            LIMIT 1),
+          r.supplier_id
+        ) AS supplier_id
+      ) sup
+      LEFT JOIN suppliers s ON s."Id" = sup.supplier_id
+      WHERE r.status = 'POSTED'
+        AND ${neverPosted(RETURN_JOURNAL_TYPES, 'r.id')}
+    ) missing
+    WHERE total_amount > 0`;
+
+// Credit notes, debit notes and opening balances post their own journals.
+const MISSING_INVOICE_SQL = `
+    SELECT
+      si."Id"                    AS id,
+      si."SupplierInvoiceNumber" AS invoice_number
+    FROM supplier_invoices si
+    WHERE COALESCE(si.document_type, 'SUPPLIER_INVOICE') = 'SUPPLIER_INVOICE'
+      AND UPPER(COALESCE(si."Status", '')) NOT IN ('CANCELLED', 'VOID', 'VOIDED', 'DELETED', 'DRAFT')
+      AND (
+        si.is_posted_to_gl IS TRUE
+        OR si."Status" IN ('POSTED', 'Paid', 'PartiallyPaid', 'PAID', 'PARTIALLY_PAID')
+      )
+      AND COALESCE(si."TotalAmount", 0) > 0
+      AND si.deleted_at IS NULL
+      AND ${neverPosted(INVOICE_JOURNAL_TYPES, 'si."Id"')}`;
+
+const MISSING_PAYMENT_SQL = `
+    SELECT
+      sp."Id"            AS id,
+      sp."PaymentNumber" AS payment_number,
+      sp."PaymentDate"   AS payment_date,
+      sp."Amount"        AS amount,
+      sp."PaymentMethod" AS payment_method,
+      sp."SupplierId"    AS supplier_id,
+      sp.bank_account_id,
+      s."CompanyName"    AS supplier_name
+    FROM supplier_payments sp
+    LEFT JOIN suppliers s ON s."Id" = sp."SupplierId"
+    WHERE sp."Status" = 'COMPLETED'
+      AND sp.deleted_at IS NULL
+      AND COALESCE(sp."Amount", 0) > 0
+      AND ${neverPosted(PAYMENT_JOURNAL_TYPES, 'sp."Id"')}`;
+
+// LQ-INV-8: never invent GL for quarantine-only audits (posts_gl=false / QUARANTINE_TRANSFER)
+const MISSING_MOVEMENT_SQL = `
+    SELECT
+      sm.id,
+      sm.movement_number,
+      sm.movement_type,
+      sm.product_id,
+      sm.quantity,
+      COALESCE(NULLIF(ib.cost_price, 0), sm.unit_cost) AS unit_cost,
+      sm.created_at,
+      sm.reference_type,
+      sm.notes,
+      sm.economic_event,
+      sm.posts_gl,
+      ld.id AS disposal_id,
+      ld.expense_account_code,
+      p.name AS product_name
+    FROM stock_movements sm
+    LEFT JOIN products p ON p.id = sm.product_id
+    LEFT JOIN inventory_batches ib ON ib.id = sm.batch_id
+    LEFT JOIN loss_disposal_documents ld
+      ON sm.reference_type = 'LOSS_DISPOSAL' AND ld.id = sm.reference_id
+    WHERE sm.movement_type IN ('ADJUSTMENT_IN', 'ADJUSTMENT_OUT', 'DAMAGE', 'EXPIRY')
+      AND sm.unit_cost > 0
+      AND sm.quantity <> 0
+      AND NOT (
+        sm.posts_gl IS FALSE
+        OR COALESCE(sm.economic_event, '') = 'QUARANTINE_TRANSFER'
+        OR UPPER(COALESCE(sm.reference_type, '')) = 'EXPIRY_AUTOMATION'
+        OR UPPER(COALESCE(sm.reference_type, '')) = 'SOFT_QUARANTINE'
+        OR UPPER(COALESCE(sm.reference_type, '')) = 'LOT_SPLIT'
+        OR LOWER(COALESCE(sm.notes, '')) LIKE '%internal quarantine transfer%'
+      )
+      AND UPPER(COALESCE(sm.reference_type, '')) NOT IN (${sqlList(MOVEMENTS_POSTED_ELSEWHERE)})
+      AND COALESCE(ld.status, 'POSTED') = 'POSTED'
+      AND ${neverPosted(MOVEMENT_JOURNAL_TYPES, 'sm.id')}`;
+
+async function loadMissingMovements(pool: pg.Pool) {
+    const rows = await pool.query(`${MISSING_MOVEMENT_SQL} ORDER BY sm.created_at`);
+    return rows.rows.filter((sm) => {
+        const legacyAdjustment = sm.posts_gl == null
+            && LEGACY_ADJUSTMENT_SOURCES.has(String(sm.reference_type ?? '').toUpperCase());
+        return !shouldSkipGlRepairForMovement({
+            movementType: sm.movement_type,
+            referenceType: sm.reference_type,
+            notes: sm.notes,
+            economicEvent: sm.economic_event,
+            postsGl: legacyAdjustment ? true : sm.posts_gl,
+        });
+    });
+}
+
+const MISSING_OPENING_SQL = `
+    SELECT
+      sm.id,
+      sm.movement_number,
+      sm.product_id,
+      sm.quantity,
+      sm.unit_cost,
+      sm.created_at,
+      sm.reference_type,
+      sm.reference_id,
+      sm.notes,
+      gr.receipt_number AS import_number,
+      ib.batch_number,
+      p.name AS product_name
+    FROM stock_movements sm
+    LEFT JOIN products p ON p.id = sm.product_id
+    LEFT JOIN inventory_batches ib ON ib.id = sm.batch_id
+    LEFT JOIN goods_receipts gr ON sm.reference_type = 'GOODS_RECEIPT' AND gr.id = sm.reference_id
+    WHERE (
+        sm.movement_type = 'OPENING_BALANCE'
+        OR (sm.movement_type = 'ADJUSTMENT_IN' AND sm.reference_type = 'OPENING_STOCK')
+      )
+      AND (sm.unit_cost > 0 OR sm.notes LIKE 'Opening balance %')
+      AND (sm.quantity <> 0 OR sm.notes LIKE 'Opening balance %')
+      AND ${neverPosted(OPENING_JOURNAL_TYPES, 'sm.id')}
+      AND (gr.id IS NULL OR ${neverPosted(OPENING_JOURNAL_TYPES, 'gr.id')})`;
+
+// A zero-total or fully gifted sale has no revenue journal; only its cost of goods is posted.
+const COGS_ONLY_SALE_SQL = `(COALESCE(s.total_amount, 0) <= 0 OR CASE
+      WHEN EXISTS (SELECT 1 FROM payment_lines pl WHERE pl.sale_id = s.id)
+        THEN NOT EXISTS (
+          SELECT 1 FROM payment_lines pl
+          WHERE pl.sale_id = s.id AND UPPER(pl.payment_method) <> '${GIFT_PAYMENT_METHOD}'
+        )
+      ELSE UPPER(COALESCE(s.payment_method::text, '')) = '${GIFT_PAYMENT_METHOD}'
+    END)`;
+
+const MISSING_SALE_SQL = `
+    SELECT
+      s.id, s.sale_number, s.sale_date, s.total_amount, s.total_cost,
+      s.payment_method, s.amount_paid, s.tax_amount, s.customer_id, s.gift_amount,
+      s.idempotency_key,
+      ${COGS_ONLY_SALE_SQL} AS cogs_only
+    FROM sales s
+    WHERE s.status::text IN ('COMPLETED', 'PARTIALLY_RETURNED', 'VOIDED_BY_RETURN', 'REFUNDED')
+      AND ${neverPosted(['SALE'], 's.id')}
+      AND NOT (
+        ${COGS_ONLY_SALE_SQL}
+        AND (COALESCE(s.total_cost, 0) <= 0 OR NOT ${neverPosted(['SALE_COGS'], 's.id')})
+      )`;
+
+async function countMissing(pool: pg.Pool, sql: string): Promise<number> {
+    const res = await pool.query(`SELECT COUNT(*)::int AS n FROM (${sql}) q`);
+    return Number(res.rows[0]?.n ?? 0);
+}
+
+export async function countMissingCreditSales(
+    pool: pg.Pool,
+    fromDate?: string | null,
+    toDate?: string | null,
+): Promise<number> {
+    const res = await pool.query(
+        `SELECT COUNT(*)::int AS n FROM (${MISSING_SALE_SQL}) q
+          WHERE (q.payment_method::text = 'CREDIT'
+                 OR EXISTS (SELECT 1 FROM payment_lines pl WHERE pl.sale_id = q.id AND pl.payment_method = 'CREDIT'))
+            AND ($1::date IS NULL OR q.sale_date::date >= $1::date)
+            AND ($2::date IS NULL OR q.sale_date::date <= $2::date)`,
+        [fromDate || null, toDate || null],
+    );
+    return Number(res.rows[0]?.n ?? 0);
+}
+
+/** Runs one repair and counts it only when the journal is actually present afterwards. */
+async function repairOne(
+    pool: pg.Pool,
+    result: RepairTypeResult,
+    label: string,
+    referenceTypes: readonly string[],
+    id: string,
+    post: () => Promise<unknown>,
+    documents = 1,
+): Promise<void> {
+    try {
+        await post();
+        if (!(await hasActiveJournal(pool, referenceTypes, id))) {
+            throw new Error('no ledger entry was created');
+        }
+        result.reposted += documents;
+        logger.info('Repaired missing GL entry', { document: label, id });
+    } catch (err) {
+        const msg = `${label}: ${err instanceof Error ? err.message : String(err)}`;
+        result.errors.push(msg);
+        logger.error('Failed to repair GL entry', { document: label, id, error: msg });
+    }
+}
+
+function startRepair(found: number): RepairTypeResult {
+    return { found, reposted: 0, skipped: 0, errors: [] };
+}
+
+// ============================================================================
 // 1. GOODS RECEIPTS
 // ============================================================================
-async function repairGoodsReceipts(pool: pg.Pool): Promise<RepairTypeResult> {
-    const result: RepairTypeResult = { found: 0, reposted: 0, skipped: 0, errors: [] };
-
-    const rows = await pool.query(`
-    SELECT
-      gr.id,
-      gr.receipt_number,
-      gr.received_date,
-      po.supplier_id,
-      s."CompanyName" AS supplier_name,
-      COALESCE(gr.total_value, 0) AS total_value
-    FROM goods_receipts gr
-    LEFT JOIN purchase_orders po ON po.id = gr.purchase_order_id
-    LEFT JOIN suppliers s ON s."Id" = po.supplier_id
-    WHERE gr.status = 'COMPLETED'
-      AND COALESCE(gr.total_value, 0) > 0
-      AND NOT EXISTS (
-        SELECT 1 FROM ledger_transactions lt
-        WHERE lt."ReferenceType" = 'GOODS_RECEIPT'
-          AND lt."ReferenceId" = gr.id
-          AND ${ACTIVE_GL_REFERENCE_PREDICATE}
-      )
-  `);
-
-    result.found = rows.rows.length;
+export async function repairGoodsReceipts(pool: pg.Pool): Promise<RepairTypeResult> {
+    const rows = await pool.query(`${MISSING_GR_SQL} ORDER BY received_date`);
+    const result = startRepair(rows.rows.length);
 
     for (const gr of rows.rows) {
-        try {
-            await glEntryService.recordGoodsReceiptToGL({
+        await repairOne(pool, result, `GR ${gr.receipt_number}`, GR_JOURNAL_TYPES, gr.id, () =>
+            glEntryService.recordGoodsReceiptToGL({
                 grId: gr.id,
                 grNumber: gr.receipt_number || gr.id,
                 grDate: toDateString(gr.received_date),
                 totalAmount: new Decimal(gr.total_value).toNumber(),
-                supplierId: gr.supplier_id || '',
+                supplierId: gr.supplier_id,
                 supplierName: gr.supplier_name || 'Unknown Supplier',
-            }, pool);
-            result.reposted++;
-            logger.info('Repaired missing GR GL entry', { grId: gr.id, grNumber: gr.receipt_number });
-        } catch (err) {
-            const msg = `GR ${gr.receipt_number}: ${err instanceof Error ? err.message : String(err)}`;
-            result.errors.push(msg);
-            logger.error('Failed to repair GR GL entry', { grId: gr.id, error: msg });
-        }
+            }, pool));
     }
 
     return result;
@@ -216,52 +511,41 @@ async function repairGoodsReceipts(pool: pg.Pool): Promise<RepairTypeResult> {
 // 2. RETURN GRNs
 // ============================================================================
 async function repairReturnGrns(pool: pg.Pool): Promise<RepairTypeResult> {
-    const result: RepairTypeResult = { found: 0, reposted: 0, skipped: 0, errors: [] };
-
-    const rows = await pool.query(`
-    SELECT
-      r.id,
-      r.return_grn_number,
-      r.return_date,
-      r.supplier_id,
-      s."CompanyName" AS supplier_name,
-      COALESCE(SUM(rl.line_total), 0) AS total_amount,
-      gr.receipt_number AS original_gr_number
-    FROM return_grn r
-    LEFT JOIN return_grn_lines rl ON rl.rgrn_id = r.id
-    LEFT JOIN suppliers s ON s."Id" = r.supplier_id
-    LEFT JOIN goods_receipts gr ON gr.id = r.grn_id
-    WHERE r.status = 'POSTED'
-      AND NOT EXISTS (
-        SELECT 1 FROM ledger_transactions lt
-        WHERE lt."ReferenceType" = 'RETURN_GRN'
-          AND lt."ReferenceId" = r.id
-          AND ${ACTIVE_GL_REFERENCE_PREDICATE}
-      )
-    GROUP BY r.id, r.return_grn_number, r.return_date, r.supplier_id, s."CompanyName", gr.receipt_number
-    HAVING COALESCE(SUM(rl.line_total), 0) > 0
-  `);
-
-    result.found = rows.rows.length;
+    const rows = await pool.query(`${MISSING_RETURN_SQL} ORDER BY posted_at`);
+    const result = startRepair(rows.rows.length);
+    if (result.found === 0) return result;
+    const { grnHasSupplierInvoiceForReturn } = await import('../return-grn/rgrnClearingAccount.js');
 
     for (const rgrn of rows.rows) {
-        try {
-            await glEntryService.recordReturnGrnToGL({
-                returnGrnId: rgrn.id,
-                returnGrnNumber: rgrn.return_grn_number || rgrn.id,
-                returnDate: toDateString(rgrn.return_date),
-                totalAmount: new Decimal(rgrn.total_amount).toNumber(),
-                supplierId: rgrn.supplier_id || '',
-                supplierName: rgrn.supplier_name || 'Unknown Supplier',
-                originalGrNumber: rgrn.original_gr_number || undefined,
-            }, pool);
-            result.reposted++;
-            logger.info('Repaired missing Return GRN GL entry', { id: rgrn.id, number: rgrn.return_grn_number });
-        } catch (err) {
-            const msg = `Return GRN ${rgrn.return_grn_number}: ${err instanceof Error ? err.message : String(err)}`;
-            result.errors.push(msg);
-            logger.error('Failed to repair Return GRN GL entry', { id: rgrn.id, error: msg });
-        }
+        await repairOne(pool, result, `Return GRN ${rgrn.return_grn_number}`, RETURN_JOURNAL_TYPES, rgrn.id, () =>
+            UnitOfWork.run(pool, async (client) => {
+                // A credit note already posted for this return must be cleared on the same account.
+                const creditNote = await client.query<{ code: string }>(
+                    `SELECT a."AccountCode" AS code
+                       FROM supplier_invoices scn
+                       JOIN ledger_transactions lt ON lt."ReferenceType" = 'SUPPLIER_CREDIT_NOTE' AND lt."ReferenceId" = scn."Id"
+                       JOIN ledger_entries le ON le."TransactionId" = lt."Id" AND le."CreditAmount" > 0
+                       JOIN accounts a ON a."Id" = le."AccountId"
+                      WHERE scn.return_grn_id = $1
+                        AND a."AccountCode" IN ($2, $3)
+                        AND ${ACTIVE_GL_REFERENCE_PREDICATE}
+                      LIMIT 1`,
+                    [rgrn.id, glEntryService.AccountCodes.GRIR_CLEARING, glEntryService.AccountCodes.SUPPLIER_RETURN_CLEARING],
+                );
+                const hasInvoice = creditNote.rows[0]
+                    ? creditNote.rows[0].code === glEntryService.AccountCodes.SUPPLIER_RETURN_CLEARING
+                    : await grnHasSupplierInvoiceForReturn(client, rgrn.grn_id, rgrn.posted_at);
+                await glEntryService.recordReturnGrnToGL({
+                    returnGrnId: rgrn.id,
+                    returnGrnNumber: rgrn.return_grn_number || rgrn.id,
+                    returnDate: toDateString(rgrn.posted_at ?? rgrn.return_date),
+                    totalAmount: new Decimal(rgrn.total_amount).toNumber(),
+                    supplierId: rgrn.supplier_id || '',
+                    supplierName: rgrn.supplier_name || 'Unknown Supplier',
+                    originalGrNumber: rgrn.original_gr_number || undefined,
+                    hasInvoice,
+                }, pool, client);
+            }));
     }
 
     return result;
@@ -271,62 +555,14 @@ async function repairReturnGrns(pool: pg.Pool): Promise<RepairTypeResult> {
 // 3. SUPPLIER INVOICES
 // ============================================================================
 async function repairSupplierInvoices(pool: pg.Pool): Promise<RepairTypeResult> {
-    const result: RepairTypeResult = { found: 0, reposted: 0, skipped: 0, errors: [] };
-
-    // Posted / Paid / PartiallyPaid invoices that have no SUPPLIER_INVOICE GL entry
-    const rows = await pool.query(`
-    SELECT
-      si."Id"                       AS id,
-      si."SupplierInvoiceNumber"    AS invoice_number,
-      si."InvoiceDate"              AS invoice_date,
-      si."TotalAmount"              AS total_amount,
-      si."SupplierId"               AS supplier_id,
-      si."InternalReferenceNumber"  AS internal_reference_number,
-      s."CompanyName"               AS supplier_name
-    FROM supplier_invoices si
-    LEFT JOIN suppliers s ON s."Id" = si."SupplierId"
-    WHERE si."Status" IN ('POSTED', 'Paid', 'PartiallyPaid', 'PAID', 'PARTIALLY_PAID')
-      AND COALESCE(si."TotalAmount", 0) > 0
-      AND si.deleted_at IS NULL
-      AND NOT EXISTS (
-        SELECT 1 FROM ledger_transactions lt
-        WHERE lt."ReferenceType" = 'SUPPLIER_INVOICE'
-          AND lt."ReferenceId" = si."Id"
-          AND ${ACTIVE_GL_REFERENCE_PREDICATE}
-      )
-  `);
-
-    result.found = rows.rows.length;
+    const rows = await pool.query(MISSING_INVOICE_SQL);
+    const result = startRepair(rows.rows.length);
+    if (result.found === 0) return result;
+    const { postInvoiceToGL } = await import('../supplier-payments/supplierPaymentService.js');
 
     for (const inv of rows.rows) {
-        try {
-            // Determine routing: GR-linked → GR/IR Clearing; standalone → General Expense
-            const grRef = (inv.internal_reference_number || '').trim();
-            let hasGrReference = false;
-            if (grRef.startsWith('GR-')) {
-                const grCheck = await pool.query(
-                    `SELECT 1 FROM goods_receipts WHERE receipt_number = $1 AND status = 'COMPLETED' LIMIT 1`,
-                    [grRef],
-                );
-                hasGrReference = grCheck.rows.length > 0;
-            }
-
-            await glEntryService.recordSupplierInvoiceToGL({
-                invoiceId: inv.id,
-                invoiceNumber: inv.invoice_number || inv.id,
-                invoiceDate: toDateString(inv.invoice_date),
-                totalAmount: new Decimal(inv.total_amount).toNumber(),
-                supplierId: inv.supplier_id || '',
-                supplierName: inv.supplier_name || 'Unknown Supplier',
-                hasGrReference,
-            }, pool);
-            result.reposted++;
-            logger.info('Repaired missing Supplier Invoice GL entry', { id: inv.id, number: inv.invoice_number });
-        } catch (err) {
-            const msg = `Invoice ${inv.invoice_number}: ${err instanceof Error ? err.message : String(err)}`;
-            result.errors.push(msg);
-            logger.error('Failed to repair Supplier Invoice GL entry', { id: inv.id, error: msg });
-        }
+        await repairOne(pool, result, `Invoice ${inv.invoice_number}`, INVOICE_JOURNAL_TYPES, inv.id, () =>
+            postInvoiceToGL(pool, inv.id, { repairMissingJournal: true }));
     }
 
     return result;
@@ -335,50 +571,47 @@ async function repairSupplierInvoices(pool: pg.Pool): Promise<RepairTypeResult> 
 // ============================================================================
 // 4. SUPPLIER PAYMENTS
 // ============================================================================
-async function repairSupplierPayments(pool: pg.Pool): Promise<RepairTypeResult> {
-    const result: RepairTypeResult = { found: 0, reposted: 0, skipped: 0, errors: [] };
-
-    const rows = await pool.query(`
-    SELECT
-      sp."Id"            AS id,
-      sp."PaymentNumber" AS payment_number,
-      sp."PaymentDate"   AS payment_date,
-      sp."Amount"        AS amount,
-      sp."PaymentMethod" AS payment_method,
-      sp."SupplierId"    AS supplier_id,
-      s."CompanyName"    AS supplier_name
-    FROM supplier_payments sp
-    LEFT JOIN suppliers s ON s."Id" = sp."SupplierId"
-    WHERE sp."Status" = 'COMPLETED'
-      AND sp.deleted_at IS NULL
-      AND NOT EXISTS (
-        SELECT 1 FROM ledger_transactions lt
-        WHERE lt."ReferenceType" = 'SUPPLIER_PAYMENT'
-          AND lt."ReferenceId" = sp."Id"
-          AND ${ACTIVE_GL_REFERENCE_PREDICATE}
-      )
-  `);
-
-    result.found = rows.rows.length;
+export async function repairSupplierPayments(pool: pg.Pool): Promise<RepairTypeResult> {
+    const rows = await pool.query(`${MISSING_PAYMENT_SQL} ORDER BY sp."PaymentDate"`);
+    const result = startRepair(rows.rows.length);
+    if (result.found === 0) return result;
+    const { findSupplierPaymentWht, linkWhtEntryToGlTransaction } = await import('../withholding-tax/whtService.js');
+    const { defaultCreditAccountForMethod } = await import('../supplier-payments/supplierPaymentPayFrom.js');
 
     for (const sp of rows.rows) {
-        try {
-            await glEntryService.recordSupplierPaymentToGL({
-                paymentId: sp.id,
-                paymentNumber: sp.payment_number || sp.id,
-                paymentDate: toDateString(sp.payment_date),
-                amount: new Decimal(sp.amount).toNumber(),
-                paymentMethod: (sp.payment_method as 'CASH' | 'CARD' | 'BANK_TRANSFER' | 'CHECK' | 'MOBILE_MONEY') || 'CASH',
-                supplierId: sp.supplier_id || '',
-                supplierName: sp.supplier_name || 'Unknown Supplier',
-            }, pool);
-            result.reposted++;
-            logger.info('Repaired missing Supplier Payment GL entry', { id: sp.id, number: sp.payment_number });
-        } catch (err) {
-            const msg = `Payment ${sp.payment_number}: ${err instanceof Error ? err.message : String(err)}`;
-            result.errors.push(msg);
-            logger.error('Failed to repair Supplier Payment GL entry', { id: sp.id, error: msg });
-        }
+        await repairOne(pool, result, `Payment ${sp.payment_number}`, PAYMENT_JOURNAL_TYPES, sp.id, () =>
+            UnitOfWork.run(pool, async (client) => {
+                const paymentMethod = (sp.payment_method || 'CASH') as glEntryService.SupplierPaymentData['paymentMethod'];
+                // A bank book that was closed later still holds the payments made from it.
+                let paymentAccountCode = defaultCreditAccountForMethod(paymentMethod);
+                if (sp.bank_account_id) {
+                    const bank = await client.query<{ code: string }>(
+                        `SELECT a."AccountCode" AS code
+                           FROM bank_accounts ba
+                           JOIN accounts a ON a."Id" = ba.gl_account_id
+                          WHERE ba.id = $1`,
+                        [sp.bank_account_id],
+                    );
+                    if (!bank.rows[0]?.code) {
+                        throw new Error('the bank account this payment was made from has no ledger account');
+                    }
+                    paymentAccountCode = bank.rows[0].code;
+                }
+                const wht = await findSupplierPaymentWht(sp.id, client);
+                const posted = await glEntryService.recordSupplierPaymentToGL({
+                    paymentId: sp.id,
+                    paymentNumber: sp.payment_number || sp.id,
+                    paymentDate: toDateString(sp.payment_date),
+                    amount: new Decimal(sp.amount).toNumber(),
+                    paymentMethod,
+                    paymentAccountCode,
+                    supplierId: sp.supplier_id || '',
+                    supplierName: sp.supplier_name || 'Unknown Supplier',
+                    ...(wht ?? {}),
+                    repairMissingJournal: true,
+                }, pool, client);
+                if (wht) await linkWhtEntryToGlTransaction(wht.whtEntryId, posted.transactionId, client);
+            }));
     }
 
     return result;
@@ -388,146 +621,134 @@ async function repairSupplierPayments(pool: pg.Pool): Promise<RepairTypeResult> 
 // 5. STOCK MOVEMENTS (ADJUSTMENT_IN/OUT, DAMAGE, EXPIRY)
 // ============================================================================
 async function repairStockMovements(pool: pg.Pool): Promise<RepairTypeResult> {
-    const result: RepairTypeResult = { found: 0, reposted: 0, skipped: 0, errors: [] };
+    const movements = await loadMissingMovements(pool);
+    const result = startRepair(movements.length);
 
-    // LQ-INV-8: never invent GL for quarantine-only audits (posts_gl=false / QUARANTINE_TRANSFER)
-    const rows = await pool.query(`
-    SELECT
-      sm.id,
-      sm.movement_number,
-      sm.movement_type,
-      sm.product_id,
-      sm.quantity,
-      sm.unit_cost,
-      sm.created_at,
-      sm.reference_type,
-      sm.notes,
-      sm.economic_event,
-      sm.posts_gl,
-      p.name AS product_name
-    FROM stock_movements sm
-    LEFT JOIN products p ON p.id = sm.product_id
-    WHERE sm.movement_type IN ('ADJUSTMENT_IN', 'ADJUSTMENT_OUT', 'DAMAGE', 'EXPIRY')
-      AND sm.unit_cost > 0
-      AND NOT (
-        sm.posts_gl IS FALSE
-        OR sm.economic_event = 'QUARANTINE_TRANSFER'
-        OR UPPER(COALESCE(sm.reference_type, '')) = 'EXPIRY_AUTOMATION'
-        OR UPPER(COALESCE(sm.reference_type, '')) = 'SOFT_QUARANTINE'
-        OR UPPER(COALESCE(sm.reference_type, '')) = 'LOT_SPLIT'
-        OR LOWER(COALESCE(sm.notes, '')) LIKE '%internal quarantine transfer%'
-      )
-      AND NOT EXISTS (
-        SELECT 1 FROM ledger_transactions lt
-        WHERE lt."ReferenceType" = 'STOCK_MOVEMENT'
-          AND lt."ReferenceId" = sm.id
-          AND ${ACTIVE_GL_REFERENCE_PREDICATE}
-      )
-    ORDER BY sm.created_at
-  `);
-
-    result.found = rows.rows.length;
-
-    for (const sm of rows.rows) {
-        const { shouldSkipGlRepairForMovement } = await import(
-            '@shared/loss-quarantine/index.js'
-        );
-        if (
-            shouldSkipGlRepairForMovement({
-                movementType: sm.movement_type,
-                referenceType: sm.reference_type,
-                notes: sm.notes,
-                economicEvent: sm.economic_event,
-                postsGl: sm.posts_gl,
-            })
-        ) {
-            result.skipped++;
-            continue;
-        }
-
+    for (const sm of movements) {
         const movementValue = new Decimal(sm.quantity).abs().times(new Decimal(sm.unit_cost)).toNumber();
-        if (movementValue <= 0) {
-            result.skipped++;
-            continue;
-        }
-
-        try {
-            await glEntryService.recordStockMovementToGL({
-                movementId: sm.id,
-                movementNumber: sm.movement_number || sm.id,
-                movementDate: toDateString(sm.created_at),
-                movementType: sm.movement_type as 'ADJUSTMENT_IN' | 'ADJUSTMENT_OUT' | 'DAMAGE' | 'EXPIRY',
-                movementValue,
-                productName: sm.product_name || undefined,
-            }, pool);
-            result.reposted++;
-            logger.info('Repaired missing Stock Movement GL entry', { id: sm.id, type: sm.movement_type });
-        } catch (err) {
-            const msg = `StockMovement ${sm.movement_number} (${sm.movement_type}): ${err instanceof Error ? err.message : String(err)}`;
-            result.errors.push(msg);
-            logger.error('Failed to repair Stock Movement GL entry', { id: sm.id, error: msg });
-        }
+        await repairOne(pool, result, `StockMovement ${sm.movement_number} (${sm.movement_type})`, MOVEMENT_JOURNAL_TYPES, sm.id, () =>
+            UnitOfWork.run(pool, async (client) => {
+                await glEntryService.recordStockMovementToGL({
+                    movementId: sm.id,
+                    movementNumber: sm.movement_number || sm.id,
+                    movementDate: toDateString(sm.created_at),
+                    movementType: sm.movement_type as 'ADJUSTMENT_IN' | 'ADJUSTMENT_OUT' | 'DAMAGE' | 'EXPIRY',
+                    movementValue,
+                    productName: sm.product_name || undefined,
+                    expenseAccountCode: sm.expense_account_code || undefined,
+                }, pool, client);
+                if (sm.disposal_id) {
+                    await client.query(
+                        `UPDATE loss_disposal_documents
+                            SET journal_entry_id = (
+                              SELECT lt."Id" FROM ledger_transactions lt
+                               WHERE lt."ReferenceType" = 'STOCK_MOVEMENT' AND lt."ReferenceId" = $2
+                                 AND ${ACTIVE_GL_REFERENCE_PREDICATE}
+                               LIMIT 1)
+                          WHERE id = $1 AND journal_entry_id IS NULL`,
+                        [sm.disposal_id, sm.id],
+                    );
+                }
+            }));
     }
 
     return result;
 }
 
 // ============================================================================
-// 6. OPENING STOCK (movement_type = 'OPENING_BALANCE')
+// 6. OPENING STOCK
 // ============================================================================
-async function repairOpeningStock(pool: pg.Pool): Promise<RepairTypeResult> {
-    const result: RepairTypeResult = { found: 0, reposted: 0, skipped: 0, errors: [] };
+const OPENING_IMPORT_NOTE = /^Opening balance (?:increase|decrease) \(qty (\S+)→(\S+), cost (\S+)→(\S+)\)$/;
 
-    const rows = await pool.query(`
-    SELECT
-      sm.id,
-      sm.movement_number,
-      sm.product_id,
-      sm.quantity,
-      sm.unit_cost,
-      sm.created_at,
-      ib.batch_number,
-      p.name AS product_name
-    FROM stock_movements sm
-    LEFT JOIN products p ON p.id = sm.product_id
-    LEFT JOIN inventory_batches ib ON ib.id = sm.batch_id
-    WHERE sm.movement_type = 'OPENING_BALANCE'
-      AND sm.unit_cost > 0
-      AND NOT EXISTS (
-        SELECT 1 FROM ledger_transactions lt
-        WHERE lt."ReferenceType" = 'OPENING_STOCK'
-          AND lt."ReferenceId" = sm.id
-          AND ${ACTIVE_GL_REFERENCE_PREDICATE}
-      )
-    ORDER BY sm.created_at
-  `);
+/** Change in stock value recorded by an opening stock movement. */
+function openingStockValue(sm: { quantity: string; unit_cost: string; notes: string | null }): Decimal {
+    const note = OPENING_IMPORT_NOTE.exec(String(sm.notes ?? ''));
+    if (note) {
+        const [, oldQty, newQty, oldCost, newCost] = note;
+        return Money.lineTotal(newQty, newCost).minus(Money.lineTotal(oldQty, oldCost));
+    }
+    return Money.lineTotal(sm.quantity, sm.unit_cost);
+}
 
-    result.found = rows.rows.length;
-
+/** Opening stock that still needs a journal, grouped the way it is posted. */
+async function loadMissingOpeningStock(pool: pg.Pool) {
+    const rows = await pool.query(`${MISSING_OPENING_SQL} ORDER BY sm.created_at`);
+    const groups = new Map<string, typeof rows.rows>();
+    const loose: typeof rows.rows = [];
     for (const sm of rows.rows) {
-        const movementValue = new Decimal(sm.quantity).abs().times(new Decimal(sm.unit_cost)).toNumber();
-        if (movementValue <= 0) {
-            result.skipped++;
+        if (sm.import_number) {
+            const group = groups.get(sm.reference_id) ?? [];
+            group.push(sm);
+            groups.set(sm.reference_id, group);
+        } else {
+            loose.push(sm);
+        }
+    }
+
+    const perLine = new Set<string>();
+    if (groups.size > 0) {
+        const posted = await pool.query<{ gr_id: string }>(
+            `SELECT DISTINCT sm.reference_id AS gr_id FROM stock_movements sm
+               JOIN ledger_transactions lt ON lt."ReferenceId" = sm.id
+              WHERE sm.reference_type = 'GOODS_RECEIPT' AND sm.reference_id = ANY($1::uuid[])
+                AND sm.movement_type = 'OPENING_BALANCE'
+                AND lt."ReferenceType" = ANY($2::text[])`,
+            [[...groups.keys()], OPENING_JOURNAL_TYPES],
+        );
+        for (const row of posted.rows) perLine.add(row.gr_id);
+    }
+
+    const imports: Array<{ grId: string; group: typeof rows.rows; totalValue: number }> = [];
+    for (const [grId, group] of groups) {
+        // Older imports posted one journal per line; finish those the same way.
+        if (perLine.has(grId)) {
+            loose.push(...group);
             continue;
         }
+        const totalValue = group.reduce((sum, sm) => sum.plus(openingStockValue(sm)), new Decimal(0)).toNumber();
+        if (totalValue !== 0) imports.push({ grId, group, totalValue });
+    }
+    const single = loose.filter((sm) => !openingStockValue(sm).isZero());
+    const found = single.length + imports.reduce((n, item) => n + item.group.length, 0);
+    return { imports, single, found };
+}
 
-        try {
+async function repairOpeningStock(pool: pg.Pool): Promise<RepairTypeResult> {
+    const { imports, single, found } = await loadMissingOpeningStock(pool);
+    const result = startRepair(found);
+
+    for (const { grId, group, totalValue } of imports) {
+        const [first] = group;
+        await repairOne(pool, result, `Opening stock import ${first.import_number}`, OPENING_JOURNAL_TYPES, grId, () =>
+            glEntryService.recordOpeningStockImportSummaryToGL({
+                grId,
+                grNumber: first.import_number,
+                importDate: toDateString(first.created_at),
+                totalValue,
+            }, pool), group.length);
+    }
+
+    for (const sm of single) {
+        await repairOne(pool, result, `OpeningStock ${sm.movement_number}`, OPENING_JOURNAL_TYPES, sm.id, async () => {
+            let batchNumber: string = sm.batch_number || sm.id;
+            // A later opening change to the same lot needs its own journal.
+            const taken = await pool.query(
+                `SELECT 1 FROM ledger_transactions
+                  WHERE "IdempotencyKey" = $1 AND "ReferenceId" IS DISTINCT FROM $2::uuid
+                  LIMIT 1`,
+                [`OPENING_STOCK-${sm.product_id}-${batchNumber}`, sm.id],
+            );
+            if (taken.rows.length > 0) batchNumber = sm.id;
             await glEntryService.recordOpeningStockToGL({
                 movementId: sm.id,
                 movementNumber: sm.movement_number || sm.id,
                 movementDate: toDateString(sm.created_at),
-                movementValue,
+                movementValue: openingStockValue(sm).toNumber(),
                 productId: sm.product_id,
-                batchNumber: sm.batch_number || sm.id,
+                batchNumber,
                 productName: sm.product_name || undefined,
             }, pool);
-            result.reposted++;
-            logger.info('Repaired missing Opening Stock GL entry', { id: sm.id, productId: sm.product_id });
-        } catch (err) {
-            const msg = `OpeningStock ${sm.movement_number}: ${err instanceof Error ? err.message : String(err)}`;
-            result.errors.push(msg);
-            logger.error('Failed to repair Opening Stock GL entry', { id: sm.id, error: msg });
-        }
+        });
     }
 
     return result;
@@ -536,60 +757,113 @@ async function repairOpeningStock(pool: pg.Pool): Promise<RepairTypeResult> {
 // ============================================================================
 // 7. SALES
 // ============================================================================
-async function repairSales(pool: pg.Pool): Promise<RepairTypeResult> {
-    const result: RepairTypeResult = { found: 0, reposted: 0, skipped: 0, errors: [] };
+/**
+ * Later invoice payments overwrite sales.payment_method and sales.amount_paid.
+ * Rebuild what was tendered when the sale was made.
+ */
+async function originalSaleTender(
+    client: pg.PoolClient,
+    sale: { id: string; payment_method: string; amount_paid: string; total_amount: string; idempotency_key: string | null },
+    lines: Array<{ paymentMethod: string; amount: number }>,
+): Promise<{ paymentMethod: string; amountPaid: number }> {
+    const paymentMethod = sale.payment_method || 'CASH';
+    const amountPaid = new Decimal(sale.amount_paid || 0).toNumber();
+    const total = new Decimal(sale.total_amount || 0);
 
-    const rows = await pool.query(`
-    SELECT
-      s.id, s.sale_number, s.sale_date, s.total_amount, s.total_cost,
-      s.payment_method, s.amount_paid, s.tax_amount, s.customer_id
-    FROM sales s
-    WHERE s.status = 'COMPLETED'
-      AND COALESCE(s.total_amount, 0) > 0
-      AND NOT EXISTS (
-        SELECT 1 FROM ledger_transactions lt
-        WHERE lt."ReferenceType" = 'SALE'
-          AND lt."ReferenceId" = s.id
-          AND ${ACTIVE_GL_REFERENCE_PREDICATE}
-      )
-    ORDER BY s.sale_date
-  `);
+    if (lines.length > 0) {
+        const paid = lines
+            .filter((line) => line.paymentMethod !== 'CREDIT' && !isGiftPaymentMethod(line.paymentMethod))
+            .reduce((sum, line) => sum.plus(line.amount), new Decimal(0));
+        const settlement = resolveGiftSettlement({
+            isGift: isGiftSale({ paymentMethod, paymentLines: lines }),
+            paymentMethod,
+            paymentLines: lines,
+            hasOutstandingBalance: paid.lessThan(total),
+        });
+        return { paymentMethod: settlement.effectivePaymentMethod, amountPaid: paid.toNumber() };
+    }
 
-    result.found = rows.rows.length;
+    if (paymentMethod === 'DEPOSIT' || isGiftPaymentMethod(paymentMethod)) {
+        return { paymentMethod, amountPaid };
+    }
+    const invoice = await client.query(
+        `SELECT i.quote_id,
+                (SELECT ip.payment_method::text FROM invoice_payments ip
+                  WHERE ip.invoice_id = i.id
+                    AND (ip.notes LIKE 'Full payment for quote %' OR ip.notes LIKE 'Deposit for quote %')
+                  LIMIT 1) AS quote_method,
+                COALESCE((SELECT SUM(ip.amount) FROM invoice_payments ip
+                  WHERE ip.invoice_id = i.id
+                    AND (ip.notes IN ('Initial payment from sale', 'Initial payment at invoice creation')
+                         OR ip.notes LIKE 'Full payment for quote %' OR ip.notes LIKE 'Deposit for quote %')), 0) AS initial_paid,
+                EXISTS (SELECT 1 FROM invoice_payments ip WHERE ip.invoice_id = i.id) AS has_payments
+           FROM invoices i
+          WHERE i.sale_id = $1
+          ORDER BY i.created_at
+          LIMIT 1`,
+        [sale.id],
+    );
+    const linked = invoice.rows[0];
+    if (!linked) return { paymentMethod, amountPaid };
+
+    const initialPaid = new Decimal(linked.initial_paid).toNumber();
+    if (String(sale.idempotency_key ?? '').startsWith('QC:')) {
+        return linked.quote_method
+            ? { paymentMethod: linked.quote_method, amountPaid: initialPaid }
+            : { paymentMethod: 'CREDIT', amountPaid: 0 };
+    }
+    if (linked.quote_id) {
+        return { paymentMethod, amountPaid };
+    }
+    return { paymentMethod: 'CREDIT', amountPaid: linked.has_payments ? initialPaid : amountPaid };
+}
+
+export async function repairSales(pool: pg.Pool): Promise<RepairTypeResult> {
+    const rows = await pool.query(`${MISSING_SALE_SQL} ORDER BY s.sale_date`);
+    const result = startRepair(rows.rows.length);
 
     for (const sale of rows.rows) {
-        try {
-            const itemsResult = await pool.query(`
-        SELECT product_type, total_price, unit_cost, quantity
-        FROM sale_items WHERE sale_id = $1
-      `, [sale.id]);
+        const expected = sale.cogs_only ? ['SALE_COGS'] : ['SALE'];
+        await repairOne(pool, result, `Sale ${sale.sale_number}`, expected, sale.id, () =>
+            UnitOfWork.run(pool, async (client) => {
+                const itemsResult = await client.query(`
+          SELECT product_id, item_type, total_price, unit_cost, quantity
+          FROM sale_items WHERE sale_id = $1
+        `, [sale.id]);
+                const linesResult = await client.query(
+                    `SELECT payment_method, amount FROM payment_lines WHERE sale_id = $1 ORDER BY created_at, id`,
+                    [sale.id],
+                );
 
-            const saleItems = itemsResult.rows.map((item: { product_type: string; total_price: string; unit_cost: string; quantity: string }) => ({
-                productType: (item.product_type === 'service' ? 'service' : 'inventory') as 'inventory' | 'service',
-                totalPrice: new Decimal(item.total_price || 0).toNumber(),
-                unitCost: new Decimal(item.unit_cost || 0).toNumber(),
-                quantity: new Decimal(item.quantity || 0).toNumber(),
+                const saleItems = itemsResult.rows.map((item) => ({
+                    productType: (item.item_type === 'custom' || !item.product_id ? 'service' : 'inventory') as 'inventory' | 'service',
+                    totalPrice: new Decimal(item.total_price || 0).toNumber(),
+                    unitCost: new Decimal(item.unit_cost || 0).toNumber(),
+                    quantity: new Decimal(item.quantity || 0).toNumber(),
+                }));
+                const lines = linesResult.rows.map((line) => ({
+                    paymentMethod: String(line.payment_method),
+                    amount: new Decimal(line.amount || 0).toNumber(),
+                }));
+                const tender = await originalSaleTender(client, sale, lines);
+                const costAmount = new Decimal(sale.total_cost || 0).toNumber();
+
+                await glEntryService.recordSaleToGL({
+                    saleId: sale.id,
+                    saleNumber: sale.sale_number,
+                    saleDate: toDateString(sale.sale_date),
+                    totalAmount: new Decimal(sale.total_amount || 0).toNumber(),
+                    costAmount,
+                    actualInventoryCost: costAmount > 0 ? costAmount : undefined,
+                    paymentMethod: tender.paymentMethod as glEntryService.SaleData['paymentMethod'],
+                    amountPaid: tender.amountPaid,
+                    giftAmount: new Decimal(sale.gift_amount || 0).toNumber(),
+                    paymentLines: lines.length > 0 ? lines : undefined,
+                    taxAmount: new Decimal(sale.tax_amount || 0).toNumber(),
+                    customerId: sale.customer_id || undefined,
+                    saleItems,
+                }, pool, client);
             }));
-
-            await glEntryService.recordSaleToGL({
-                saleId: sale.id,
-                saleNumber: sale.sale_number,
-                saleDate: toDateString(sale.sale_date),
-                totalAmount: new Decimal(sale.total_amount || 0).toNumber(),
-                costAmount: new Decimal(sale.total_cost || 0).toNumber(),
-                paymentMethod: (sale.payment_method as 'CASH' | 'CARD' | 'MOBILE_MONEY' | 'CREDIT' | 'DEPOSIT' | 'GIFT') || 'CASH',
-                amountPaid: sale.amount_paid != null ? new Decimal(sale.amount_paid).toNumber() : undefined,
-                taxAmount: sale.tax_amount != null ? new Decimal(sale.tax_amount).toNumber() : undefined,
-                customerId: sale.customer_id || undefined,
-                saleItems,
-            }, pool);
-            result.reposted++;
-            logger.info('Repaired missing Sale GL entry', { saleId: sale.id, saleNumber: sale.sale_number });
-        } catch (err) {
-            const msg = `Sale ${sale.sale_number}: ${err instanceof Error ? err.message : String(err)}`;
-            result.errors.push(msg);
-            logger.error('Failed to repair Sale GL entry', { id: sale.id, error: msg });
-        }
     }
 
     return result;
@@ -691,83 +965,14 @@ export async function runGLIntegrityCheck(dbPool?: pg.Pool): Promise<GLIntegrity
     }
 
     // ── Missing GL counts ──────────────────────────────────────────────────────
-    const missingResult = await pool.query(`
-    SELECT
-      (SELECT COUNT(*) FROM goods_receipts gr
-       WHERE gr.status = 'COMPLETED'
-         AND NOT EXISTS (
-           SELECT 1 FROM ledger_transactions lt
-           WHERE lt."ReferenceType" = 'GOODS_RECEIPT' AND lt."ReferenceId" = gr.id
-             AND ${ACTIVE_GL_REFERENCE_PREDICATE}
-         )
-      ) AS grs_without_gl,
-
-      (SELECT COUNT(*) FROM return_grn r
-       WHERE r.status = 'POSTED'
-         AND NOT EXISTS (
-           SELECT 1 FROM ledger_transactions lt
-           WHERE lt."ReferenceType" = 'RETURN_GRN' AND lt."ReferenceId" = r.id
-             AND ${ACTIVE_GL_REFERENCE_PREDICATE}
-         )
-      ) AS returns_without_gl,
-
-      (SELECT COUNT(*) FROM supplier_invoices si
-       WHERE si."Status" IN ('POSTED','Paid','PartiallyPaid','PAID','PARTIALLY_PAID')
-         AND si.deleted_at IS NULL
-         AND NOT EXISTS (
-           SELECT 1 FROM ledger_transactions lt
-           WHERE lt."ReferenceType" = 'SUPPLIER_INVOICE' AND lt."ReferenceId" = si."Id"
-             AND ${ACTIVE_GL_REFERENCE_PREDICATE}
-         )
-      ) AS invoices_without_gl,
-
-      (SELECT COUNT(*) FROM supplier_payments sp
-       WHERE sp."Status" = 'COMPLETED'
-         AND sp.deleted_at IS NULL
-         AND NOT EXISTS (
-           SELECT 1 FROM ledger_transactions lt
-           WHERE lt."ReferenceType" = 'SUPPLIER_PAYMENT' AND lt."ReferenceId" = sp."Id"
-             AND ${ACTIVE_GL_REFERENCE_PREDICATE}
-         )
-      ) AS payments_without_gl,
-
-      (SELECT COUNT(*) FROM stock_movements sm
-       WHERE sm.movement_type IN ('ADJUSTMENT_IN','ADJUSTMENT_OUT','DAMAGE','EXPIRY')
-         AND sm.unit_cost > 0
-         AND NOT (
-           sm.posts_gl IS FALSE
-           OR sm.economic_event = 'QUARANTINE_TRANSFER'
-           OR UPPER(COALESCE(sm.reference_type, '')) = 'EXPIRY_AUTOMATION'
-           OR UPPER(COALESCE(sm.reference_type, '')) = 'SOFT_QUARANTINE'
-           OR UPPER(COALESCE(sm.reference_type, '')) = 'LOT_SPLIT'
-           OR LOWER(COALESCE(sm.notes, '')) LIKE '%internal quarantine transfer%'
-         )
-         AND NOT EXISTS (
-           SELECT 1 FROM ledger_transactions lt
-           WHERE lt."ReferenceType" = 'STOCK_MOVEMENT' AND lt."ReferenceId" = sm.id
-             AND ${ACTIVE_GL_REFERENCE_PREDICATE}
-         )
-      ) AS stock_movements_without_gl,
-
-      (SELECT COUNT(*) FROM sales s
-       WHERE s.status = 'COMPLETED'
-         AND COALESCE(s.total_amount, 0) > 0
-         AND NOT EXISTS (
-           SELECT 1 FROM ledger_transactions lt
-           WHERE lt."ReferenceType" = 'SALE' AND lt."ReferenceId" = s.id
-             AND ${ACTIVE_GL_REFERENCE_PREDICATE}
-         )
-      ) AS sales_without_gl
-  `);
-
-    const m = missingResult.rows[0];
     const missingGL = {
-        goodsReceiptsWithoutGL: parseInt(m?.grs_without_gl ?? '0'),
-        returnGrnsWithoutGL: parseInt(m?.returns_without_gl ?? '0'),
-        supplierInvoicesWithoutGL: parseInt(m?.invoices_without_gl ?? '0'),
-        supplierPaymentsWithoutGL: parseInt(m?.payments_without_gl ?? '0'),
-        stockMovementsWithoutGL: parseInt(m?.stock_movements_without_gl ?? '0'),
-        salesWithoutGL: parseInt(m?.sales_without_gl ?? '0'),
+        goodsReceiptsWithoutGL: await countMissing(pool, MISSING_GR_SQL),
+        returnGrnsWithoutGL: await countMissing(pool, MISSING_RETURN_SQL),
+        supplierInvoicesWithoutGL: await countMissing(pool, MISSING_INVOICE_SQL),
+        supplierPaymentsWithoutGL: await countMissing(pool, MISSING_PAYMENT_SQL),
+        stockMovementsWithoutGL: (await loadMissingMovements(pool)).length,
+        openingStockWithoutGL: (await loadMissingOpeningStock(pool)).found,
+        salesWithoutGL: await countMissing(pool, MISSING_SALE_SQL),
     };
     const totalMissing = Object.values(missingGL).reduce((a, b) => a + b, 0);
     if (totalMissing > 0) {
@@ -1714,7 +1919,7 @@ export async function healInventoryGlDrift(
 /** Normalise any date value (Date object, ISO string, or date-only string) to YYYY-MM-DD. */
 function toDateString(value: Date | string | null | undefined): string {
     if (!value) return getBusinessDate();
-    if (value instanceof Date) return value.toISOString().slice(0, 10);
+    if (value instanceof Date) return formatDateBusiness(value);
     // Already a date string or ISO string
     return String(value).slice(0, 10);
 }

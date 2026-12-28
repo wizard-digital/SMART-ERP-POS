@@ -47,6 +47,11 @@ import { BusinessError, ValidationError } from '../../middleware/errorHandler.js
 import { lotService, receiveOpeningLot } from '../inventory-lot/lotService.js';
 import { isLikelyGrnBillDigitShiftTypo } from '../../../../shared/domain/grnBillPromptSsot.js';
 import {
+  allocateGrReceiptSplits,
+  isGrFullLineBonus,
+  resolveGrBonusQuantity,
+} from '../../../../shared/domain/grReceiptBonusSsot.js';
+import {
   assertCrossTenantDraftCancellable,
   assertCrossTenantReceiptPostable,
   lockLinkedCrossTenantImport,
@@ -77,6 +82,34 @@ export interface CreateGRResult {
     status: string;
     totalAmount: number;
   };
+}
+
+/** Keeps a draft line's declared bonus quantity and its full-line flag in agreement. */
+function resolveDraftBonus(
+  productName: string | undefined,
+  receivedQuantity: number,
+  change: { isBonus?: boolean; bonusQuantity?: number },
+  existing?: Pick<GoodsReceiptItem, 'isBonus' | 'bonusQuantity' | 'receivedQuantity'>,
+): { isBonus: boolean; bonusQuantity: number } {
+  let bonusQuantity: number;
+  if (change.bonusQuantity !== undefined) {
+    bonusQuantity = Number(change.bonusQuantity);
+    if (!Number.isFinite(bonusQuantity) || bonusQuantity < 0) {
+      throw new ValidationError(`${productName ?? 'Item'}: bonus quantity cannot be negative`);
+    }
+    if (new Decimal(bonusQuantity).gt(receivedQuantity)) {
+      throw new ValidationError(
+        `${productName ?? 'Item'}: bonus quantity ${bonusQuantity} cannot exceed the received quantity ${receivedQuantity}`,
+      );
+    }
+  } else if (change.isBonus !== undefined) {
+    bonusQuantity = change.isBonus ? receivedQuantity : 0;
+  } else if (existing?.isBonus) {
+    bonusQuantity = receivedQuantity;
+  } else {
+    bonusQuantity = resolveGrBonusQuantity(receivedQuantity, existing?.bonusQuantity ?? 0);
+  }
+  return { bonusQuantity, isBonus: isGrFullLineBonus(receivedQuantity, bonusQuantity) };
 }
 
 function isPgUniqueViolation(err: unknown): boolean {
@@ -261,6 +294,8 @@ export const goodsReceiptService = {
         expiryDate?: string | null;
         uomId?: string | null;
         targetStoreLocationId?: string | null;
+        isBonus?: boolean;
+        bonusQuantity?: number;
       }>;
     }
   ): Promise<CreateGRResult> {
@@ -526,6 +561,10 @@ export const goodsReceiptService = {
           baseUomId: grBaseUomId,
           conversionFactor: grConversionFactor,
           targetStoreLocationId: (it as { targetStoreLocationId?: string | null }).targetStoreLocationId ?? null,
+          ...resolveDraftBonus(it.productName, receivedQty, {
+            isBonus: it.isBonus,
+            bonusQuantity: it.bonusQuantity,
+          }),
         });
       }
 
@@ -683,19 +722,19 @@ export const goodsReceiptService = {
       }
 
       // One allocation for the whole receipt — shared by stock posting and the GRIR total.
+      const splitInputs = items.map((item) => ({
+        poItemId: item.poItemId ?? null,
+        orderedQuantity: Money.parseDb(item.orderedQuantity).toNumber(),
+        alreadyReceivedOnPo: Money.parseDb(
+          (item as GoodsReceiptItem & { poAlreadyReceived?: number }).poAlreadyReceived ?? 0
+        ).toNumber(),
+        receivedQuantity: Money.parseDb(item.receivedQuantity).toNumber(),
+        isFullLineBonus: !!item.isBonus,
+        bonusQuantity: Money.parseDb(item.bonusQuantity ?? 0).toNumber(),
+      }));
       const receiptSplits = gr.purchaseOrderId
-        ? PurchaseOrderBusinessRules.allocateGRReceiptSplits(
-            items.map((item) => ({
-              poItemId: item.poItemId ?? null,
-              orderedQuantity: Money.parseDb(item.orderedQuantity).toNumber(),
-              alreadyReceivedOnPo: Money.parseDb(
-                (item as GoodsReceiptItem & { poAlreadyReceived?: number }).poAlreadyReceived ?? 0
-              ).toNumber(),
-              receivedQuantity: Money.parseDb(item.receivedQuantity).toNumber(),
-              isFullLineBonus: !!item.isBonus,
-            }))
-          )
-        : null;
+        ? PurchaseOrderBusinessRules.allocateGRReceiptSplits(splitInputs)
+        : allocateGrReceiptSplits(splitInputs, false);
 
       const grNumber: string = gr.grNumber ?? '';
       const receivedBy: string = gr.receivedBy ?? '';
@@ -726,32 +765,32 @@ export const goodsReceiptService = {
         const productId: string = item.productId;
         const productName: string = item.productName;
         const poItemId: string | null = item.poItemId ?? null;
-        const orderedQty: number = Money.parseDb(item.orderedQuantity).toNumber();
         const receivedQty: number = Money.parseDb(item.receivedQuantity).toNumber();
         const unitCost: number = Money.parseDb(item.unitCost).toNumber();
-        const isFullLineBonus: boolean = !!item.isBonus;
 
         if (receivedQty <= 0) continue;
 
-        const receiptSplit = receiptSplits
-          ? receiptSplits[itemIdx]
-          : {
-              billableQty: isFullLineBonus ? 0 : receivedQty,
-              bonusQty: isFullLineBonus ? receivedQty : 0,
-              openQty: orderedQty,
-            };
+        const receiptSplit = receiptSplits[itemIdx];
+        const isFullLineBonus = isGrFullLineBonus(receivedQty, receiptSplit.bonusQty);
+
+        // Persist the posted split so billing, GR/IR and reports value the same paid quantity.
+        if (
+          receiptSplit.bonusQty !== splitInputs[itemIdx].bonusQuantity ||
+          isFullLineBonus !== !!item.isBonus
+        ) {
+          await goodsReceiptRepository.updateGRItem(client, item.id, {
+            bonusQuantity: receiptSplit.bonusQty,
+            isBonus: isFullLineBonus,
+          });
+        }
 
         type ReceiptSegment = { qty: number; isBonusSegment: boolean };
         const segments: ReceiptSegment[] = [];
-        if (isFullLineBonus) {
-          segments.push({ qty: receivedQty, isBonusSegment: true });
-        } else {
-          if (receiptSplit.billableQty > 0) {
-            segments.push({ qty: receiptSplit.billableQty, isBonusSegment: false });
-          }
-          if (receiptSplit.bonusQty > 0) {
-            segments.push({ qty: receiptSplit.bonusQty, isBonusSegment: true });
-          }
+        if (receiptSplit.billableQty > 0) {
+          segments.push({ qty: receiptSplit.billableQty, isBonusSegment: false });
+        }
+        if (receiptSplit.bonusQty > 0) {
+          segments.push({ qty: receiptSplit.bonusQty, isBonusSegment: true });
         }
 
         // MUoM SSOT: re-resolve conversion via uomService (no silent factor=1 fallback)
@@ -895,9 +934,9 @@ export const goodsReceiptService = {
       const supplierId = gr.supplierId ?? null;
       const receiptDateStr: string = gr.receivedDate ?? '';
       if (supplierId) {
-        for (const item of items) {
+        for (const [itemIdx, item] of items.entries()) {
           // Only track non-bonus items for price history (bonus = free goods, not real pricing)
-          if (!item.isBonus && Money.parseDb(item.unitCost).toNumber() > 0) {
+          if (receiptSplits[itemIdx].billableQty > 0 && Money.parseDb(item.unitCost).toNumber() > 0) {
             try {
               // Normalize to base-unit cost before storing
               const itemConvFactor = Number(item.conversionFactor) || 1;
@@ -940,11 +979,7 @@ export const goodsReceiptService = {
       // via the 3-way match workflow (POST /supplier-payments/invoices/:id/post).
       // ============================================================
       const totalAmountDec = items.reduce((sum: Decimal, item: GoodsReceiptItem, itemIdx: number) => {
-        const receivedQty = Money.parseDb(item.receivedQuantity).toNumber();
-        const orderedQty = Money.parseDb(item.orderedQuantity).toNumber();
-        const split = receiptSplits
-          ? receiptSplits[itemIdx]
-          : { billableQty: item.isBonus ? 0 : receivedQty, bonusQty: 0, openQty: orderedQty };
+        const split = receiptSplits[itemIdx];
         if (split.billableQty <= 0) return sum;
         const cost = new Decimal(String(item.unitCost ?? 0));
         return sum.plus(new Decimal(split.billableQty).times(cost));
@@ -1219,6 +1254,13 @@ export const goodsReceiptService = {
       if (gr.status !== 'DRAFT')
         throw new Error('Cannot update items of a finalized goods receipt');
 
+      const bonus = resolveDraftBonus(
+        item.productName,
+        data.receivedQuantity ?? Money.parseDb(item.receivedQuantity).toNumber(),
+        data,
+        item,
+      );
+
       if (data.receivedQuantity !== undefined) {
         InventoryBusinessRules.validatePositiveQuantity(
           data.receivedQuantity,
@@ -1234,7 +1276,7 @@ export const goodsReceiptService = {
             orderedQty,
             poAlready,
             data.receivedQuantity,
-            !!(data.isBonus ?? (item as GoodsReceiptItem).isBonus)
+            bonus.isBonus
           );
         }
       }
@@ -1243,7 +1285,7 @@ export const goodsReceiptService = {
       if (data.unitCost !== undefined) {
         PurchaseOrderBusinessRules.validateUnitCost(data.unitCost);
         const poUnitPrice = Money.parseDb(item.poUnitPrice ?? 0).toNumber();
-        const nextBonus = data.isBonus !== undefined ? !!data.isBonus : !!item.isBonus;
+        const nextBonus = bonus.isBonus;
         if (
           !nextBonus &&
           poUnitPrice > 0 &&
@@ -1286,8 +1328,14 @@ export const goodsReceiptService = {
         effectiveUomId,
         client,
       );
+      const bonusChanged =
+        data.bonusQuantity !== undefined ||
+        data.isBonus !== undefined ||
+        (data.receivedQuantity !== undefined &&
+          (bonus.bonusQuantity > 0 || Money.parseDb(item.bonusQuantity ?? 0).toNumber() > 0));
       const updateData = {
         ...data,
+        ...(bonusChanged ? bonus : {}),
         uomId: effectiveUomId,
         baseQty: PricingEngine.calculateBaseQuantity(effectiveQty, conversionFactor).toNumber(),
         baseUomId,
@@ -1312,6 +1360,7 @@ export const goodsReceiptService = {
       unitCost?: number;
       batchNumber?: string | null;
       isBonus?: boolean;
+      bonusQuantity?: number;
       expiryDate?: string | null;
       uomId?: string | null;
       targetStoreLocationId?: string | null;
@@ -1337,6 +1386,13 @@ export const goodsReceiptService = {
         const existing = itemMap.get(update.itemId);
         if (!existing) throw new Error(`Goods receipt item ${update.itemId} not found in GR ${grId}`);
 
+        const bonus = resolveDraftBonus(
+          existing.productName,
+          update.receivedQuantity ?? Money.parseDb(existing.receivedQuantity).toNumber(),
+          update,
+          existing,
+        );
+
         // Validate receivedQuantity
         if (update.receivedQuantity !== undefined) {
           InventoryBusinessRules.validatePositiveQuantity(update.receivedQuantity, 'goods receipt item');
@@ -1345,12 +1401,11 @@ export const goodsReceiptService = {
             const poAlready = Money.parseDb(
               (existing as GoodsReceiptItem & { poAlreadyReceived?: number }).poAlreadyReceived ?? 0
             ).toNumber();
-            const isBonus = update.isBonus ?? !!(existing as GoodsReceiptItem).isBonus;
             PurchaseOrderBusinessRules.validateGRReceiptAgainstPO(
               orderedQty,
               poAlready,
               update.receivedQuantity,
-              !!isBonus
+              bonus.isBonus
             );
           }
         }
@@ -1359,7 +1414,7 @@ export const goodsReceiptService = {
         if (update.unitCost !== undefined) {
           PurchaseOrderBusinessRules.validateUnitCost(update.unitCost);
           const poUnitPrice = Money.parseDb(existing.poUnitPrice ?? 0).toNumber();
-          const nextBonus = update.isBonus !== undefined ? !!update.isBonus : !!existing.isBonus;
+          const nextBonus = bonus.isBonus;
           if (
             !nextBonus &&
             poUnitPrice > 0 &&
@@ -1408,7 +1463,15 @@ export const goodsReceiptService = {
         if (update.unitCost !== undefined) data.unitCost = update.unitCost;
         if (update.batchNumber !== undefined) data.batchNumber = update.batchNumber ?? undefined;
         if (update.expiryDate !== undefined) data.expiryDate = update.expiryDate ?? undefined;
-        if (update.isBonus !== undefined) data.isBonus = update.isBonus;
+        if (
+          update.bonusQuantity !== undefined ||
+          update.isBonus !== undefined ||
+          (update.receivedQuantity !== undefined &&
+            (bonus.bonusQuantity > 0 || Money.parseDb(existing.bonusQuantity ?? 0).toNumber() > 0))
+        ) {
+          data.isBonus = bonus.isBonus;
+          data.bonusQuantity = bonus.bonusQuantity;
+        }
         if (update.uomId !== undefined) data.uomId = update.uomId;
         if (update.targetStoreLocationId !== undefined) {
           data.targetStoreLocationId = update.targetStoreLocationId ?? undefined;
