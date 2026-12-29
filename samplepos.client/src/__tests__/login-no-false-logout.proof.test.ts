@@ -66,7 +66,9 @@ describe('PROOF login must not false-logout', () => {
     const auth = read('../contexts/AuthContext.tsx');
     const loginIdx = auth.indexOf('const login = async');
     expect(loginIdx).toBeGreaterThan(-1);
-    const loginFn = auth.slice(loginIdx, loginIdx + 2200);
+    const loginEnd = auth.indexOf('const refreshPermissions', loginIdx);
+    expect(loginEnd).toBeGreaterThan(loginIdx);
+    const loginFn = auth.slice(loginIdx, loginEnd);
     const at = (needle: string) => {
       const i = loginFn.indexOf(needle);
       expect({ needle, found: i > -1 }).toEqual({ needle, found: true });

@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { Can } from '../../authorization/Can';
 import { GL_REPAIR_PERMISSIONS } from '@shared/authorization/accessGroups';
 import { useState } from 'react';
@@ -134,12 +135,12 @@ export function InventoryReconciliationLanesPanel({ asOfDate }: Props) {
                     entityColumnLabel="Product / store"
                     expandLabel="View Quarantine Lines"
                     action={
-                        <Can permission="inventory.read"><a
-                            href="/inventory/quarantine"
+                        <Can permission="inventory.read"><Link
+                            to="/inventory/quarantine"
                             className="px-3 py-1.5 text-sm bg-gray-100 hover:bg-gray-200 rounded font-medium"
                         >
                             Open workqueue
-                        </a></Can>
+                        </Link></Can>
                     }
                 />
             )}

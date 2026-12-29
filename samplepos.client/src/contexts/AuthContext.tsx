@@ -28,7 +28,13 @@ import {
   idleTimeoutMsForMode,
   lockSharedSessionOnUnload,
 } from '../lib/deviceSessionPolicy';
-import { isAuthRecoveryPath, peekCachedPermissionKeysForUser } from '../lib/offlineLoginCredentials';
+import {
+  isAuthRecoveryPath,
+  isOfflineSessionToken,
+  peekCachedPermissionKeysForUser,
+  readOfflinePermissionKeys,
+  rememberOfflinePermissionKeys,
+} from '../lib/offlineLoginCredentials';
 import { refreshRestaurantFloorSession } from '../lib/restaurantFloorSession';
 import { persistAuthStorage } from '../lib/originStorageQuota';
 import '../lib/offlineEventJournal';
@@ -277,6 +283,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
             setPermissionKeys(freshPerms.keys);
             setRbacRoleNames(freshPerms.roleNames);
             persistAuthStorage('rbac_permissions', JSON.stringify(freshPerms.keys));
+            rememberOfflinePermissionKeys(userData.id, freshPerms.keys);
           }
         }
       } catch (error) {
@@ -376,7 +383,8 @@ export function AuthProvider({ children }: AuthProviderProps) {
     clearActorLock();
 
     // Snapshot prior actor BEFORE overwrite — RBAC cache is only safe for same user.id.
-    const sameUserCachedPerms = peekCachedPermissionKeysForUser(userData.id);
+    const sameUserCachedPerms = peekCachedPermissionKeysForUser(userData.id)
+      ?? (isOfflineSessionToken(token) ? readOfflinePermissionKeys(userData.id) : null);
 
     // Store tokens (fetchPermissionKeys reads from localStorage)
     if (refreshToken && expiresIn) {
@@ -397,9 +405,11 @@ export function AuthProvider({ children }: AuthProviderProps) {
       setPermissionKeys(perms.keys);
       setRbacRoleNames(perms.roleNames);
       persistAuthStorage('rbac_permissions', JSON.stringify(perms.keys));
+      rememberOfflinePermissionKeys(userData.id, perms.keys);
     } else if (sameUserCachedPerms && sameUserCachedPerms.length > 0) {
       // Same actor offline / fetch miss — keep last known rights for that user only
       setPermissionKeys(sameUserCachedPerms);
+      persistAuthStorage('rbac_permissions', JSON.stringify(sameUserCachedPerms));
     } else {
       // Different actor or no cache — never inherit foreign RBAC
       setPermissionKeys([]);
@@ -431,6 +441,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
     if (localStorage.getItem('rbac_permissions') !== serialized) {
       persistAuthStorage('rbac_permissions', serialized);
     }
+    rememberOfflinePermissionKeys((JSON.parse(actor) as User).id, perms.keys);
   }, []);
 
   // Keep an open session in step with changes made in Role Management.

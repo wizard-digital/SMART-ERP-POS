@@ -351,7 +351,8 @@ describe('PROOF: Shared terminal session lock', () => {
       'AUTH_CLEAR_LOCK_BEFORE_AUTH',
       (() => {
         const loginIdx = auth.indexOf('const login = async');
-        const loginFn = loginIdx >= 0 ? auth.slice(loginIdx, loginIdx + 2200) : '';
+        const loginEnd = auth.indexOf('const refreshPermissions', loginIdx);
+        const loginFn = loginIdx >= 0 && loginEnd > loginIdx ? auth.slice(loginIdx, loginEnd) : '';
         return (
           loginFn.includes('markLoginGrace()') &&
           loginFn.includes('clearActorLock()') &&

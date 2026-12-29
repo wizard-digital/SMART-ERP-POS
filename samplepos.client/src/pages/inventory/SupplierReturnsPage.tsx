@@ -8,7 +8,7 @@
  */
 import { useHasPermission } from '../../authorization/useAuthorization';
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useOutletContext } from 'react-router-dom';
+import { Link, useNavigate, useOutletContext } from 'react-router-dom';
 import { toast } from 'sonner';
 import {
   useCreateCreditNoteFromReturn,
@@ -79,6 +79,7 @@ function actionBadge(row: ReturnGrnRecord): { label: string; className: string; 
 }
 
 export default function SupplierReturnsPage() {
+  const navigate = useNavigate();
   const workbench = useOutletContext<ReceivingWorkbenchContext | null>();
   const embedded = Boolean(workbench?.embedded);
   const columnPrefs = useInventoryColumnPrefs('supplier-returns');
@@ -362,7 +363,7 @@ export default function SupplierReturnsPage() {
                             tone: 'muted' as const,
                             appearance: 'link' as const,
                             onClick: () => {
-                              window.location.assign('/accounting/credit-debit-notes');
+                              navigate('/accounting/credit-debit-notes');
                             },
                           },
                         ]

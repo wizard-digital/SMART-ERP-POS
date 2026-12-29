@@ -6,6 +6,8 @@ import {
   ExpenseFilter
 } from '@shared/types/expense';
 import { api } from '../services/api';
+import { PAYMENT_ACCOUNT_LOOKUP_PERMISSIONS } from '@shared/authorization/accessGroups';
+import { useQueryPermitted } from '../authorization/sessionPermissions';
 
 type ApiEnvelope<T> = { success?: boolean; data?: T; error?: string };
 
@@ -275,9 +277,11 @@ export const useExpense = (id: string) => {
 };
 
 export const usePaymentAccounts = () => {
+  const permitted = useQueryPermitted(PAYMENT_ACCOUNT_LOOKUP_PERMISSIONS);
   return useQuery({
     queryKey: ['payment-accounts'],
     queryFn: expenseApi.getPaymentAccounts,
+    enabled: permitted,
     staleTime: 30 * 1000, // balances change when paying expenses
   });
 };

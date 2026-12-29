@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { authenticate } from '../middleware/auth.js';
 import { requirePermission, requireAnyPermission } from '../rbac/middleware.js';
 import * as expenseController from '../controllers/expenseController.js';
-import { EXPENSE_CATEGORY_LOOKUP_PERMISSIONS } from '@shared/authorization/accessGroups.js';
+import { EXPENSE_CATEGORY_LOOKUP_PERMISSIONS, PAYMENT_ACCOUNT_LOOKUP_PERMISSIONS } from '@shared/authorization/accessGroups.js';
 
 const router = Router();
 
@@ -15,7 +15,7 @@ const requireExpenseReport = requireAnyPermission(['expenses.read', 'reports.fin
  * @route GET /api/expenses/summary
  * @desc Get expense summary/statistics
  */
-router.get('/summary', requirePermission('expenses.read'), expenseController.getExpenseSummary);
+router.get('/summary', requireExpenseReport, expenseController.getExpenseSummary);
 
 /**
  * @route GET /api/expenses/reports/by-category
@@ -75,7 +75,7 @@ router.get('/categories', requireAnyPermission([...EXPENSE_CATEGORY_LOOKUP_PERMI
  * @route GET /api/expenses/payment-accounts
  * @desc Get available payment accounts (cash/bank) for expense payment
  */
-router.get('/payment-accounts', requirePermission('expenses.read'), expenseController.getPaymentAccounts);
+router.get('/payment-accounts', requireAnyPermission([...PAYMENT_ACCOUNT_LOOKUP_PERMISSIONS]), expenseController.getPaymentAccounts);
 
 /**
  * @route GET /api/expenses/staff-options

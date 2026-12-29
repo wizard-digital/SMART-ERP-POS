@@ -7,6 +7,7 @@ import {
   REPORT_PAGE_PERMISSIONS,
   REPORT_PATH_ALTERNATE_PERMISSIONS,
   REPORT_PATH_PERMISSIONS,
+  REPORT_PAGE_PERMISSIONS,
   REPORT_TYPE_PERMISSIONS,
 } from '@shared/authorization/reportPermissions.js';
 import { INACTIVE_PERMISSION_KEYS } from '@shared/authorization/inactivePermissions.js';
@@ -106,6 +107,12 @@ describe('permission integrity', () => {
     expect(departments.indexOf("'/offline-snapshot'")).toBeLessThan(departments.indexOf("'/:id'"));
     expect(groups.SALES_DEPARTMENT_ATTRIBUTION_PERMISSIONS).toEqual(expect.arrayContaining([...groups.POS_CATALOG_PERMISSIONS]));
     expect(groups.SALES_DEPARTMENT_LOOKUP_PERMISSIONS).not.toContain('pos.read');
+
+    const expenses = repo('SamplePOS.Server/src/routes/expenseRoutes.ts');
+    expect(expenses).toContain("router.get('/summary', requireExpenseReport,");
+    const expenseReportKeys = expenses.match(/requireExpenseReport = requireAnyPermission\(\[([^\]]+)\]/)?.[1] ?? '';
+    expect([...expenseReportKeys.matchAll(/'([^']+)'/g)].map((m) => m[1])).toEqual(REPORT_PAGE_PERMISSIONS['/reports/expenses']);
+    expect(expenses).toContain("router.get('/payment-accounts', requireAnyPermission([...PAYMENT_ACCOUNT_LOOKUP_PERMISSIONS]),");
   });
 
   it('report routes guard themselves with their own path', () => {

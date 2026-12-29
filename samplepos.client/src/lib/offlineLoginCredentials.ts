@@ -34,6 +34,8 @@ export interface OfflineCachedUser {
   method?: HashMethod;
   user: OfflineAuthUser;
   cachedAt: number;
+  /** Last permissions the server granted this user. */
+  permissions?: string[];
 }
 
 export function getHashMethod(): HashMethod {
@@ -136,6 +138,7 @@ export async function cacheLoginCredential(
     /* corrupted — start fresh */
   }
 
+  const permissions = peekCachedPermissionKeysForUser(user.id) ?? readOfflinePermissionKeys(user.id);
   credentials = credentials.filter((c) => c && c.email !== normalEmail);
   credentials.push({
     email: normalEmail,
@@ -144,6 +147,7 @@ export async function cacheLoginCredential(
     method: getHashMethod(),
     user,
     cachedAt: Date.now(),
+    ...(permissions ? { permissions } : {}),
   });
 
   if (credentials.length > MAX_OFFLINE_USERS) {
@@ -152,6 +156,37 @@ export async function cacheLoginCredential(
   }
 
   persistLocalStorage(OFFLINE_CREDENTIALS_KEY, JSON.stringify(credentials));
+}
+
+function readOfflineCredentials(): OfflineCachedUser[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(OFFLINE_CREDENTIALS_KEY) || '[]') as unknown;
+    return Array.isArray(parsed) ? (parsed as OfflineCachedUser[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Last known permissions of this user for an offline sign-in. */
+export function readOfflinePermissionKeys(userId: string | null | undefined): string[] | null {
+  if (!userId) return null;
+  const entry = readOfflineCredentials().find((c) => c?.user?.id === userId);
+  if (!entry || !Array.isArray(entry.permissions)) return null;
+  return entry.permissions.filter((p): p is string => typeof p === 'string');
+}
+
+/** Keep this user's offline permission snapshot current. */
+export function rememberOfflinePermissionKeys(userId: string | null | undefined, keys: readonly string[]): void {
+  try {
+    if (!userId) return;
+    const credentials = readOfflineCredentials();
+    const entry = credentials.find((c) => c?.user?.id === userId);
+    if (!entry || JSON.stringify(entry.permissions) === JSON.stringify(keys)) return;
+    entry.permissions = [...keys];
+    persistLocalStorage(OFFLINE_CREDENTIALS_KEY, JSON.stringify(credentials));
+  } catch {
+    /* Best effort: the next online sign-in refreshes the snapshot. */
+  }
 }
 
 /** Validate offline login against cached credentials (multi-user). */

@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { Can } from '../../authorization/Can';
 import { GL_REPAIR_PERMISSIONS } from '@shared/authorization/accessGroups';
 import { useEffect, useState } from 'react';
@@ -151,12 +152,12 @@ export function ArReconciliationLanesPanel({ asOfDate, onPeriodCloseStatus }: Pr
                     onToggleExpand={() => toggleLane('writeoff')}
                     entityColumnLabel="Customer"
                     action={
-                        <Can permission="accounting.read"><a
-                            href="/accounting/bad-debt"
+                        <Can permission="accounting.read"><Link
+                            to="/accounting/bad-debt"
                             className="px-3 py-1.5 text-sm bg-gray-100 hover:bg-gray-200 rounded font-medium"
                         >
                             Open write-off workqueue
-                        </a></Can>
+                        </Link></Can>
                     }
                 />
             )}

@@ -14,6 +14,7 @@
  */
 
 import React, { useState, useEffect } from 'react';
+import { PermittedLink } from '../../authorization/PermittedLink';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../components/ui/temp-ui-components";
 import { Badge } from "../../components/ui/temp-ui-components";
 import { Button } from "../../components/ui/temp-ui-components";
@@ -358,22 +359,22 @@ const AccountingIntegrationDashboard: React.FC = () => {
         </CardHeader>
         <CardContent>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            <a href="/accounting/expenses" className="p-4 border rounded-lg hover:bg-gray-50 transition-colors text-center">
+            <PermittedLink to="/accounting/expenses" className="p-4 border rounded-lg hover:bg-gray-50 transition-colors text-center">
               <DollarSign className="w-6 h-6 mx-auto mb-2 text-blue-600" />
               <div className="text-sm font-medium">Manage Expenses</div>
-            </a>
-            <a href="/accounting/chart-of-accounts" className="p-4 border rounded-lg hover:bg-gray-50 transition-colors text-center">
+            </PermittedLink>
+            <PermittedLink to="/accounting/chart-of-accounts" className="p-4 border rounded-lg hover:bg-gray-50 transition-colors text-center">
               <BookOpen className="w-6 h-6 mx-auto mb-2 text-purple-600" />
               <div className="text-sm font-medium">Chart of Accounts</div>
-            </a>
-            <a href="/accounting/general-ledger" className="p-4 border rounded-lg hover:bg-gray-50 transition-colors text-center">
+            </PermittedLink>
+            <PermittedLink to="/accounting/general-ledger" className="p-4 border rounded-lg hover:bg-gray-50 transition-colors text-center">
               <FileText className="w-6 h-6 mx-auto mb-2 text-green-600" />
               <div className="text-sm font-medium">General Ledger</div>
-            </a>
-            <a href="/accounting/financial-statements" className="p-4 border rounded-lg hover:bg-gray-50 transition-colors text-center">
+            </PermittedLink>
+            <PermittedLink to="/accounting/financial-statements" className="p-4 border rounded-lg hover:bg-gray-50 transition-colors text-center">
               <TrendingUp className="w-6 h-6 mx-auto mb-2 text-orange-600" />
               <div className="text-sm font-medium">Financial Reports</div>
-            </a>
+            </PermittedLink>
           </div>
         </CardContent>
       </Card>

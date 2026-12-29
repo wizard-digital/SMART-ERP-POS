@@ -1,7 +1,7 @@
 import { Can } from '../../authorization/Can';
 import { useMemo, useState, useEffect, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { useParams, useNavigate, useLocation } from 'react-router-dom';
+import { Link, useParams, useNavigate, useLocation } from 'react-router-dom';
 import Layout from '../../components/Layout';
 import { formatCurrency } from '../../utils/currency';
 import { downloadFile } from '../../utils/download';
@@ -850,12 +850,12 @@ export default function CustomerDetailPage() {
                     Post or correct AR for <strong>{(customer as CustomerDetailData).name}</strong> from
                     Customer Payments (audited).
                   </p>
-                  <a
-                    href="/accounting/customer-payments"
+                  <Link
+                    to="/accounting/customer-payments"
                     className="text-sm font-medium text-indigo-700 hover:text-indigo-900 underline"
                   >
                     Open Customer Payments → Opening balance
-                  </a>
+                  </Link>
                 </div>
               )}
             </div>

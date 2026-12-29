@@ -332,4 +332,6 @@ export const KITCHEN_PRODUCTION_PERMISSIONS = [
 
 export const EXPENSE_CATEGORY_LOOKUP_PERMISSIONS = ['expenses.read', 'expenses.create'] as const;
 
+export const PAYMENT_ACCOUNT_LOOKUP_PERMISSIONS = ['expenses.read', 'accounting.manage'] as const;
+
 export const MASTER_UOM_LOOKUP_PERMISSIONS = ['inventory.read', 'inventory.create', 'inventory.update'] as const;
