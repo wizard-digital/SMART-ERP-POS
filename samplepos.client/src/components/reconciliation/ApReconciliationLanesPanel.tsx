@@ -1,3 +1,5 @@
+import { Can } from '../../authorization/Can';
+import { GL_REPAIR_PERMISSIONS } from '@shared/authorization/accessGroups';
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Database, History, RefreshCw, ShieldCheck } from 'lucide-react';
@@ -104,7 +106,7 @@ export function ApReconciliationLanesPanel({ asOfDate, onPeriodCloseStatus }: Pr
                     onToggleExpand={() => toggleLane('cache')}
                     entityColumnLabel="Supplier"
                     action={
-                        <button
+                        <Can allOf={[...GL_REPAIR_PERMISSIONS]}><button
                             type="button"
                             onClick={() => refreshCacheMutation.mutate()}
                             disabled={refreshCacheMutation.isPending}
@@ -114,7 +116,7 @@ export function ApReconciliationLanesPanel({ asOfDate, onPeriodCloseStatus }: Pr
                                 className={`h-3.5 w-3.5 ${refreshCacheMutation.isPending ? 'animate-spin' : ''}`}
                             />
                             Refresh Cache
-                        </button>
+                        </button></Can>
                     }
                 />
             )}

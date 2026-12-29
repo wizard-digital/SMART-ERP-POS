@@ -1,3 +1,4 @@
+import { useHasPermission } from '../../authorization/useAuthorization';
 import { MultistoreGate } from './MultistoreGate';
 import { ProductDistributionPolicyPanel } from './ProductDistributionPolicyPanel';
 import {
@@ -18,6 +19,7 @@ export function ProductDistributionPolicySection({
 }: ProductDistributionPolicySectionProps) {
   const { data: policy, isLoading } = useProductDistributionPolicy(productId, true);
   const update = useUpdateProductDistributionPolicy(productId);
+  const canManagePolicy = useHasPermission('inventory.manage');
 
   const handleSave = async (body: UpdateProductDistributionPolicyDto) => {
     try {
@@ -36,7 +38,7 @@ export function ProductDistributionPolicySection({
         isLoading={isLoading}
         isSaving={update.isPending}
         onSave={handleSave}
-        readOnly={readOnly}
+        readOnly={readOnly || !canManagePolicy}
       />
     </MultistoreGate>
   );

@@ -2,6 +2,7 @@
  * Partner Transfer Movements — outbound dispatches and inbound posted receipts.
  */
 
+import { Can } from '../../../authorization/Can';
 import { useEffect, useMemo, useState } from 'react';
 import { Download, Loader2, RefreshCw } from 'lucide-react';
 import Layout from '../../../components/Layout';
@@ -298,6 +299,7 @@ export default function PartnerTransferMovementsReportPage() {
               {loading ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-1.5 h-4 w-4" />}
               Refresh
             </Button>
+            <Can permission="reports.export">
             {data && (
               <Button
                 variant="outline"
@@ -362,6 +364,7 @@ export default function PartnerTransferMovementsReportPage() {
                 PDF
               </Button>
             )}
+            </Can>
           </div>
         }
         toolbar={

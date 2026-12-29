@@ -4,7 +4,8 @@ import { Pool } from 'pg';
 import Decimal from 'decimal.js';
 import { pool as globalPool } from '../../db/pool.js';
 import { authenticate } from '../../middleware/auth.js';
-import { requirePermission } from '../../rbac/middleware.js';
+import { requirePermission, requireAnyPermission } from '../../rbac/middleware.js';
+import { STOCK_MOVEMENT_READ_PERMISSIONS } from '@shared/authorization/accessGroups.js';
 import { InventoryBusinessRules } from '../../middleware/businessRules.js';
 import logger from '../../utils/logger.js';
 import { isZodError } from '../../utils/isZodError.js';
@@ -524,15 +525,17 @@ export const stockMovementController = {
 export const stockMovementRoutes = Router();
 
 // View routes - all authenticated users
-stockMovementRoutes.get('/', authenticate, stockMovementController.getAllMovements);
+stockMovementRoutes.get('/', authenticate, requireAnyPermission([...STOCK_MOVEMENT_READ_PERMISSIONS]), stockMovementController.getAllMovements);
 stockMovementRoutes.get(
   '/product/:productId',
   authenticate,
+  requireAnyPermission([...STOCK_MOVEMENT_READ_PERMISSIONS]),
   stockMovementController.getMovementsByProduct
 );
 stockMovementRoutes.get(
   '/batch/:batchId',
   authenticate,
+  requireAnyPermission([...STOCK_MOVEMENT_READ_PERMISSIONS]),
   stockMovementController.getMovementsByBatch
 );
 

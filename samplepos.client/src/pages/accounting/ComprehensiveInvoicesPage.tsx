@@ -53,6 +53,7 @@ import type {
 import type { Customer, Product } from '../../types/business';
 import { formatTimestampDate } from '../../utils/businessDate';
 import { useSubmitOnEnter } from '../../hooks/useSubmitOnEnter';
+import { useHasPermission } from '../../authorization/useAuthorization';
 
 const INVOICE_STATUSES = [
     { value: '__all__', label: 'All Statuses' },
@@ -64,6 +65,9 @@ const INVOICE_STATUSES = [
 ];
 
 const ComprehensiveInvoicesPage: React.FC = () => {
+    const canCreateInvoice = useHasPermission('accounting.create');
+    const canVoidInvoice = useHasPermission('accounting.void');
+    const canReadProducts = useHasPermission('inventory.read');
     const [activeTab, setActiveTab] = useState('invoices');
     const [invoices, setInvoices] = useState<ComprehensiveInvoice[]>([]);
     const [agingReport, setAgingReport] = useState<CustomerAgingReport[]>([]);
@@ -151,16 +155,25 @@ const ComprehensiveInvoicesPage: React.FC = () => {
         try {
             setLoading(true);
 
-            // Load customers
-            const customersResponse = await api.get('/customers');
-            if (customersResponse.data.success) {
-                setCustomers(customersResponse.data.data || []);
+            // Lookups are optional; invoices still load without them.
+            try {
+                const customersResponse = await api.get('/customers');
+                if (customersResponse.data.success) {
+                    setCustomers(customersResponse.data.data || []);
+                }
+            } catch (error) {
+                console.error('Error loading customers:', error);
             }
 
-            // Load products  
-            const productsResponse = await api.get('/products');
-            if (productsResponse.data.success) {
-                setProducts(productsResponse.data.data || []);
+            if (canCreateInvoice && canReadProducts) {
+                try {
+                    const productsResponse = await api.get('/products');
+                    if (productsResponse.data.success) {
+                        setProducts(productsResponse.data.data || []);
+                    }
+                } catch (error) {
+                    console.error('Error loading products:', error);
+                }
             }
 
             if (activeTab === 'invoices') {
@@ -441,10 +454,12 @@ const ComprehensiveInvoicesPage: React.FC = () => {
                     <p className="text-gray-600">Create, manage and track customer invoices and payments</p>
                 </div>
 
+                {canCreateInvoice && (
                 <Button className="flex items-center gap-2" onClick={() => setIsCreateModalOpen(true)}>
                     <Plus className="h-4 w-4" />
                     Create Invoice
                 </Button>
+                )}
             </div>
 
             {/* Filters */}
@@ -592,7 +607,7 @@ const ComprehensiveInvoicesPage: React.FC = () => {
                                                     Print
                                                 </Button>
 
-                                                {parseFloat(invoice.outstandingBalance.toString()) > 0 && invoice.status !== 'CANCELLED' && (
+                                                {canCreateInvoice && parseFloat(invoice.outstandingBalance.toString()) > 0 && invoice.status !== 'CANCELLED' && (
                                                     <Button
                                                         variant="outline"
                                                         size="sm"
@@ -604,7 +619,7 @@ const ComprehensiveInvoicesPage: React.FC = () => {
                                                     </Button>
                                                 )}
 
-                                                {invoice.status === 'DRAFT' && (
+                                                {canVoidInvoice && invoice.status === 'DRAFT' && (
                                                     <Button
                                                         variant="outline"
                                                         size="sm"

@@ -7,10 +7,12 @@ import { z } from 'zod';
 import { pool as globalPool } from '../../db/pool.js';
 import * as clearingService from './clearingService.js';
 import { authenticate } from '../../middleware/auth.js';
-import { requirePermission } from '../../rbac/middleware.js';
+import { requirePermission, requireAnyPermission } from '../../rbac/middleware.js';
+import { ACCOUNTING_READ_PERMISSIONS } from '@shared/authorization/accessGroups.js';
 import { asyncHandler } from '../../middleware/errorHandler.js';
 
 const router = express.Router();
+const requireAccountingRead = requireAnyPermission([...ACCOUNTING_READ_PERMISSIONS]);
 
 router.use(authenticate);
 
@@ -37,7 +39,7 @@ const ClearingInputSchema = z.object({
 // ── GET /api/down-payment-clearing/screen/:customerId ───────
 // Clearing screen data — open invoices + open deposits
 
-router.get('/screen/:customerId', asyncHandler(async (req, res) => {
+router.get('/screen/:customerId', requireAccountingRead, asyncHandler(async (req, res) => {
   const pool = req.tenantPool || globalPool;
   const { customerId } = req.params;
 
@@ -74,7 +76,7 @@ router.post('/',
 // ── GET /api/down-payment-clearing ──────────────────────────
 // List all clearings (paginated)
 
-router.get('/', asyncHandler(async (req, res) => {
+router.get('/', requireAccountingRead, asyncHandler(async (req, res) => {
   const pool = req.tenantPool || globalPool;
   const page = parseInt(req.query.page as string) || 1;
   const limit = parseInt(req.query.limit as string) || 20;
@@ -97,7 +99,7 @@ router.get('/', asyncHandler(async (req, res) => {
 // ── GET /api/down-payment-clearing/invoice/:invoiceId ───────
 // Get clearings for a specific invoice
 
-router.get('/invoice/:invoiceId', asyncHandler(async (req, res) => {
+router.get('/invoice/:invoiceId', requireAccountingRead, asyncHandler(async (req, res) => {
   const pool = req.tenantPool || globalPool;
   const clearings = await clearingService.getClearingsForInvoice(pool, req.params.invoiceId);
 
@@ -110,7 +112,7 @@ router.get('/invoice/:invoiceId', asyncHandler(async (req, res) => {
 // ── GET /api/down-payment-clearing/deposit/:depositId ───────
 // Get clearings for a specific deposit
 
-router.get('/deposit/:depositId', asyncHandler(async (req, res) => {
+router.get('/deposit/:depositId', requireAccountingRead, asyncHandler(async (req, res) => {
   const pool = req.tenantPool || globalPool;
   const clearings = await clearingService.getClearingsForDeposit(pool, req.params.depositId);
 
@@ -124,7 +126,7 @@ router.get('/deposit/:depositId', asyncHandler(async (req, res) => {
 // Deposit liability report — total open deposits per customer
 
 router.get('/liability-report',
-  requirePermission('accounting.read'),
+  requireAccountingRead,
   asyncHandler(async (req, res) => {
     const pool = req.tenantPool || globalPool;
     const report = await clearingService.getDepositLiabilityReport(pool);

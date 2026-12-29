@@ -9,7 +9,7 @@ import { afterAll, describe, expect, it } from '@jest/globals';
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isAbsoluteAdminRole } from '@shared/authorization/agedSaleReturnPolicy.js';
+import { hasAdminOverride } from '@shared/authorization/agedSaleReturnPolicy.js';
 import {
   canPerformLotWriteDown,
   ERR_LOT_WRITE_DOWN_ADMIN_ONLY,
@@ -32,20 +32,20 @@ function read(rel: string): string {
 }
 
 describe('PROOF: Lot write-down / clearance markdown ADMIN-only', () => {
-  it('SSOT: only absolute ADMIN / SUPER_ADMIN may perform write-down', () => {
+  it('SSOT: only the admin.update tick may perform write-down', () => {
     gate('ERR_CODE', ERR_LOT_WRITE_DOWN_ADMIN_ONLY === 'ERR_LOT_WRITE_DOWN_ADMIN_ONLY', ERR_LOT_WRITE_DOWN_ADMIN_ONLY);
-    gate('MSG', lotWriteDownAdminDeniedMessage().includes('ADMIN'), lotWriteDownAdminDeniedMessage());
-    gate('ADMIN_OK', canPerformLotWriteDown('ADMIN') && canPerformLotWriteDown('admin'), 'ADMIN');
-    gate('SUPER_ADMIN_OK', canPerformLotWriteDown('SUPER_ADMIN'), 'SUPER_ADMIN');
+    gate('MSG', lotWriteDownAdminDeniedMessage().includes('admin.update'), lotWriteDownAdminDeniedMessage());
+    gate('ADMIN_OK', canPerformLotWriteDown(['admin.update']) && canPerformLotWriteDown(new Set(['admin.update'])), 'admin.update');
+    gate('LEGACY_NAME_DENY', !canPerformLotWriteDown('ADMIN') && !canPerformLotWriteDown('SUPER_ADMIN'), 'legacy role names denied');
     gate(
       'MANAGER_DENY',
-      !canPerformLotWriteDown('MANAGER') && !isAbsoluteAdminRole('MANAGER'),
-      'MANAGER denied',
+      !canPerformLotWriteDown(['inventory.adjust', 'inventory.approve']) && !hasAdminOverride(['inventory.adjust']),
+      'inventory.adjust denied',
     );
     gate(
       'CASHIER_DENY',
-      !canPerformLotWriteDown('CASHIER') && !canPerformLotWriteDown('STAFF'),
-      'CASHIER/STAFF denied',
+      !canPerformLotWriteDown(['pos.create']) && !canPerformLotWriteDown([]),
+      'cashier/empty denied',
     );
     gate('NULL_DENY', !canPerformLotWriteDown(null) && !canPerformLotWriteDown(undefined), 'null/undefined denied');
   });
@@ -70,14 +70,14 @@ describe('PROOF: Lot write-down / clearance markdown ADMIN-only', () => {
       routes.includes('requireLotWriteDownAdmin') &&
         routes.includes('canPerformLotWriteDown') &&
         routes.includes('ERR_LOT_WRITE_DOWN_ADMIN_ONLY') &&
-        routes.includes('SELECT role FROM users'),
-      'HTTP middleware checks users.role + ADMIN SSOT',
+        routes.includes('loadUserPermissionKeys(pool, req.user.id)'),
+      'HTTP middleware checks RBAC permissions + SSOT',
     );
     gate(
       'SERVICE_DB_ROLE',
-      /SELECT role FROM users[\s\S]{0,200}canPerformLotWriteDown/.test(svc) &&
+      /loadUserPermissionKeys\(client, input\.userId\)[\s\S]{0,200}canPerformLotWriteDown/.test(svc) &&
         svc.includes('ERR_LOT_WRITE_DOWN_ADMIN_ONLY'),
-      'posting transaction re-checks DB role (JWT alone insufficient)',
+      'posting transaction re-checks RBAC permissions',
     );
     gate(
       'UI_ADMIN_GATE',
@@ -89,13 +89,13 @@ describe('PROOF: Lot write-down / clearance markdown ADMIN-only', () => {
     );
     gate(
       'SSOT_DOCUMENTED',
-      ssot.includes('ADMIN-only') && ssot.includes('inventory.adjust'),
+      ssot.includes('admin.update') && ssot.includes('inventory.adjust'),
       'SSOT documents no adjust bypass',
     );
     gate(
       'LIVE_USES_ADMIN_USER',
-      live.includes("IN ('ADMIN', 'SUPER_ADMIN')") || live.includes("IN ('ADMIN','SUPER_ADMIN')"),
-      'live proof posts only as ADMIN/SUPER_ADMIN',
+      live.includes("'admin.update'"),
+      'live proof posts as a holder of admin.update',
     );
     gate(
       'LIVE_HTTP_CASHIER_403',

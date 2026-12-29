@@ -4,7 +4,6 @@ import { useMultistoreEnabled } from '../../hooks/useMultistore';
 import { useRequisitionEngineEnabled } from '../../hooks/useRequisitionEngineEnabled';
 import { useInternalIssueEngineEnabled } from '../../hooks/useInternalIssueEngineEnabled';
 import { useRestaurantModeForRouting } from '../../hooks/useRestaurantEnabled';
-import { useCanAccess } from '../auth/ProtectedRoute';
 import {
   STORE_NETWORK_NAV,
   isStoreNetworkNavActive,
@@ -28,13 +27,7 @@ export function StoreNetworkLayout({ children }: StoreNetworkLayoutProps) {
   const { data: requisitionEngineEnabled = false } = useRequisitionEngineEnabled();
   const { data: internalIssueEngineEnabled = false } = useInternalIssueEngineEnabled();
   const { restaurantEnabled } = useRestaurantModeForRouting();
-  const { user, permissions } = useAuth();
-  const canAccessTransferApprovals = useCanAccess(undefined, [
-    'inventory.transfer.approve',
-    'inventory.transfer.dispatch',
-    'inventory.transfer.receive',
-    'inventory.approve',
-  ]);
+  const { permissions } = useAuth();
 
   const subNavTabs = useMemo(
     () =>
@@ -46,12 +39,9 @@ export function StoreNetworkLayout({ children }: StoreNetworkLayoutProps) {
           internalIssueEngineEnabled,
         }),
         permissions,
-        user?.role,
-      ).filter((tab) => tab.id !== 'transfer-approvals' || canAccessTransferApprovals),
+      ),
     [
       permissions,
-      user?.role,
-      canAccessTransferApprovals,
       isMultistoreEnabled,
       restaurantEnabled,
       requisitionEngineEnabled,

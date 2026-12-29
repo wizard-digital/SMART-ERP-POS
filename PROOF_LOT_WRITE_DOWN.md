@@ -1,7 +1,7 @@
 # PROOF: Near-expiry lot write-down (NRV)
 
 **Result:** PASS
-**As of:** 2026-09-12T07:37:51.990Z
+**As of:** 2026-12-29T18:48:47.135Z
 
 ## Claims
 - Still-sellable lots expiring within 60 days may be written down; original cost is preserved.
@@ -55,7 +55,7 @@
 - PASS `UI_PATCH_AFTER_POST` — after POST: patch carrying vs original in open report + surface API errors
 - PASS `FEFO_COERCE_DECIMAL` — FEFO preview coerces numeric qty to Decimal (no lessThanOrEqualTo crash)
 - PASS `ROUTE_NOT_INVENTORY_ADJUST` — HTTP route is ADMIN-only — inventory.adjust cannot authorize write-down
-- PASS `SERVICE_DB_ROLE_GATE` — service re-checks users.role inside the posting transaction
+- PASS `SERVICE_DB_ROLE_GATE` — service re-checks RBAC permissions inside the posting transaction
 - PASS `SSOT_ADMIN_HELPERS` — shared SSOT exports ADMIN-only helpers
 
 ## Executed / live (not source greps)

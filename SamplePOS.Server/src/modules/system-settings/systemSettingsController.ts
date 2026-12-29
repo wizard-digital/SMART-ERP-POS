@@ -4,6 +4,7 @@ import { pool as globalPool } from '../../db/pool.js';
 import { asyncHandler } from '../../middleware/errorHandler.js';
 import { TENANT_CAPABILITY_CATALOG } from '../../../../shared/capabilities/tenantCapabilityCatalog.js';
 import { planHasSetting } from '../platform/planFeatureService.js';
+import { INVENTORY_POLICY_SETTING_KEYS, OPERATIONAL_SETTING_KEYS, pickSettings } from '../../../../shared/types/systemSettings.js';
 
 /** Capability settings that may only turn ON when the plan includes setting.<id>. */
 function assertPlanAllowsCapabilityEnables(
@@ -33,6 +34,23 @@ export const systemSettingsController = {
         const pool = req.tenantPool || globalPool;
         const settings = await systemSettingsService.getSettings(pool);
         res.json({ success: true, data: settings });
+    }),
+
+    /**
+     * GET /api/system-settings/operational
+     * Tenant modes every signed-in user needs to render their screens.
+     */
+    getOperationalSettings: asyncHandler(async (req, res) => {
+        const settings = await systemSettingsService.getSettings(req.tenantPool || globalPool);
+        res.json({ success: true, data: pickSettings(settings, OPERATIONAL_SETTING_KEYS) });
+    }),
+
+    /**
+     * GET /api/system-settings/inventory-policy
+     */
+    getInventoryPolicySettings: asyncHandler(async (req, res) => {
+        const settings = await systemSettingsService.getSettings(req.tenantPool || globalPool);
+        res.json({ success: true, data: pickSettings(settings, INVENTORY_POLICY_SETTING_KEYS) });
     }),
 
     /**

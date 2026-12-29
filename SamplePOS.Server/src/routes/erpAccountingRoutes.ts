@@ -31,7 +31,8 @@ import logger from '../utils/logger.js';
 import { Money } from '../utils/money.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import { authenticate } from '../middleware/auth.js';
-import { requirePermission } from '../rbac/middleware.js';
+import { requireAnyPermission, requirePermission } from '../rbac/middleware.js';
+import { ACCOUNTING_PERIOD_READ_PERMISSIONS } from '@shared/authorization/accessGroups.js';
 import { pool as globalPool } from '../db/pool.js';
 import { getBusinessDate, formatDateBusiness } from '../utils/dateRange.js';
 import {
@@ -303,7 +304,7 @@ router.get(
  */
 router.get(
   '/periods',
-  requirePermission('accounting.read'),
+  requireAnyPermission([...ACCOUNTING_PERIOD_READ_PERMISSIONS]),
   asyncHandler(async (req, res) => {
     const { year } = req.query;
     const { periodService } = withServices(req);
@@ -323,7 +324,7 @@ router.get(
  */
 router.get(
   '/periods/check-open',
-  requirePermission('accounting.read'),
+  requireAnyPermission([...ACCOUNTING_PERIOD_READ_PERMISSIONS]),
   asyncHandler(async (req, res) => {
     const { date } = req.query;
 
@@ -480,7 +481,7 @@ router.post(
  */
 router.get(
   '/periods/:year/:month/history',
-  requirePermission('accounting.read'),
+  requireAnyPermission([...ACCOUNTING_PERIOD_READ_PERMISSIONS]),
   asyncHandler(async (req, res) => {
     const year = parseInt(req.params.year, 10);
     const month = parseInt(req.params.month, 10);

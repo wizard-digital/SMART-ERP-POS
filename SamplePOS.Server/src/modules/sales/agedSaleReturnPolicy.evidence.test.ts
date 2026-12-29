@@ -12,7 +12,7 @@ import {
   ERR_REFUND_AGED_ADMIN_ONLY,
   calendarDaysBetween,
   canProcessAgedSaleReturn,
-  isAbsoluteAdminRole,
+  hasAdminOverride,
   isAgedSaleReturn,
 } from '@shared/authorization/agedSaleReturnPolicy.js';
 
@@ -41,18 +41,17 @@ describe('PROOF: Aged sale return ADMIN-only policy', () => {
       isAgedSaleReturn('2026-06-22', '2026-07-22') === false,
       'exactly 30 days still allowed for non-admin',
     );
-    gate('ADMIN_OK', isAbsoluteAdminRole('ADMIN') && isAbsoluteAdminRole('admin'), 'ADMIN');
-    gate('SUPER_ADMIN_OK', isAbsoluteAdminRole('SUPER_ADMIN'), 'SUPER_ADMIN');
+    gate('ADMIN_OK', hasAdminOverride(['admin.update']) && hasAdminOverride(new Set(['admin.update'])), 'admin.update');
     gate(
       'MANAGER_NOT_ADMIN',
-      !isAbsoluteAdminRole('MANAGER') && !isAbsoluteAdminRole('CASHIER'),
-      'MANAGER/CASHIER are not absolute admin',
+      !hasAdminOverride('ADMIN') && !hasAdminOverride(['sales.refund', 'sales.approve']),
+      'legacy role names and sales ticks are not an override',
     );
 
     const cashierAged = canProcessAgedSaleReturn({
       saleDate: '2026-06-22',
       asOfDate: '2026-09-04',
-      actorRole: 'CASHIER',
+      actorPermissions: ['sales.refund', 'pos.create'],
     });
     gate(
       'CASHIER_AGED_DENY',
@@ -63,19 +62,19 @@ describe('PROOF: Aged sale return ADMIN-only policy', () => {
     const adminAged = canProcessAgedSaleReturn({
       saleDate: '2026-06-22',
       asOfDate: '2026-09-04',
-      actorRole: 'ADMIN',
+      actorPermissions: ['sales.refund', 'admin.update'],
     });
     gate('ADMIN_AGED_ALLOW', adminAged.allowed === true, 'ADMIN may return aged sales');
 
     const fresh = canProcessAgedSaleReturn({
       saleDate: '2026-09-01',
       asOfDate: '2026-09-04',
-      actorRole: 'CASHIER',
+      actorPermissions: ['sales.refund', 'pos.create'],
     });
     gate('CASHIER_FRESH_ALLOW', fresh.allowed === true && fresh.requiresAdmin === false, 'fresh sale');
   });
 
-  it('server refundSale enforces ERR_REFUND_AGED_ADMIN_ONLY via users.role lookup', () => {
+  it('server refundSale enforces ERR_REFUND_AGED_ADMIN_ONLY via RBAC lookup', () => {
     const svc = readFileSync(
       path.join(serverRoot, 'src/modules/sales/salesService.ts'),
       'utf8',
@@ -85,8 +84,8 @@ describe('PROOF: Aged sale return ADMIN-only policy', () => {
       'SERVICE_USES_POLICY',
       refundFn.includes('canProcessAgedSaleReturn') &&
         refundFn.includes(ERR_REFUND_AGED_ADMIN_ONLY) &&
-        refundFn.includes('SELECT role FROM users'),
-      'refundSale looks up users.role and applies aged policy',
+        refundFn.includes('loadUserPermissionKeys(client, refundedById)'),
+      'refundSale loads RBAC permissions and applies aged policy',
     );
     gate(
       'EXCHANGE_USES_REFUND_SALE',
@@ -125,7 +124,7 @@ afterAll(() => {
     gates,
     policy: {
       limitDays: AGED_SALE_RETURN_DAYS,
-      adminRoles: ['ADMIN', 'SUPER_ADMIN'],
+      requiredPermission: 'admin.update',
       errorCode: ERR_REFUND_AGED_ADMIN_ONLY,
       enforcement: ['salesService.refundSale', 'SalesPage Return/Exchange buttons'],
     },

@@ -2,9 +2,12 @@
  * Quarantine aging workqueue — ADR-004 Phase 2B/2C + LQ13 soft quarantine + P2 automation
  * Hard (multistore stores) or soft (single-store lot status). Dispose = P&L recognition.
  */
+import { Can } from '../../authorization/Can';
+import { useHasAnyPermission } from '../../authorization/useAuthorization';
+import { INVENTORY_POLICY_READ_PERMISSIONS } from '@shared/authorization/accessGroups';
 import { useMemo, useState, useEffect } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
+import { PermittedLink as Link } from '../../authorization/PermittedLink';
 import toast from 'react-hot-toast';
 import { api } from '../../utils/api';
 import { api as axiosApi, ApiResponse } from '../../services/api';
@@ -15,7 +18,7 @@ import {
   useExpiryAutomationPreview,
   useRunExpiryAutomation,
 } from '../../hooks/useStockCounts';
-import type { SystemSettings } from '../../../../shared/types/systemSettings';
+import type { InventoryPolicySettings, SystemSettings } from '../../../../shared/types/systemSettings';
 
 type StoreFilter = '' | 'DAMAGE' | 'EXPIRED' | 'RETURN';
 
@@ -74,6 +77,7 @@ function defaultReason(storeType: string): 'DAMAGE' | 'EXPIRY' | 'WRITE_OFF' {
 }
 
 export default function QuarantineWorkqueuePage() {
+  const canReadSettings = useHasAnyPermission([...INVENTORY_POLICY_READ_PERMISSIONS]);
   const queryClient = useQueryClient();
   const [storeType, setStoreType] = useState<StoreFilter>('');
   const [minAgeDays, setMinAgeDays] = useState(0);
@@ -105,9 +109,10 @@ export default function QuarantineWorkqueuePage() {
   });
 
   const settingsQuery = useQuery({
-    queryKey: ['systemSettings'],
+    enabled: canReadSettings,
+    queryKey: ['systemSettings', 'inventory-policy'],
     queryFn: async () => {
-      const response = await axiosApi.get<ApiResponse<SystemSettings>>('/system-settings');
+      const response = await axiosApi.get<ApiResponse<InventoryPolicySettings>>('/system-settings/inventory-policy');
       if (!response.data.success) throw new Error(response.data.error);
       return response.data.data!;
     },
@@ -453,7 +458,7 @@ export default function QuarantineWorkqueuePage() {
                       <td className="px-3 py-2 text-right">{c.quantity.toFixed(2)}</td>
                       <td className="px-3 py-2 text-right">{fmtMoney(c.inventoryValue)}</td>
                       <td className="px-3 py-2 text-right">
-                        <Button
+                        <Can permission="inventory.adjust"><Button
                           type="button"
                           size="sm"
                           variant="outline"
@@ -464,7 +469,7 @@ export default function QuarantineWorkqueuePage() {
                           }}
                         >
                           {busyKey === key ? '…' : 'Soft quarantine'}
-                        </Button>
+                        </Button></Can>
                       </td>
                     </tr>
                   );
@@ -539,7 +544,7 @@ export default function QuarantineWorkqueuePage() {
                     <td className="px-3 py-2 text-right">{fmtMoney(line.inventoryValue)}</td>
                     <td className="px-3 py-2 text-right">{line.ageDays}</td>
                     <td className="px-3 py-2 text-right">
-                      <Button
+                      <Can permission="inventory.adjust"><Button
                         type="button"
                         size="sm"
                         variant="outline"
@@ -561,7 +566,7 @@ export default function QuarantineWorkqueuePage() {
                         }}
                       >
                         {busyKey === key ? '…' : 'Dispose'}
-                      </Button>
+                      </Button></Can>
                     </td>
                   </tr>
                 );

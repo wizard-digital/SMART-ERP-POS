@@ -5,9 +5,9 @@ import {
 } from '@shared/authorization/documentPolicy.js';
 
 describe('documentPolicy', () => {
-  it('maps invoice PDFs to sales/customer read permissions', () => {
+  it('maps invoice PDFs to invoice/customer read permissions', () => {
     expect(permissionsForDocumentType('INVOICE')).toEqual(
-      expect.arrayContaining(['sales.read', 'customers.read'])
+      expect.arrayContaining(['invoices.read', 'customers.read'])
     );
   });
 
@@ -37,7 +37,7 @@ describe('documentPolicy', () => {
     expect(permissionsForEntityFlow('SALE')).toContain('sales.read');
   });
 
-  it('falls back to reports.read for unknown types', () => {
-    expect(permissionsForDocumentType('UNKNOWN_DOC')).toContain('reports.read');
+  it('falls back to reports.financial_view for unknown types', () => {
+    expect(permissionsForDocumentType('UNKNOWN_DOC')).toContain('reports.financial_view');
   });
 });

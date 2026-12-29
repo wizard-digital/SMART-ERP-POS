@@ -4,6 +4,7 @@
 
 import { readFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
+import { LIQUIDITY_WRITE_PERMISSIONS } from '@shared/authorization/accessGroups.js';
 import { fileURLToPath } from 'node:url';
 import {
   TREASURY_TOUCHPOINT_REGISTRY,
@@ -78,9 +79,10 @@ describe('Treasury governance proof (Gate E)', () => {
     const routes = readRepo('SamplePOS.Server/src/modules/treasury/treasuryRoutes.ts');
     expect(routes).toMatch(/requireLiquidityWrite/);
     expect(routes).toMatch(/requireLiquidityRead/);
-    expect(routes).toMatch(/banking\.create/);
+    expect(routes).toContain('requireLiquidityWrite = requireAnyPermission([...LIQUIDITY_WRITE_PERMISSIONS])');
+    expect(LIQUIDITY_WRITE_PERMISSIONS).toContain('banking.create');
     expect(routes).toMatch(/banking\.read/);
-    expect(routes).toMatch(/accounting\.manage/);
+    expect(LIQUIDITY_WRITE_PERMISSIONS).toContain('accounting.manage');
     const writeCount = (routes.match(/requireLiquidityWrite/g) ?? []).length;
     expect(writeCount).toBeGreaterThanOrEqual(5);
   });

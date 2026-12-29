@@ -60,6 +60,6 @@ router.get('/validate-integrity', adminController.validateIntegrity);
  */
 
 // POST /api/admin/export-master-data - Export master data to JSON
-router.post('/export-master-data', adminController.exportMasterData);
+router.post('/export-master-data', requirePermission('admin.create'), adminController.exportMasterData);
 
 export const adminRoutes = router;

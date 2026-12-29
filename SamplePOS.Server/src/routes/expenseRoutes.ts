@@ -2,11 +2,14 @@ import { Router } from 'express';
 import { authenticate } from '../middleware/auth.js';
 import { requirePermission, requireAnyPermission } from '../rbac/middleware.js';
 import * as expenseController from '../controllers/expenseController.js';
+import { EXPENSE_CATEGORY_LOOKUP_PERMISSIONS } from '@shared/authorization/accessGroups.js';
 
 const router = Router();
 
 // Apply authentication to all expense routes
 router.use(authenticate);
+
+const requireExpenseReport = requireAnyPermission(['expenses.read', 'reports.financial_view']);
 
 /**
  * @route GET /api/expenses/summary
@@ -18,25 +21,25 @@ router.get('/summary', requirePermission('expenses.read'), expenseController.get
  * @route GET /api/expenses/reports/by-category
  * @desc Get expense report grouped by category
  */
-router.get('/reports/by-category', requirePermission('expenses.read'), expenseController.getExpensesByCategory);
+router.get('/reports/by-category', requireExpenseReport, expenseController.getExpensesByCategory);
 
 /**
  * @route GET /api/expenses/reports/by-vendor
  * @desc Get expense report grouped by vendor
  */
-router.get('/reports/by-vendor', requirePermission('expenses.read'), expenseController.getExpensesByVendor);
+router.get('/reports/by-vendor', requireExpenseReport, expenseController.getExpensesByVendor);
 
 /**
  * @route GET /api/expenses/reports/trends
  * @desc Get expense trends over time
  */
-router.get('/reports/trends', requirePermission('expenses.read'), expenseController.getExpenseTrends);
+router.get('/reports/trends', requireExpenseReport, expenseController.getExpenseTrends);
 
 /**
  * @route GET /api/expenses/reports/by-payment-method
  * @desc Get expense report grouped by payment method
  */
-router.get('/reports/by-payment-method', requirePermission('expenses.read'), expenseController.getExpensesByPaymentMethod);
+router.get('/reports/by-payment-method', requireExpenseReport, expenseController.getExpensesByPaymentMethod);
 
 /**
  * @route GET /api/expenses/reports/export
@@ -48,13 +51,13 @@ router.get('/reports/export', requirePermission('expenses.export'), expenseContr
  * @route GET /api/expenses/reports/detailed-list
  * @desc Enterprise detailed expense list with approval, GL account, payment tracking
  */
-router.get('/reports/detailed-list', requirePermission('expenses.read'), expenseController.getExpenseDetailedList);
+router.get('/reports/detailed-list', requireExpenseReport, expenseController.getExpenseDetailedList);
 
 /**
  * @route GET /api/expenses/reports/approval-pipeline
  * @desc Enterprise approval pipeline — expenses by approval stage with workflow metrics
  */
-router.get('/reports/approval-pipeline', requirePermission('expenses.read'), expenseController.getExpenseApprovalPipeline);
+router.get('/reports/approval-pipeline', requireExpenseReport, expenseController.getExpenseApprovalPipeline);
 
 /**
  * @route GET /api/expenses
@@ -66,7 +69,7 @@ router.get('/', requirePermission('expenses.read'), expenseController.getExpense
  * @route GET /api/expenses/categories
  * @desc Get all expense categories
  */
-router.get('/categories', requirePermission('expenses.read'), expenseController.getExpenseCategories);
+router.get('/categories', requireAnyPermission([...EXPENSE_CATEGORY_LOOKUP_PERMISSIONS]), expenseController.getExpenseCategories);
 
 /**
  * @route GET /api/expenses/payment-accounts

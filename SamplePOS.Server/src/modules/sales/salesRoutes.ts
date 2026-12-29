@@ -13,6 +13,7 @@ import {
   shouldRestrictSalesToOwnUser,
   canProcessRefundType,
   sanitizeSaleFinancialFields,
+  SALES_ACCESS_PERMISSIONS,
 } from '@shared/authorization/salesPolicy.js';
 
 export { shouldRestrictSalesToOwnUser, canProcessRefundType, sanitizeSaleFinancialFields };
@@ -476,7 +477,7 @@ export const salesController = {
 
     res.json({
       success: true,
-      data: result,
+      data: (result as Record<string, unknown>[]).map((row) => sanitizeSaleFinancialFields(row, permissionKeys)),
       message: `Retrieved sales summary for ${result.length} product(s)`,
     });
   },
@@ -519,7 +520,7 @@ export const salesController = {
 
     res.json({
       success: true,
-      data: result,
+      data: (result as Record<string, unknown>[]).map((row) => sanitizeSaleFinancialFields(row, permissionKeys)),
     });
   },
 
@@ -540,7 +541,7 @@ export const salesController = {
 
     res.json({
       success: true,
-      data: result,
+      data: (result as Record<string, unknown>[]).map((row) => sanitizeSaleFinancialFields(row, permissionKeys)),
     });
   },
 
@@ -768,6 +769,15 @@ export const salesController = {
     const pool = req.tenantPool || globalPool;
     const { id } = UuidParamSchema.parse(req.params);
 
+    const permissionKeys = await getEffectivePermissionKeys(req);
+    if (shouldRestrictSalesToOwnUser(permissionKeys)) {
+      const { sale } = await salesService.getSaleById(pool, id);
+      if (sale.soldBy !== req.user?.id) {
+        res.status(403).json({ success: false, error: 'Forbidden' });
+        return;
+      }
+    }
+
     const { salesRepository } = await import('./salesRepository.js');
     const refunds = await salesRepository.getRefundsBySaleId(pool, id);
 
@@ -814,15 +824,16 @@ salesRoutes.post(
   asyncHandler(salesController.createSale)
 );
 
-// List and view sales - all authenticated users
-salesRoutes.get('/', authenticate, asyncHandler(salesController.listSales));
-salesRoutes.get('/summary', authenticate, asyncHandler(salesController.getSalesSummary));
+// List and view sales — own sales only unless sales.read is held
+const requireSalesAccess = requireAnyPermission([...SALES_ACCESS_PERMISSIONS]);
+salesRoutes.get('/', authenticate, requireSalesAccess, asyncHandler(salesController.listSales));
+salesRoutes.get('/summary', authenticate, requireSalesAccess, asyncHandler(salesController.getSalesSummary));
 
 // Daily summary rollup admin endpoints (SAP GLT0-equivalent)
 salesRoutes.get(
   '/summary/reconcile',
   authenticate,
-  requirePermission('reports.read'),
+  requirePermission('reports.financial_view'),
   asyncHandler(salesController.reconcileSummary)
 );
 salesRoutes.post(
@@ -950,27 +961,31 @@ salesRoutes.post(
   asyncHandler(salesController.settleExchangeResidual)
 );
 
-salesRoutes.get('/:id', authenticate, asyncHandler(salesController.getSaleById));
+salesRoutes.get('/:id', authenticate, requireSalesAccess, asyncHandler(salesController.getSaleById));
 
-// Sales reports - all authenticated users
+// Sales reports
 salesRoutes.get(
   '/reports/product-summary',
   authenticate,
+  requireSalesAccess,
   asyncHandler(salesController.getProductSalesSummary)
 );
 salesRoutes.get(
   '/reports/top-selling',
   authenticate,
+  requireSalesAccess,
   asyncHandler(salesController.getTopSellingProducts)
 );
 salesRoutes.get(
   '/reports/summary-by-date',
   authenticate,
+  requireSalesAccess,
   asyncHandler(salesController.getSalesSummaryByDate)
 );
 salesRoutes.get(
   '/reports/by-cashier',
   authenticate,
+  requireSalesAccess,
   asyncHandler(salesController.getSalesByCashier)
 );
 
@@ -998,10 +1013,11 @@ salesRoutes.post(
   asyncHandler(salesController.completeProductExchange)
 );
 
-// Get refunds for a sale - all authenticated users
+// Get refunds for a sale
 salesRoutes.get(
   '/:id/refunds',
   authenticate,
+  requireSalesAccess,
   asyncHandler(salesController.getRefundsBySaleId)
 );
 

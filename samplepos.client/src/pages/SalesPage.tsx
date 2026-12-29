@@ -3,7 +3,8 @@ import { useSearchParams } from 'react-router-dom';
 import Layout from '../components/Layout';
 import { useSales, useSalesSummary, useSalesSummaryByDate, useSalesByCashier } from '../hooks/useApi';
 import { useAuth } from '../hooks/useAuth';
-import { shouldRestrictSalesToOwnUser, shouldLockSalesToBusinessDay } from '@shared/authorization/salesPolicy';
+import { shouldRestrictSalesToOwnUser,
+  canViewSaleFinancials, shouldLockSalesToBusinessDay } from '@shared/authorization/salesPolicy';
 import {
   documentReductionLabel,
   presentPersistedSaleDiscounts,
@@ -424,6 +425,11 @@ function getDateRange(filterType: DateFilterType): { start: string; end: string 
 // Statuses that should not count in revenue/profit totals
 const VOID_STATUSES = ['VOID', 'REFUNDED', 'VOIDED_BY_RETURN'];
 
+function useShowSaleFinancials(): boolean {
+  const { permissions } = useAuth();
+  return canViewSaleFinancials(permissions);
+}
+
 export default function SalesPage() {
   const { user, permissions } = useAuth();
   const isScopedSalesUser = useMemo(
@@ -473,6 +479,8 @@ export default function SalesPage() {
   useEffect(() => {
     setCurrentPage(1);
   }, [paymentMethodFilter, statusFilter, debouncedSearch, startDate, endDate]);
+
+  const showFinancials = canViewSaleFinancials(permissions);
 
   const recentWindowKey = recentWindow ? `${recentWindow.start}|${recentWindow.end}` : '';
   useEffect(() => {
@@ -778,8 +786,13 @@ export default function SalesPage() {
   // Fetch orders and group by creator (for "Ordered By" tab)
   const [orderGroups, setOrderGroups] = useState<OrderGroup[]>([]);
   const [ordersLoading, setOrdersLoading] = useState(false);
+  const canReadOrders = useCanAccess([], ['orders.read', 'orders.pay', 'orders.create']);
 
   useEffect(() => {
+    if (!canReadOrders) {
+      setOrderGroups([]);
+      return;
+    }
     let cancelled = false;
     setOrdersLoading(true);
     api.orders.list({ page: 1, limit: 1000, startDate, endDate })
@@ -814,7 +827,7 @@ export default function SalesPage() {
       .catch(() => { if (!cancelled) setOrderGroups([]); })
       .finally(() => { if (!cancelled) setOrdersLoading(false); });
     return () => { cancelled = true; };
-  }, [startDate, endDate]);
+  }, [startDate, endDate, canReadOrders]);
 
   const tabs = [
     { id: 'overview' as TabType, label: 'Overview', icon: '📊', adminOnly: true },
@@ -829,7 +842,7 @@ export default function SalesPage() {
     { id: 'ordered-by' as TabType, label: 'Ordered By', icon: '📋', adminOnly: true },
     { id: 'invoices' as TabType, label: 'Credit Sales', icon: '📄', adminOnly: false },
     { id: 'payments' as TabType, label: 'Partial Payments', icon: '💰', adminOnly: false },
-  ].filter((tab) => !isScopedSalesUser || !tab.adminOnly);
+  ].filter((tab) => (!isScopedSalesUser || !tab.adminOnly) && (tab.id !== 'ordered-by' || canReadOrders));
 
   return (
     <Layout>
@@ -1019,11 +1032,11 @@ export default function SalesPage() {
               <div className={KPI_ACCENT_VALUE_CLASS}>{formatCurrency(kpis.totalSales)}</div>
               <div className={KPI_ACCENT_SUB_CLASS}>{kpis.salesCount} transactions</div>
             </div>
-            <div className={kpiAccentCardClass('green')}>
+            {showFinancials && (<><div className={kpiAccentCardClass('green')}>
               <div className={KPI_ACCENT_LABEL_CLASS}>Total Profit</div>
               <div className={KPI_ACCENT_VALUE_CLASS}>{formatCurrency(kpis.totalProfit)}</div>
               <div className={KPI_ACCENT_SUB_CLASS}>{kpis.profitMargin.toFixed(2)}% margin</div>
-            </div>
+            </div></>)}
             <div className={kpiAccentCardClass('purple')}>
               <div className={KPI_ACCENT_LABEL_CLASS}>Average Sale</div>
               <div className={KPI_ACCENT_VALUE_CLASS}>{formatCurrency(kpis.avgSale)}</div>
@@ -1138,8 +1151,8 @@ export default function SalesPage() {
                                 <th className="pb-2">Date</th>
                                 <th className="pb-2 text-right">Sales</th>
                                 <th className="pb-2 text-right">Amount</th>
-                                <th className="pb-2 text-right">Profit</th>
-                                <th className="pb-2 text-right">Margin</th>
+                                {showFinancials && (<><th className="pb-2 text-right">Profit</th>
+                                <th className="pb-2 text-right">Margin</th></>)}
                               </tr>
                             </thead>
                             <tbody className="text-sm">
@@ -1150,7 +1163,7 @@ export default function SalesPage() {
                                   <td className="py-2 text-right font-medium">
                                     {formatCurrency(day.totalAmount)}
                                   </td>
-                                  <td className="py-2 text-right text-green-600">
+                                  {showFinancials && (<><td className="py-2 text-right text-green-600">
                                     {formatCurrency(day.totalProfit)}
                                   </td>
                                   <td className="py-2 text-right">
@@ -1161,7 +1174,7 @@ export default function SalesPage() {
                                         .toFixed(1)
                                       : '0.0'}
                                     %
-                                  </td>
+                                  </td></>)}
                                 </tr>
                               ))}
                             </tbody>
@@ -1317,6 +1330,7 @@ function SalesTable({
   onColumnSort,
   onToggleSortOrder,
 }: SalesTableProps) {
+  const showFinancials = useShowSaleFinancials();
   const hasDiscounts = sales.some((s) => s.discountAmount > 0);
 
   const mobileSortOptions = [
@@ -1324,7 +1338,7 @@ function SalesTable({
     { value: 'date', label: 'Sort by Date' },
     { value: 'customer', label: 'Sort by Customer' },
     { value: 'amount', label: 'Sort by Amount' },
-    { value: 'profit', label: 'Sort by Profit' },
+    ...(showFinancials ? [{ value: 'profit', label: 'Sort by Profit' }] : []),
     { value: 'payment', label: 'Sort by Payment' },
     { value: 'status', label: 'Sort by Status' },
   ];
@@ -1365,7 +1379,7 @@ function SalesTable({
               <div className="text-sm text-gray-700">{sale.customerName || 'Walk-in'}</div>
               <div className="text-right">
                 <div className="text-base font-bold text-gray-900">{formatCurrency(sale.totalAmount)}</div>
-                <div className="text-xs text-green-600">Profit: {formatCurrency(sale.profit || 0)}</div>
+                {showFinancials && (<><div className="text-xs text-green-600">Profit: {formatCurrency(sale.profit || 0)}</div></>)}
               </div>
             </div>
           </div>
@@ -1386,7 +1400,7 @@ function SalesTable({
                   Discount
                 </th>
               )}
-              <SortableTableHeader label="Profit (Margin)" field="profit" activeField={sortField} direction={sortOrder} onSort={onColumnSort} align="right" />
+              {showFinancials && (<><SortableTableHeader label="Profit (Margin)" field="profit" activeField={sortField} direction={sortOrder} onSort={onColumnSort} align="right" /></>)}
               <SortableTableHeader label="Payment" field="payment" activeField={sortField} direction={sortOrder} onSort={onColumnSort} />
               <SortableTableHeader label="Status" field="status" activeField={sortField} direction={sortOrder} onSort={onColumnSort} />
               <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase">
@@ -1418,10 +1432,10 @@ function SalesTable({
                     {sale.discountAmount > 0 ? `-${formatCurrency(sale.discountAmount)}` : '-'}
                   </td>
                 )}
-                <td className="px-4 py-3 text-sm text-right font-medium text-green-600">
+                {showFinancials && (<><td className="px-4 py-3 text-sm text-right font-medium text-green-600">
                   <div>{formatCurrency(sale.profit || 0)}</div>
                   {sale.profitMargin > 0 && <div className="text-xs text-gray-500">({(sale.profitMargin * 100).toFixed(1)}%)</div>}
-                </td>
+                </td></>)}
                 <td className="px-4 py-3 text-sm">
                   <span
                     className={`px-2 py-1 text-xs font-semibold rounded-full ${sale.paymentMethod === 'CASH'
@@ -1501,6 +1515,7 @@ function SalesTable({
 
 // Customer Sales View Component
 function CustomerSalesView({ customers, onSelectSale }: CustomerSalesViewProps) {
+  const showFinancials = useShowSaleFinancials();
   const [expandedCustomer, setExpandedCustomer] = useState<string | null>(null);
   const { sortField, sortOrder, handleSort } = useColumnSort<NestedSaleSortField>('date', 'desc');
 
@@ -1556,9 +1571,9 @@ function CustomerSalesView({ customers, onSelectSale }: CustomerSalesViewProps) 
               <div className="text-xl font-bold text-gray-900">
                 {formatCurrency(customer.totalAmount.toNumber())}
               </div>
-              <div className="text-sm text-green-600">
+              {showFinancials && (<><div className="text-sm text-green-600">
                 Profit: {formatCurrency(customer.totalProfit.toNumber())}
-              </div>
+              </div></>)}
             </div>
           </button>
 
@@ -1609,6 +1624,7 @@ function CustomerSalesView({ customers, onSelectSale }: CustomerSalesViewProps) 
 
 // User Sales View Component
 function UserSalesView({ users, onSelectSale, startDate, endDate }: UserSalesViewProps) {
+  const showFinancials = useShowSaleFinancials();
   const [expandedUser, setExpandedUser] = useState<string | null>(null);
   const [expandedSales, setExpandedSales] = useState<SaleRow[]>([]);
   const [loadingSales, setLoadingSales] = useState(false);
@@ -1690,9 +1706,9 @@ function UserSalesView({ users, onSelectSale, startDate, endDate }: UserSalesVie
               <div className="text-xl font-bold text-gray-900">
                 {formatCurrency(user.totalAmount.toNumber())}
               </div>
-              <div className="text-sm text-green-600">
+              {showFinancials && (<><div className="text-sm text-green-600">
                 Profit: {formatCurrency(user.totalProfit.toNumber())}
-              </div>
+              </div></>)}
             </div>
           </button>
 
@@ -2313,7 +2329,8 @@ function PartialPaymentsView({ onSelectSale, startDate, endDate }: PartialPaymen
 
 // Sale Detail Modal Component with improved accessibility and design
 function SaleDetailModal({ sale, onClose, onSaleUpdated }: SaleDetailModalProps) {
-  const { user } = useAuth();
+  const showFinancials = useShowSaleFinancials();
+  const { permissions } = useAuth();
   const canVoidSale = useBackendPermission('sales.void');
   const canRefundSale = useBackendPermission('sales.refund');
   const canExchangeSale = useBackendPermission('sales.exchange') || canRefundSale;
@@ -2344,7 +2361,7 @@ function SaleDetailModal({ sale, onClose, onSaleUpdated }: SaleDetailModalProps)
     ? canProcessAgedSaleReturn({
         saleDate: saleDateForAge,
         asOfDate: getBusinessDate(),
-        actorRole: user?.role,
+        actorPermissions: permissions,
       })
     : { allowed: true, ageDays: 0, requiresAdmin: false };
   const agedReturnBlocked = agedReturnGate.requiresAdmin && !agedReturnGate.allowed;
@@ -2503,12 +2520,12 @@ function SaleDetailModal({ sale, onClose, onSaleUpdated }: SaleDetailModalProps)
                   {formatCurrency(sale.totalAmount || 0)}
                 </div>
               </div>
-              <div className="bg-green-50 rounded-lg p-4 border border-green-100">
+              {showFinancials && (<><div className="bg-green-50 rounded-lg p-4 border border-green-100">
                 <div className="text-sm text-green-600 font-medium">Profit</div>
                 <div className="text-xl font-bold text-green-900">
                   {formatCurrency(sale.profit || 0)}
                 </div>
-              </div>
+              </div></>)}
               <div className="bg-purple-50 rounded-lg p-4 border border-purple-100">
                 <div className="text-sm text-purple-600 font-medium">Items</div>
                 <div className="text-xl font-bold text-purple-900">{items.length}</div>

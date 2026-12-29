@@ -5,7 +5,6 @@
 import { describe, it, expect } from '@jest/globals';
 import {
     buildWorkflowCapabilities,
-    expandLegacyTransferPermissions,
     permissionForWorkflowMode,
     policyRequiresApproval,
     resolveCreateWorkflowMode,
@@ -51,13 +50,13 @@ function ctx(overrides: Partial<TransferWorkflowContext> = {}): TransferWorkflow
 }
 
 describe('transferWorkflowService', () => {
-    describe('expandLegacyTransferPermissions', () => {
-        it('grants all transfer keys when legacy approve is present', () => {
-            const expanded = expandLegacyTransferPermissions(
-                new Set([TRANSFER_PERMISSION_KEYS.LEGACY_APPROVE]),
-            );
-            expect(expanded.has(TRANSFER_PERMISSION_KEYS.DIRECT)).toBe(true);
-            expect(expanded.has(TRANSFER_PERMISSION_KEYS.RECEIVE)).toBe(true);
+    describe('explicit transfer permissions', () => {
+        it('grants no transfer capability from inventory.approve alone', () => {
+            const caps = buildWorkflowCapabilities(new Set(['inventory.approve']), ctx().policy);
+            expect([caps.canRequest, caps.canDirect, caps.canOverride, caps.canApprove, caps.canDispatch, caps.canReceive]).toEqual([
+                false, false, false, false, false, false,
+            ]);
+            expect(() => resolveCreateWorkflowMode(ctx({ permissions: new Set(['inventory.approve']) }))).toThrow();
         });
     });
 

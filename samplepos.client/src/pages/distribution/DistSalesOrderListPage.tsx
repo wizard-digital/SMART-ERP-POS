@@ -7,6 +7,7 @@ import { useState, useCallback } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import Layout from '../../components/Layout';
+import { useHasPermission } from '../../authorization/useAuthorization';
 import distributionApi, { type SalesOrder } from '../../api/distribution';
 import { formatCurrency } from '../../utils/currency';
 
@@ -21,6 +22,7 @@ const STATUS_COLORS: Record<string, string> = {
 
 export default function DistSalesOrderListPage() {
   const navigate = useNavigate();
+  const canCreate = useHasPermission('distribution.create');
   const [page, setPage] = useState(1);
   const [status, setStatus] = useState<string>('ALL');
   const limit = 25;
@@ -37,11 +39,11 @@ export default function DistSalesOrderListPage() {
   const pagination = data?.pagination ?? { page: 1, limit, total: 0, totalPages: 0 };
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
-    if (e.key === 'F5' || (e.ctrlKey && e.key === 'n')) {
+    if (canCreate && (e.key === 'F5' || (e.ctrlKey && e.key === 'n'))) {
       e.preventDefault();
       navigate('/distribution/sales-orders/new');
     }
-  }, [navigate]);
+  }, [navigate, canCreate]);
 
   return (
     <Layout>
@@ -52,6 +54,7 @@ export default function DistSalesOrderListPage() {
             <h1 className="text-2xl font-bold text-gray-900">Sales Orders</h1>
             <p className="text-sm text-gray-500 mt-1">Manage customer orders and delivery fulfillment</p>
           </div>
+          {canCreate && (
           <button
             onClick={() => navigate('/distribution/sales-orders/new')}
             className="inline-flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm font-medium"
@@ -59,6 +62,7 @@ export default function DistSalesOrderListPage() {
             <span>+ New Order</span>
             <kbd className="hidden sm:inline text-xs bg-blue-500 px-1.5 py-0.5 rounded">F5</kbd>
           </button>
+          )}
         </div>
 
         {/* Status filter tabs */}

@@ -1,6 +1,6 @@
 # PROOF — Sale tax restatement RBAC (omitted VAT permissions)
 
-**Generated:** 2026-08-14T07:38:25.738Z  
+**Generated:** 2026-12-29T18:47:43.348Z  
 **Verdict:** **PASS** (35/35 gates)  
 **Permission:** `sales.tax_restatement`
 
@@ -64,7 +64,7 @@
 | `UI_HOOK` | PASS | SalesPage uses useBackendPermission(sales.tax_restatement) |
 | `UI_BUTTON` | PASS | button gated by canRestateTax |
 | `UI_NOT_SALES_UPDATE` | PASS | button not gated on sales.update alone |
-| `CLIENT_LEGACY_MAP` | PASS | BACKEND_TO_LEGACY maps tax_restatement |
+| `CLIENT_RBAC_ONLY` | PASS | useBackendPermission reads only the RBAC permission set |
 | `SEED_REP_DENY` | PASS | seed excludes tax_restatement from Sales Rep |
 | `TENANT_REP_DENY` | PASS | tenantService excludes tax_restatement from Sales Rep |
 | `LIVE_SCRIPT` | PASS | proof-sale-tax-restatement-rbac-live.ts exists |

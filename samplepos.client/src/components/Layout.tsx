@@ -8,12 +8,13 @@ import { PasswordExpiryWarning } from './auth/PasswordExpiryWarning';
 import ServerClock from './ServerClock';
 import NotificationCenter from './notifications/NotificationCenter';
 import ErrorBoundary from './ErrorBoundary';
-import { isCashierLockdownActive, resolveCashierNavItems } from '../utils/cashierLockdown';
+import { cashierDashboardRedirect, isCashierLockdownActive, resolveCashierNavItems } from '../utils/cashierLockdown';
 import {
   isRestaurantWaiterProfile,
   WAITER_NAV_ITEMS,
 } from '../utils/restaurantWaiterLockdown';
 import { createClientAuthorization } from '../authorization/authorizationService';
+import { accountingEntryPath, navPermissions } from '../authorization/navAccess';
 import { useRestaurantEnabled } from '../hooks/useRestaurantEnabled';
 import { useSalesTargetsEnabled } from '../hooks/useSalesTargetsEnabled';
 import { shouldHideRetailPos } from '../utils/retailPosVisibility';
@@ -159,7 +160,7 @@ function LayoutChrome({ children }: LayoutProps) {
       feature: 'sales',
       requiresSalesTargets: true,
     },
-    { name: 'Invoices', path: '/invoices', icon: '🧾', color: 'text-sky-700', permissions: ['customers.read', 'sales.read'], feature: 'invoices' },
+    { name: 'Invoices', path: '/invoices', icon: '🧾', color: 'text-sky-700', permissions: navPermissions('/invoices'), feature: 'invoices' },
     { name: 'Quotations', path: '/quotations', icon: '💼', color: 'text-blue-500', permissions: ['quotations.read'], feature: 'quotations' },
     { name: 'CRM', path: '/crm', icon: '🤝', color: 'text-violet-600', permissions: ['crm.read'], feature: 'crm' },
     { name: 'HR & Payroll', path: '/hr', icon: '📇', color: 'text-pink-600', permissions: ['hr.read'], feature: 'hr' },
@@ -171,12 +172,12 @@ function LayoutChrome({ children }: LayoutProps) {
       permissions: ['purchasing.read'],
       feature: 'purchase_orders',
     },
-    { name: 'Sales Orders', path: '/distribution/sales-orders', icon: '📦', color: 'text-indigo-600', permissions: ['orders.read'], feature: 'distribution' },
+    { name: 'Sales Orders', path: '/distribution/sales-orders', icon: '📦', color: 'text-indigo-600', permissions: navPermissions('/distribution/sales-orders'), feature: 'distribution' },
     { name: 'Dispatch', path: '/delivery', icon: '🚚', color: 'text-teal-600', permissions: ['delivery.read'], feature: 'distribution' },
     { name: 'Expenses', path: '/expenses', icon: '💵', color: 'text-lime-700', permissions: ['expenses.read', 'expenses.create'], feature: 'expenses' },
-    { name: 'Pricing', path: '/pricing', icon: '🏷️', color: 'text-rose-600', permissions: ['settings.read'], feature: 'pricing' },
+    { name: 'Pricing', path: '/pricing', icon: '🏷️', color: 'text-rose-600', permissions: navPermissions('/pricing'), feature: 'pricing' },
     { name: 'Accounting', path: '/accounting', icon: '🧾', color: 'text-orange-600', permissions: ['accounting.read'], feature: 'accounting' },
-    { name: 'Reports', path: '/reports', icon: '📈', color: 'text-cyan-600', permissions: ['reports.read', 'reports.sales_view', 'reports.financial_view'], feature: 'reports' },
+    { name: 'Reports', path: '/reports', icon: '📈', color: 'text-cyan-600', permissions: navPermissions('/reports'), feature: 'reports' },
     {
       name: 'Category Reports',
       path: '/reports/category-intelligence',
@@ -189,14 +190,14 @@ function LayoutChrome({ children }: LayoutProps) {
   ];
 
   const adminNavItems: NavItem[] = [
-    { name: 'Import', path: '/import', icon: '📥', color: 'text-violet-600', permissions: ['admin.create'] },
-    { name: 'Settings', path: '/settings', icon: '⚙️', color: 'text-gray-600', permissions: ['system.read'] },
+    { name: 'Import', path: '/import', icon: '📥', color: 'text-violet-600', permissions: navPermissions('/import') },
+    { name: 'Settings', path: '/settings', icon: '⚙️', color: 'text-gray-600', permissions: navPermissions('/settings') },
     {
       name: 'Roles',
       path: '/admin/roles',
       icon: '🔐',
       color: 'text-pink-600',
-      permissions: ['system.roles_update', 'admin.update'],
+      permissions: navPermissions('/admin/roles'),
     },
   ];
 
@@ -204,7 +205,7 @@ function LayoutChrome({ children }: LayoutProps) {
 
   const allNavItems = useMemo(() => {
     // Default Cashier grant set → minimal nav. Extra Role Management ticks → full permission nav.
-    if (isCashierLockdownActive({ role: user?.role, permissions })) {
+    if (isCashierLockdownActive({ role: user?.role, permissions, restaurantEnabled })) {
       return resolveCashierNavItems(restaurantEnabled, permissions, planFeatures).map((item) => ({
         name: item.name,
         path: item.path,
@@ -242,7 +243,12 @@ function LayoutChrome({ children }: LayoutProps) {
       }));
     }
 
-    const items = [...navItems, ...adminNavItems];
+    const accountingEntry = accountingEntryPath(permissions);
+    const items = [...navItems, ...adminNavItems].map((item) =>
+      item.path === '/accounting' && accountingEntry
+        ? { ...item, path: accountingEntry, permissions: navPermissions(accountingEntry) }
+        : item,
+    );
     const authz = createClientAuthorization(user, permissions);
     return items.filter((item) => {
       // Restaurant tenant = FOH, not retail POS.
@@ -255,7 +261,9 @@ function LayoutChrome({ children }: LayoutProps) {
         if (!planFeaturesAllowModule(planFeatures, item.feature)) return false;
       }
       if (item.reportPath && !planAllowsReportPath(item.reportPath)) return false;
-      if (!item.permissions) return true;
+      if (!item.permissions) {
+        return item.path === '/dashboard' && !cashierDashboardRedirect({ role: user?.role, permissions, restaurantEnabled });
+      }
       if (!authz) return false;
       return item.permissions.some((p) => authz.hasPermission(p));
     });
@@ -288,6 +296,9 @@ function LayoutChrome({ children }: LayoutProps) {
     }
     if (path === '/settings') {
       return location.pathname === '/settings';
+    }
+    if (path.startsWith('/accounting')) {
+      return location.pathname.startsWith('/accounting');
     }
     if (path === '/restaurant') {
       return location.pathname === '/restaurant';

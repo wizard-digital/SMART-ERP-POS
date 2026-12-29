@@ -1,3 +1,4 @@
+import { Can } from '../../authorization/Can';
 import { useState } from 'react';
 import { useUnreconciledItems, useReconciliationSuggestions, useReconcileEntries, useLockDates, useSetLockDates } from '../../hooks/useAccountingModules';
 import { DatePicker } from '../../components/ui/date-picker';
@@ -146,14 +147,14 @@ export default function GLReconciliationPage() {
               <span className="text-sm text-blue-800">
                 {selectedIds.size} entries selected • Net balance: <strong>{selectedTotal.toFixed(2)}</strong>
               </span>
-              <button
+              <Can permission="accounting.manage"><button
                 onClick={handleReconcile}
                 disabled={reconcileMutation.isPending}
                 className="flex items-center gap-1.5 px-4 py-2 bg-blue-600 text-white text-sm rounded-md hover:bg-blue-700 disabled:opacity-50"
               >
                 {reconcileMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckSquare className="h-4 w-4" />}
                 Reconcile Selected
-              </button>
+              </button></Can>
             </div>
           )}
           <div className="overflow-x-auto">
@@ -232,13 +233,13 @@ export default function GLReconciliationPage() {
                   </span>
                   <span className="ml-2 text-sm text-gray-600">{s.matchReason}</span>
                 </div>
-                <button
+                <Can permission="accounting.manage"><button
                   onClick={() => handleApplySuggestion(s)}
                   disabled={reconcileMutation.isPending}
                   className="px-3 py-1.5 bg-green-600 text-white text-sm rounded hover:bg-green-700 disabled:opacity-50"
                 >
                   Apply
-                </button>
+                </button></Can>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
                 <div>
@@ -309,14 +310,14 @@ export default function GLReconciliationPage() {
             </div>
           </div>
 
-          <button
+          <Can permission="accounting.manage"><button
             onClick={handleSaveLockDates}
             disabled={setLockDatesMutation.isPending}
             className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 disabled:opacity-50"
           >
             {setLockDatesMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Lock className="h-4 w-4" />}
             Save Lock Dates
-          </button>
+          </button></Can>
         </div>
       )}
     </div>

@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import { useCanFollowLink } from '../../authorization/useCanFollowLink';
 import type { TowerDomainStatus } from '../../lib/financialControlTower';
 import { formatCurrency } from '../../utils/currency';
 
@@ -14,15 +15,14 @@ interface Props {
 }
 
 export function ControlTowerHealthStrip({ domains }: Props) {
+    const canFollow = useCanFollowLink();
     return (
         <section className="mb-6">
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-                {domains.map((d) => (
-                    <Link
-                        key={d.domain}
-                        to={d.workspacePath}
-                        className={`rounded-xl border p-4 transition-shadow hover:shadow-md ${TONE[d.tone]}`}
-                    >
+                {domains.map((d) => {
+                    const openable = canFollow(d.workspacePath);
+                    const body = (
+                    <>
                         <p className="text-xs font-semibold uppercase tracking-wide opacity-80">
                             {d.accountCode}
                         </p>
@@ -38,11 +38,25 @@ export function ControlTowerHealthStrip({ domains }: Props) {
                                 {d.blocksClose ? ' · blocks close' : ''}
                             </p>
                         )}
-                        {d.workspaceReady && (
+                        {d.workspaceReady && openable && (
                             <p className="text-xs font-medium mt-2 underline">Open workspace →</p>
                         )}
-                    </Link>
-                ))}
+                    </>
+                    );
+                    return openable ? (
+                        <Link
+                            key={d.domain}
+                            to={d.workspacePath}
+                            className={`rounded-xl border p-4 transition-shadow hover:shadow-md ${TONE[d.tone]}`}
+                        >
+                            {body}
+                        </Link>
+                    ) : (
+                        <div key={d.domain} className={`rounded-xl border p-4 ${TONE[d.tone]}`}>
+                            {body}
+                        </div>
+                    );
+                })}
             </div>
         </section>
     );

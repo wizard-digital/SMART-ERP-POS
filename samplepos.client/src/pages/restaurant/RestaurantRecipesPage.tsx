@@ -3,6 +3,7 @@
  * AT_SALE: ingredients on payment. AT_PRODUCTION: BOM for kitchen production; sale deducts parent stock.
  */
 
+import { Can } from '../../authorization/Can';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -164,9 +165,9 @@ export default function RestaurantRecipesPage() {
       <Layout>
         <div className="p-6">
           <p className="text-stone-700">Restaurant module is disabled.</p>
-          <Link to="/settings" className="text-amber-700 underline text-sm">
+          <Can permission="system.read"><Link to="/settings" className="text-amber-700 underline text-sm">
             Enable in Settings
-          </Link>
+          </Link></Can>
         </div>
       </Layout>
     );
@@ -192,15 +193,15 @@ export default function RestaurantRecipesPage() {
             </p>
           </div>
           <div className="flex gap-3 text-sm">
-            <Link to="/kitchen" className="text-amber-900 underline">
+            <Can anyOf={['kitchen.production.read', 'kitchen.production.create', 'kitchen.production.post']}><Link to="/kitchen" className="text-amber-900 underline">
               Kitchen Production
-            </Link>
-            <Link to="/kitchen/store-issues" className="text-amber-900 underline">
+            </Link></Can>
+            <Can anyOf={['kitchen.production.read', 'kitchen.production.create', 'kitchen.production.post', 'kitchen.production.reverse', 'inventory.adjust', 'inventory.read']}><Link to="/kitchen/store-issues" className="text-amber-900 underline">
               Issue without recipe
-            </Link>
-            <Link to="/restaurant" className="text-amber-800 underline">
+            </Link></Can>
+            <Can anyOf={['restaurant.read', 'restaurant.order']}><Link to="/restaurant" className="text-amber-800 underline">
               Back to Restaurant POS
-            </Link>
+            </Link></Can>
           </div>
         </div>
 

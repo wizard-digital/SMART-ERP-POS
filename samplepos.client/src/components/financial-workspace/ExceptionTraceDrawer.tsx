@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { PermittedLink as Link } from '../../authorization/PermittedLink';
 import { useQuery } from '@tanstack/react-query';
 import { ChevronDown, ChevronRight, ExternalLink, RefreshCw } from 'lucide-react';
 import SlideDrawer from '../ui/SlideDrawer';
@@ -222,6 +222,7 @@ function TraceContent({ trace }: { trace: ExceptionTraceResult }) {
                                         {(b.goodsReceiptLabel ?? b.goodsReceiptNumber) && (
                                             <Link
                                                 to={`/inventory/goods-receipts?highlight=${b.goodsReceiptId}`}
+                                                fallback={<span className="text-sm text-slate-700">{b.goodsReceiptLabel ?? b.goodsReceiptNumber}</span>}
                                                 className="text-sm text-slate-700 hover:underline"
                                             >
                                                 {b.goodsReceiptLabel ?? b.goodsReceiptNumber}

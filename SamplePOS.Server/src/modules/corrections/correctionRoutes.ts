@@ -5,7 +5,7 @@
 
 import { Router } from 'express';
 import { authenticate } from '../../middleware/auth.js';
-import { requirePermission } from '../../rbac/middleware.js';
+import { requireAnyPermission, requirePermission } from '../../rbac/middleware.js';
 import { correctionController } from './correctionController.js';
 
 export const correctionRoutes = Router();
@@ -27,7 +27,7 @@ correctionRoutes.post(
 correctionRoutes.post(
     '/supplier-reassignment/preview',
     authenticate,
-    requirePermission('corrections.read'),
+    requireAnyPermission(['corrections.read', 'corrections.execute']),
     correctionController.previewSupplierReassignment,
 );
 

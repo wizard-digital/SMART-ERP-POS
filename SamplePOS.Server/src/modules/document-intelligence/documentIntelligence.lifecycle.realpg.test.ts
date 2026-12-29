@@ -55,6 +55,23 @@ async function seedUser(pool: Pool, role = 'ADMIN'): Promise<string> {
   return r.rows[0]!.id;
 }
 
+async function grantPermissions(pool: Pool, userId: string, keys: string[]): Promise<void> {
+  const r = await pool.query<{ id: string }>(
+    `INSERT INTO rbac_roles (name, description, is_system_role, created_by, updated_by)
+     VALUES ($1, 'DocInt proof role', false, $2, $2) RETURNING id::text AS id`,
+    [`DocInt ${randomUUID().slice(0, 8)}`, userId],
+  );
+  const roleId = r.rows[0]!.id;
+  await pool.query(
+    `INSERT INTO rbac_role_permissions (role_id, permission_key, granted_by) SELECT $1, unnest($2::text[]), $3`,
+    [roleId, keys, userId],
+  );
+  await pool.query(
+    `INSERT INTO rbac_user_roles (user_id, role_id, scope_type, assigned_by, is_active) VALUES ($1, $2, 'global', $1, true)`,
+    [userId, roleId],
+  );
+}
+
 function baseState(overrides: Record<string, unknown> = {}) {
   return {
     ...ssot.createInitialDocIntelligenceState({
@@ -435,6 +452,12 @@ describe('real PG + HTTP: RBAC and reason validation on the real routes', () => 
     const manager = await seedUser(pool, 'MANAGER');
     const as = (user: string, role: string) => ({ 'x-test-user': user, 'x-test-role': role });
     const id = await insertDoc(pool, admin, baseState());
+
+    // A legacy ADMIN users.role grants nothing without assigned RBAC keys.
+    const unassigned = await request(app).post(`/api/document-intelligence/${id}/archive`).set(as(admin, 'ADMIN')).send({ reason: 'no role' });
+    expect(unassigned.status).toBe(403);
+    await grantPermissions(pool, manager, ['purchasing.read', 'purchasing.update']);
+    await grantPermissions(pool, admin, ['purchasing.read', 'purchasing.update', 'admin.update', 'admin.delete']);
 
     // Manager (purchasing access) can cancel with a reason, but cannot govern.
     let r = await request(app).post(`/api/document-intelligence/${id}/cancel`).set(as(manager, 'MANAGER')).send({});

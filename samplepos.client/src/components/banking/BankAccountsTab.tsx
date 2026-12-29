@@ -4,6 +4,7 @@
  * Displays list of bank accounts with CRUD operations.
  */
 
+import { Can } from '../../authorization/Can';
 import React, { useMemo, useState } from 'react';
 import { Plus, Edit, Building2, CheckCircle, XCircle, Bell, BellOff } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -326,10 +327,10 @@ export const BankAccountsTab: React.FC = () => {
                         />
                         <Label htmlFor="show-inactive" className="text-sm">Show inactive</Label>
                     </div>
-                    <Button onClick={handleOpenCreate}>
+                    <Can permission="banking.create"><Button onClick={handleOpenCreate}>
                         <Plus className="h-4 w-4 mr-2" />
                         Add Account
-                    </Button>
+                    </Button></Can>
                 </div>
             </CardHeader>
             <CardContent>
@@ -407,15 +408,15 @@ export const BankAccountsTab: React.FC = () => {
                                     </TableCell>
                                     <TableCell className="text-right">
                                         <div className="flex justify-end gap-2">
-                                            <Button
+                                            <Can permission="banking.update"><Button
                                                 variant="ghost"
                                                 size="sm"
                                                 onClick={() => handleOpenEdit(account)}
                                                 title="Edit"
                                             >
                                                 <Edit className="h-4 w-4" />
-                                            </Button>
-                                            <Button
+                                            </Button></Can>
+                                            <Can permission="banking.update"><Button
                                                 variant="ghost"
                                                 size="sm"
                                                 onClick={() => handleToggleActive(account)}
@@ -426,7 +427,7 @@ export const BankAccountsTab: React.FC = () => {
                                                 ) : (
                                                     <CheckCircle className="h-4 w-4 text-green-500" />
                                                 )}
-                                            </Button>
+                                            </Button></Can>
                                         </div>
                                     </TableCell>
                                 </TableRow>
@@ -496,7 +497,7 @@ export const BankAccountsTab: React.FC = () => {
                         <div className="space-y-2">
                             <div className="flex items-center justify-between gap-2">
                                 <Label htmlFor="glAccount">GL Account *</Label>
-                                <Button
+                                <Can permission="accounting.chart_manage"><Button
                                     type="button"
                                     variant="ghost"
                                     className="h-auto p-0 text-xs text-primary underline-offset-4 hover:underline"
@@ -507,7 +508,7 @@ export const BankAccountsTab: React.FC = () => {
                                     }}
                                 >
                                     {showCreateGl ? 'Cancel new GL' : '+ Create new GL'}
-                                </Button>
+                                </Button></Can>
                             </div>
                             {showCreateGl ? (
                                 <div className="rounded-md border bg-muted/30 p-3 space-y-3">

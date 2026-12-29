@@ -1,4 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQueryPermitted } from '../authorization/sessionPermissions';
+import { WHT_LOOKUP_PERMISSIONS } from '@shared/authorization/accessGroups';
 import { api } from '../utils/api';
 import { toastApiError } from '../utils/errorHandler';
 import toast from 'react-hot-toast';
@@ -428,7 +430,9 @@ export function useDunningHistory(customerId: string) {
 // ── Withholding Tax ─────────────────────────────────────────────────
 
 export function useWhtTypes() {
+  const permitted = useQueryPermitted(WHT_LOOKUP_PERMISSIONS);
   return useQuery({
+    enabled: permitted,
     queryKey: accountingKeys.wht.types(),
     queryFn: async () => {
       const res = await api.wht.getTypes();

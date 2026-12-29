@@ -9,6 +9,7 @@ import { authenticate } from '../../middleware/auth.js';
 import { requireAnyPermission } from '../../rbac/middleware.js';
 import { asyncHandler, ValidationError } from '../../middleware/errorHandler.js';
 import { TREASURY_DOCUMENT_TYPES } from '@shared/treasury/index.js';
+import { LIQUIDITY_WRITE_PERMISSIONS } from '@shared/authorization/accessGroups.js';
 import * as treasuryService from './treasuryService.js';
 import * as depositWorksheetService from './depositWorksheetService.js';
 import * as treasuryTransferService from './treasuryTransferService.js';
@@ -19,12 +20,7 @@ const requireLiquidityRead = requireAnyPermission([
   'banking.read',
   'accounting.read',
 ]);
-const requireLiquidityWrite = requireAnyPermission([
-  'banking.create',
-  'banking.update',
-  'banking.reconcile',
-  'accounting.manage',
-]);
+const requireLiquidityWrite = requireAnyPermission([...LIQUIDITY_WRITE_PERMISSIONS]);
 
 const router = Router();
 

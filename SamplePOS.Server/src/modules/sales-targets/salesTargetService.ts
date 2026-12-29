@@ -44,10 +44,9 @@ function canReadAll(actor: ActorContext): boolean {
   return hasPerm(actor, 'targets.manage') || hasPerm(actor, 'targets.approve');
 }
 
-/** Tenant ADMIN may self-approve (sole operator). Managers keep SoD. */
+/** Holders of admin.update may self-approve (sole operator). Managers keep SoD. */
 function isTenantAdmin(actor: ActorContext): boolean {
-  const role = String(actor.userRole || '').toUpperCase();
-  return role === 'ADMIN' || role === 'SUPER_ADMIN';
+  return hasPerm(actor, 'admin.update');
 }
 
 async function assertCanViewTarget(

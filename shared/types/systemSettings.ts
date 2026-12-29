@@ -155,6 +155,29 @@ export interface SystemSettings {
     updatedById?: string;
 }
 
+export const OPERATIONAL_SETTING_KEYS = ['isMultistoreEnabled', 'taxInclusive', 'historyProfile', 'historyFamilies'] as const;
+export type OperationalSettings = Pick<SystemSettings, (typeof OPERATIONAL_SETTING_KEYS)[number]>;
+
+export const INVENTORY_POLICY_SETTING_KEYS = [
+    'isMultistoreEnabled',
+    'transferPolicyRequireApprovalAll',
+    'transferPolicyAllowDirect',
+    'transferPolicyValueThreshold',
+    'transferPolicyQtyThreshold',
+    'transferPolicySpecialStoresRequireApproval',
+    'transferAssortmentExpansionPolicy',
+    'expiryAutomationEnabled',
+    'quarantineAutoDisposeEnabled',
+    'quarantineAutoDisposeMinAgeDays',
+] as const;
+export type InventoryPolicySettings = Pick<SystemSettings, (typeof INVENTORY_POLICY_SETTING_KEYS)[number]>;
+
+export function pickSettings<K extends keyof SystemSettings>(settings: SystemSettings, keys: readonly K[]): Pick<SystemSettings, K> {
+    const picked = {} as Pick<SystemSettings, K>;
+    for (const key of keys) picked[key] = settings[key];
+    return picked;
+}
+
 export interface SystemSettingsDbRow {
     id: string;
     business_name: string;

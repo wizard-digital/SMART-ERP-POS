@@ -3,7 +3,8 @@
 import { Router } from 'express';
 import * as userController from './userController.js';
 import { authenticate } from '../../middleware/auth.js';
-import { requirePermission } from '../../rbac/middleware.js';
+import { requireAnyPermission, requirePermission } from '../../rbac/middleware.js';
+import { USER_DIRECTORY_PERMISSIONS } from '@shared/authorization/accessGroups.js';
 
 export function createUserRoutes(): Router {
   const router = Router();
@@ -13,6 +14,7 @@ export function createUserRoutes(): Router {
 
   // Read operations
   router.get('/', requirePermission('system.users_read'), userController.getAllUsers);
+  router.get('/directory', requireAnyPermission([...USER_DIRECTORY_PERMISSIONS]), userController.getUserDirectory);
   router.get('/stats', requirePermission('system.users_read'), userController.getUserStats);
   router.get('/:id', requirePermission('system.users_read'), userController.getUserById);
 

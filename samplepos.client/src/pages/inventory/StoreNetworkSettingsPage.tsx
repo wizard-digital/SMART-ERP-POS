@@ -1,3 +1,5 @@
+import { Can } from '../../authorization/Can';
+import { useHasPermission } from '../../authorization/useAuthorization';
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
@@ -5,7 +7,7 @@ import { StoreNetworkLayout } from '../../components/inventory/StoreNetworkLayou
 import { TransferPolicySettingsPanel } from '../../components/inventory/TransferPolicySettingsPanel';
 import { ExpiryAutomationPanel } from '../../components/inventory/ExpiryAutomationPanel';
 import { api, ApiResponse } from '../../services/api';
-import type { SystemSettings } from '../../../../shared/types/systemSettings';
+import type { InventoryPolicySettings, SystemSettings } from '../../../../shared/types/systemSettings';
 import { invalidateMultistoreModeQueries } from '../../hooks/useMultistore';
 import {
   useExpiryAutomationPreview,
@@ -13,8 +15,8 @@ import {
 } from '../../hooks/useStockCounts';
 import toast from 'react-hot-toast';
 
-async function fetchSettings(): Promise<SystemSettings> {
-  const response = await api.get<ApiResponse<SystemSettings>>('/system-settings');
+async function fetchSettings(): Promise<InventoryPolicySettings> {
+  const response = await api.get<ApiResponse<InventoryPolicySettings>>('/system-settings/inventory-policy');
   if (!response.data.success) throw new Error(response.data.error);
   return response.data.data!;
 }
@@ -22,9 +24,10 @@ async function fetchSettings(): Promise<SystemSettings> {
 export default function StoreNetworkSettingsPage() {
   const queryClient = useQueryClient();
   const [isSaving, setIsSaving] = useState(false);
+  const canEditSettings = useHasPermission('admin.update');
 
-  const { data: settings, isLoading } = useQuery({
-    queryKey: ['systemSettings'],
+  const { data: settings, isError } = useQuery({
+    queryKey: ['systemSettings', 'inventory-policy'],
     queryFn: fetchSettings,
   });
 
@@ -50,14 +53,15 @@ export default function StoreNetworkSettingsPage() {
   });
 
   const save = (updates: Partial<SystemSettings>) => {
+    if (!canEditSettings) return;
     setIsSaving(true);
     mutation.mutate(updates);
   };
 
-  if (isLoading || !settings) {
+  if (!settings) {
     return (
       <StoreNetworkLayout>
-        <div className="p-6 text-gray-500">Loading settings…</div>
+        <div className="p-6 text-gray-500">{isError ? 'Could not load network settings.' : 'Loading settings…'}</div>
       </StoreNetworkLayout>
     );
   }
@@ -67,12 +71,13 @@ export default function StoreNetworkSettingsPage() {
       <div className="p-6 max-w-2xl">
         <p className="text-sm text-gray-600 mb-6">
           Network-wide policies for transfers and approvals. Company-wide settings are under{' '}
-          <Link to="/settings?tab=system" className="text-blue-600 hover:underline">
+          <Can permission="system.read" fallback="Settings → System"><Link to="/settings?tab=system" className="text-blue-600 hover:underline">
             Settings → System
-          </Link>
+          </Link></Can>
           .
         </p>
 
+        <fieldset disabled={!canEditSettings} className="min-w-0">
         <TransferPolicySettingsPanel
           requireApprovalAll={settings.transferPolicyRequireApprovalAll ?? true}
           allowDirect={settings.transferPolicyAllowDirect ?? true}
@@ -83,6 +88,7 @@ export default function StoreNetworkSettingsPage() {
           onChange={save}
           isSaving={isSaving}
         />
+        </fieldset>
 
         <ExpiryAutomationPanel
           enabled={settings.expiryAutomationEnabled ?? false}

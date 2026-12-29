@@ -48,6 +48,21 @@ describe('sales targets integration evidence', () => {
     }
 
     const pool = new pg.Pool({ connectionString: DATABASE_URL });
+    const cancelLeftovers = async () => {
+      const { rows } = await pool.query<{ id: string; row_version: number; created_by: string }>(
+        `SELECT id, row_version, created_by FROM sales_targets
+          WHERE notes LIKE 'evidence-%' AND period_start = '2099-01-01'
+            AND status IN ('DRAFT', 'PENDING_APPROVAL', 'ACTIVE')`,
+      );
+      for (const row of rows) {
+        await salesTargetService.cancel(
+          pool,
+          { userId: row.created_by, permissionKeys: ['targets.manage'] },
+          row.id,
+          { reason: 'evidence cleanup', rowVersion: row.row_version },
+        );
+      }
+    };
     try {
       // Ensure migration applied (idempotent)
       const sqlPath = path.resolve(
@@ -55,6 +70,7 @@ describe('sales targets integration evidence', () => {
         '../../../../shared/sql/631_sales_targets.sql',
       );
       await pool.query(fs.readFileSync(sqlPath, 'utf8'));
+      await cancelLeftovers();
 
       const users = await pool.query<{ id: string }>(
         `SELECT id FROM users WHERE is_active = true ORDER BY created_at ASC LIMIT 2`,
@@ -93,7 +109,7 @@ describe('sales targets integration evidence', () => {
       );
       expect(submitted.status).toBe('PENDING_APPROVAL');
 
-      // Manager SoD: creator without ADMIN role cannot self-approve
+      // Manager SoD: creator without admin.update cannot self-approve
       await expect(
         salesTargetService.approve(pool, managerActor, submitted.id, submitted.rowVersion),
       ).rejects.toMatchObject({ errorCode: 'ERR_TARGETS_SELF_APPROVE' });
@@ -102,6 +118,7 @@ describe('sales targets integration evidence', () => {
       const adminSelf = {
         ...managerActor,
         userRole: 'ADMIN',
+        permissionKeys: [...managerActor.permissionKeys, 'admin.update'],
       };
       const active = await salesTargetService.approve(
         pool,
@@ -150,6 +167,7 @@ describe('sales targets integration evidence', () => {
         rowVersion: active.rowVersion,
       });
     } finally {
+      await cancelLeftovers().catch(() => undefined);
       await pool.end();
     }
   }, 120_000);

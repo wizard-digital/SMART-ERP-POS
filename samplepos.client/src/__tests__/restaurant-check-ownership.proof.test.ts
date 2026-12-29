@@ -34,26 +34,26 @@ describe('PROOF: restaurant check ownership (behavioral)', () => {
     pass('waiter blocked');
   });
 
-  it('legacy CASHIER edits peer checks without RBAC permission list', () => {
+  it('legacy CASHIER role alone does not edit peer checks', () => {
     expect(
       canEditOtherWaitersChecks({
         userId: 'cash-legacy',
         role: 'CASHIER',
         permissions: [],
       }),
-    ).toBe(true);
+    ).toBe(false);
     pass('legacy cashier');
   });
 
-  it('RBAC Admin role name edits peers even when users.role is STAFF', () => {
+  it('RBAC role name alone does not edit peer checks', () => {
     const actor = {
       userId: 'store-admin',
       role: 'STAFF',
       permissions: ['restaurant.order'],
       rbacRoleNames: ['Admin'],
     };
-    expect(canEditOtherWaitersChecks(actor)).toBe(true);
-    expect(canMutateRestaurantCheck({ checkWaiterId: otherWaiterId, actor })).toBe(true);
+    expect(canEditOtherWaitersChecks(actor)).toBe(false);
+    expect(canMutateRestaurantCheck({ checkWaiterId: otherWaiterId, actor })).toBe(false);
     pass('RBAC Admin role name');
   });
 
@@ -66,14 +66,14 @@ describe('PROOF: restaurant check ownership (behavioral)', () => {
     pass('admin role name SSOT');
   });
 
-  it('admin.* permissions still edit peers when role is mis-seeded STAFF', () => {
+  it('admin.* permissions do not grant editing peer checks', () => {
     expect(
       canEditOtherWaitersChecks({
         userId: 'misseeded-admin',
         role: 'STAFF',
         permissions: ['admin.read', 'restaurant.order'],
       }),
-    ).toBe(true);
+    ).toBe(false);
     pass('admin.* permissions');
   });
 });

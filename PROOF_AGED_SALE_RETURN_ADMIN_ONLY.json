@@ -1,8 +1,8 @@
 {
   "feature": "AGED_SALE_RETURN_ADMIN_ONLY",
   "verdict": "PASS",
-  "passed": 13,
-  "total": 13,
+  "passed": 12,
+  "total": 12,
   "gates": [
     {
       "id": "LIMIT_30",
@@ -22,17 +22,12 @@
     {
       "id": "ADMIN_OK",
       "ok": true,
-      "detail": "ADMIN"
-    },
-    {
-      "id": "SUPER_ADMIN_OK",
-      "ok": true,
-      "detail": "SUPER_ADMIN"
+      "detail": "admin.update"
     },
     {
       "id": "MANAGER_NOT_ADMIN",
       "ok": true,
-      "detail": "MANAGER/CASHIER are not absolute admin"
+      "detail": "legacy role names and sales ticks are not an override"
     },
     {
       "id": "CASHIER_AGED_DENY",
@@ -52,7 +47,7 @@
     {
       "id": "SERVICE_USES_POLICY",
       "ok": true,
-      "detail": "refundSale looks up users.role and applies aged policy"
+      "detail": "refundSale loads RBAC permissions and applies aged policy"
     },
     {
       "id": "EXCHANGE_USES_REFUND_SALE",
@@ -72,15 +67,12 @@
   ],
   "policy": {
     "limitDays": 30,
-    "adminRoles": [
-      "ADMIN",
-      "SUPER_ADMIN"
-    ],
+    "requiredPermission": "admin.update",
     "errorCode": "ERR_REFUND_AGED_ADMIN_ONLY",
     "enforcement": [
       "salesService.refundSale",
       "SalesPage Return/Exchange buttons"
     ]
   },
-  "generatedAt": "2026-09-04T04:51:25.165Z"
+  "generatedAt": "2026-12-29T18:48:03.299Z"
 }

@@ -1,11 +1,9 @@
 /**
- * Single source of truth for legacy users.role → permission fallback.
+ * Historical users.role → permission map.
  *
- * Used ONLY during RBAC transition when a user has no rbac_user_roles assignments.
- * Once RBAC is fully adopted, this module can be removed.
- *
- * Server middleware, client ProtectedRoute, transfer utils, and nav config
- * MUST import from here — never duplicate this map.
+ * Runtime authorization must NOT use this. Migration 672 materialized these
+ * grants into RBAC roles for users who had no assignment. Only the ticked
+ * keys on a user's assigned roles grant access.
  */
 
 import type { LegacyUserRole } from './types.js';

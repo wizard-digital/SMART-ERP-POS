@@ -1,3 +1,4 @@
+import { Can } from '../../authorization/Can';
 import { useState, useMemo, useCallback } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../../utils/api';
@@ -612,13 +613,13 @@ export default function DownPaymentClearingPage() {
 
               {/* Submit */}
               <div className="flex items-center justify-between">
-                <button
+                <Can permission="accounting.post"><button
                   onClick={resetForm}
                   className="px-4 py-2 text-sm text-gray-600 border border-gray-300 rounded-lg hover:bg-gray-50"
                 >
                   Reset
-                </button>
-                <button
+                </button></Can>
+                <Can permission="accounting.post"><button
                   onClick={handleSubmitClearing}
                   disabled={
                     clearingMutation.isPending ||
@@ -635,7 +636,7 @@ export default function DownPaymentClearingPage() {
                       Post Clearing ({formatCurrency(totalClearing)})
                     </>
                   )}
-                </button>
+                </button></Can>
               </div>
             </div>
           )}

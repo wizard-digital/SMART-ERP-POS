@@ -1086,10 +1086,10 @@ export const hrService = {
             email: data.email,
             password: data.password,
             fullName,
-            role: data.role ?? 'CASHIER',
+            role: data.role,
             rbacRoleId: data.rbacRoleId,
             isActive: true,
-        });
+        }, context.userId ?? null);
 
         try {
             await this.assertUserAvailableForLink(pool, user.id, employeeId);

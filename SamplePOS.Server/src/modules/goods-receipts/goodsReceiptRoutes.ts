@@ -3,7 +3,8 @@ import { z } from 'zod';
 import { pool as globalPool } from '../../db/pool.js';
 import { goodsReceiptService } from './goodsReceiptService.js';
 import { authenticate } from '../../middleware/auth.js';
-import { requirePermission } from '../../rbac/middleware.js';
+import { requirePermission, requireAnyPermission } from '../../rbac/middleware.js';
+import { PURCHASING_READ_PERMISSIONS } from '@shared/authorization/accessGroups.js';
 import { asyncHandler, ValidationError } from '../../middleware/errorHandler.js';
 import { EnterpriseListQueryFields } from '../../../../shared/zod/enterpriseListQuery.js';
 import logger from '../../utils/logger.js';
@@ -447,8 +448,8 @@ export const goodsReceiptController = {
 export const goodsReceiptRoutes = Router();
 
 // View routes - all authenticated users
-goodsReceiptRoutes.get('/', authenticate, asyncHandler(goodsReceiptController.listGRs));
-goodsReceiptRoutes.get('/:id', authenticate, asyncHandler(goodsReceiptController.getGRById));
+goodsReceiptRoutes.get('/', authenticate, requireAnyPermission([...PURCHASING_READ_PERMISSIONS]), asyncHandler(goodsReceiptController.listGRs));
+goodsReceiptRoutes.get('/:id', authenticate, requireAnyPermission([...PURCHASING_READ_PERMISSIONS]), asyncHandler(goodsReceiptController.getGRById));
 
 // Create/finalize routes - requires purchasing permissions
 goodsReceiptRoutes.post(
@@ -490,6 +491,7 @@ goodsReceiptRoutes.post(
 goodsReceiptRoutes.get(
   '/:id/reverse-uninvoiced/eligibility',
   authenticate,
+  requireAnyPermission([...PURCHASING_READ_PERMISSIONS]),
   asyncHandler(goodsReceiptController.getReverseUninvoicedEligibility)
 );
 goodsReceiptRoutes.post(

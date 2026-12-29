@@ -40,7 +40,9 @@ import {
 
   isInventoryMoreNavActive,
 
-  isInventoryNavActive,
+  isInventoryPrimaryNavActive,
+  resolveStoreNetworkEntry,
+  STORE_NETWORK_NAV,
 
   type InventoryNavItem,
 
@@ -111,7 +113,16 @@ export default function InventoryLayout({ children }: InventoryLayoutProps) {
     () =>
       filterInventoryNavByPermissions(
         filterInventoryNavByPlanFeatures(
-          filterInventoryNavByTenantFlags(INVENTORY_PRIMARY_NAV, {
+          filterInventoryNavByTenantFlags(resolveStoreNetworkEntry(
+            INVENTORY_PRIMARY_NAV,
+            filterInventoryNavByTenantFlags(STORE_NETWORK_NAV, {
+              isMultistoreEnabled,
+              restaurantEnabled: !!restaurantEnabled,
+              requisitionEngineEnabled,
+              internalIssueEngineEnabled,
+            }),
+            permissions,
+          ), {
             isMultistoreEnabled,
             restaurantEnabled: !!restaurantEnabled,
             requisitionEngineEnabled,
@@ -120,7 +131,6 @@ export default function InventoryLayout({ children }: InventoryLayoutProps) {
           planFeatures,
         ),
         permissions,
-        user?.role,
       ),
     [
       isMultistoreEnabled,
@@ -129,7 +139,6 @@ export default function InventoryLayout({ children }: InventoryLayoutProps) {
       requisitionEngineEnabled,
       internalIssueEngineEnabled,
       permissions,
-      user?.role,
     ],
   );
 
@@ -146,7 +155,6 @@ export default function InventoryLayout({ children }: InventoryLayoutProps) {
           planFeatures,
         ),
         permissions,
-        user?.role,
       ),
     [
       isMultistoreEnabled,
@@ -155,12 +163,11 @@ export default function InventoryLayout({ children }: InventoryLayoutProps) {
       requisitionEngineEnabled,
       internalIssueEngineEnabled,
       permissions,
-      user?.role,
     ],
   );
 
   const activePrimaryIndex = useMemo(
-    () => primaryTabs.findIndex((tab) => isInventoryNavActive(location.pathname, tab.path)),
+    () => primaryTabs.findIndex((tab) => isInventoryPrimaryNavActive(location.pathname, tab)),
     [primaryTabs, location.pathname],
   );
 
@@ -199,7 +206,7 @@ export default function InventoryLayout({ children }: InventoryLayoutProps) {
 
     () => allMoreTabs.find((tab) => {
       if (overflowPrimaryTabs.includes(tab)) {
-        return isInventoryNavActive(location.pathname, tab.path);
+        return isInventoryPrimaryNavActive(location.pathname, tab);
       }
       return isInventoryMoreNavActive(location.pathname, tab);
     }),
@@ -226,7 +233,7 @@ export default function InventoryLayout({ children }: InventoryLayoutProps) {
 
   // Default cashier lockdown still uses CashierPathGuard; only bounce when path not allowed.
   // Elevated Cashier (extra RBAC ticks) uses normal inventory layout + permission filters.
-  if (isCashierLockdownActive({ role: user?.role, permissions })) {
+  if (isCashierLockdownActive({ role: user?.role, permissions, restaurantEnabled: isReady ? restaurantEnabled : null })) {
     if (!isReady) {
       return <RestaurantModeBoot />;
     }
@@ -292,7 +299,7 @@ export default function InventoryLayout({ children }: InventoryLayoutProps) {
             {visiblePrimaryTabs.map((tab) =>
               renderNavTabButton(
                 tab,
-                isInventoryNavActive(location.pathname, tab.path),
+                isInventoryPrimaryNavActive(location.pathname, tab),
                 navigate,
               ),
             )}
@@ -397,7 +404,7 @@ export default function InventoryLayout({ children }: InventoryLayoutProps) {
                         const isOverflowPrimary = overflowPrimaryTabs.some((t) => t.id === tab.id);
 
                         const isActive = isOverflowPrimary
-                          ? isInventoryNavActive(location.pathname, tab.path)
+                          ? isInventoryPrimaryNavActive(location.pathname, tab)
                           : isInventoryMoreNavActive(location.pathname, tab);
 
                         return (

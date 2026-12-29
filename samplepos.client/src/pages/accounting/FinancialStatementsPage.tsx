@@ -1,3 +1,4 @@
+import { Can } from '../../authorization/Can';
 import { useState, useEffect } from 'react';
 import { FileText, Eye, BarChart3 } from 'lucide-react';
 
@@ -959,14 +960,14 @@ const FinancialStatementsPage = () => {
                   <Eye className="h-4 w-4 mr-2" />
                   Full Screen Preview
                 </Button>
-                <Button
+                <Can permission="accounting.export"><Button
                   variant="outline"
                   onClick={exportToPDF}
                   disabled={!getCurrentStatement() || loading}
                 >
                   <FileText className="h-4 w-4 mr-2" />
                   Export PDF
-                </Button>
+                </Button></Can>
               </div>
             </div>
           </CardContent>

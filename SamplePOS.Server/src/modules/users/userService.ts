@@ -24,6 +24,42 @@ function mapRbacRoleToLegacy(rbacRoleName: string): UserRole {
   return 'STAFF';
 }
 
+const LEGACY_TO_RBAC_ROLE_NAMES: Record<UserRole, string[]> = {
+  ADMIN: ['Super Administrator', 'Administrator'],
+  MANAGER: ['Manager'],
+  CASHIER: ['Cashier'],
+  STAFF: ['Staff'],
+};
+
+/** Every account needs an RBAC role; a bare legacy role maps to its system role. */
+async function resolveLegacyRbacRoleId(client: PoolClient, role: UserRole | undefined): Promise<string> {
+  const names = role ? LEGACY_TO_RBAC_ROLE_NAMES[role] : [];
+  for (const name of names) {
+    const { rows } = await client.query<{ id: string }>(
+      `SELECT id FROM rbac_roles WHERE name = $1 AND is_active = true LIMIT 1`,
+      [name]
+    );
+    if (rows[0]) return rows[0].id;
+  }
+  throw new BusinessError('Select a role for this user', 'ERR_ROLE_002', { role });
+}
+
+/** Keep users.role in line with the user's active RBAC assignments. */
+export async function syncLegacyUserRole(client: PoolClient, userId: string): Promise<void> {
+  if (userId === SYSTEM_USER_ID) return;
+  const { rows } = await client.query<{ name: string }>(
+    `SELECT r.name FROM rbac_user_roles ur
+       JOIN rbac_roles r ON r.id = ur.role_id AND r.is_active = true
+      WHERE ur.user_id = $1 AND ur.is_active = true
+        AND (ur.expires_at IS NULL OR ur.expires_at > NOW())`,
+    [userId]
+  );
+  const mapped = rows.map((r) => mapRbacRoleToLegacy(r.name));
+  const rank: UserRole[] = ['ADMIN', 'MANAGER', 'CASHIER', 'STAFF'];
+  const next = rank.find((r) => mapped.includes(r)) ?? 'STAFF';
+  await client.query(`UPDATE users SET role = $2 WHERE id = $1 AND role IS DISTINCT FROM $2`, [userId, next]);
+}
+
 /**
  * Resolve RBAC role ID to its name and derive legacy role.
  * Also assigns the RBAC role to the user within the transaction.
@@ -31,7 +67,8 @@ function mapRbacRoleToLegacy(rbacRoleName: string): UserRole {
 async function resolveAndAssignRbacRole(
   client: PoolClient,
   userId: string,
-  rbacRoleId: string
+  rbacRoleId: string,
+  assignedBy: string = SYSTEM_USER_ID
 ): Promise<{ legacyRole: UserRole; rbacRoleName: string }> {
   // Look up the RBAC role
   const roleResult = await client.query<{ name: string }>(
@@ -44,6 +81,18 @@ async function resolveAndAssignRbacRole(
   const rbacRoleName = roleResult.rows[0].name;
   const legacyRole = mapRbacRoleToLegacy(rbacRoleName);
 
+  // Re-saving the role a user already holds must not drop their other assignments.
+  const current = await client.query(
+    `SELECT 1 FROM rbac_user_roles
+      WHERE user_id = $1 AND role_id = $2 AND is_active = true
+        AND (expires_at IS NULL OR expires_at > NOW())
+      LIMIT 1`,
+    [userId, rbacRoleId]
+  );
+  if (current.rows.length > 0) {
+    return { legacyRole, rbacRoleName };
+  }
+
   // Deactivate any existing RBAC role assignments
   await client.query(
     `UPDATE rbac_user_roles SET is_active = false WHERE user_id = $1 AND is_active = true`,
@@ -55,8 +104,8 @@ async function resolveAndAssignRbacRole(
     `INSERT INTO rbac_user_roles (user_id, role_id, assigned_by, is_active)
      VALUES ($1, $2, $3, true)
      ON CONFLICT (user_id, role_id, COALESCE(scope_type, ''), COALESCE(scope_id, '00000000-0000-0000-0000-000000000000'))
-     DO UPDATE SET is_active = true, assigned_at = NOW(), assigned_by = EXCLUDED.assigned_by`,
-    [userId, rbacRoleId, SYSTEM_USER_ID]
+     DO UPDATE SET is_active = true, assigned_at = NOW(), assigned_by = EXCLUDED.assigned_by, expires_at = NULL`,
+    [userId, rbacRoleId, assignedBy]
   );
 
   return { legacyRole, rbacRoleName };
@@ -133,33 +182,24 @@ export async function createUser(pool: Pool, data: CreateUser, actorUserId?: str
 
   // Transaction: Create user atomically with role assignment
   const created = await UnitOfWork.run(pool, async (client) => {
-    // If rbacRoleId is provided, derive the legacy role from it
-    let createData = data;
-    if (data.rbacRoleId) {
-      // We need a placeholder role first — resolve after user creation
-      const roleResult = await client.query<{ name: string }>(
-        `SELECT name FROM rbac_roles WHERE id = $1 AND is_active = true`,
-        [data.rbacRoleId]
-      );
-      if (roleResult.rows.length === 0) {
-        throw new BusinessError('RBAC role not found', 'ERR_ROLE_001', { rbacRoleId: data.rbacRoleId });
-      }
-      const legacyRole = mapRbacRoleToLegacy(roleResult.rows[0].name);
-      createData = { ...data, role: legacyRole };
+    const rbacRoleId = data.rbacRoleId ?? (await resolveLegacyRbacRoleId(client, data.role));
+    const roleResult = await client.query<{ name: string }>(
+      `SELECT name FROM rbac_roles WHERE id = $1 AND is_active = true`,
+      [rbacRoleId]
+    );
+    if (roleResult.rows.length === 0) {
+      throw new BusinessError('RBAC role not found', 'ERR_ROLE_001', { rbacRoleId });
     }
+    const legacyRole = mapRbacRoleToLegacy(roleResult.rows[0].name);
 
-    const user = await userRepository.createUser(createData, client);
-
-    // Assign RBAC role if provided
-    if (data.rbacRoleId) {
-      await resolveAndAssignRbacRole(client, user.id, data.rbacRoleId);
-    }
+    const user = await userRepository.createUser({ ...data, role: legacyRole }, client);
+    await resolveAndAssignRbacRole(client, user.id, rbacRoleId, actorUserId ?? SYSTEM_USER_ID);
 
     logger.info('User created (transaction committed)', {
       userId: user.id,
       email: user.email,
       role: user.role,
-      rbacRoleId: data.rbacRoleId,
+      rbacRoleId,
     });
 
     // Re-fetch to include RBAC role info in response
@@ -217,17 +257,26 @@ export async function updateUser(pool: Pool, id: string, data: UpdateUser): Prom
 
   // Transaction: Update user atomically with role changes
   return UnitOfWork.run(pool, async (client) => {
-    // If rbacRoleId is provided, derive the legacy role from it
-    let updateData = data;
-    if (data.rbacRoleId) {
-      const { legacyRole } = await resolveAndAssignRbacRole(client, id, data.rbacRoleId);
-      updateData = { ...data, role: legacyRole };
+    const { role: requestedLegacyRole, ...rest } = data;
+    let rbacRoleId = data.rbacRoleId;
+    if (!rbacRoleId && requestedLegacyRole) {
+      const existing = await userRepository.findUserById(id, client);
+      if (!existing) throw new NotFoundError('User');
+      if (existing.role !== requestedLegacyRole) {
+        rbacRoleId = await resolveLegacyRbacRoleId(client, requestedLegacyRole);
+      }
+    }
+    if (rbacRoleId) {
+      await resolveAndAssignRbacRole(client, id, rbacRoleId);
     }
 
-    const user = await userRepository.updateUser(id, updateData, client);
+    const user = await userRepository.updateUser(id, rest, client);
 
     if (!user) {
       throw new NotFoundError('User');
+    }
+    if (rbacRoleId) {
+      await syncLegacyUserRole(client, id);
     }
 
     logger.info('User updated (transaction committed)', {

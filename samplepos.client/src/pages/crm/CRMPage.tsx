@@ -13,6 +13,8 @@
  *   Bottom:     Documents
  */
 
+import { Can } from '../../authorization/Can';
+import { useHasPermission } from '../../authorization/useAuthorization';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { formatCurrency } from '../../utils/currency';
@@ -570,6 +572,7 @@ function OpportunityWorkspace({
 }) {
     const queryClient = useQueryClient();
     const [showAddActivity, setShowAddActivity] = useState(false);
+    const canUpdate = useHasPermission('crm.update');
 
     const { data: detail, isLoading, error } = useQuery({
         queryKey: ['crm', 'opportunity', opportunityId],
@@ -663,31 +666,31 @@ function OpportunityWorkspace({
                         {/* Action buttons */}
                         {!isClosed && (
                             <div className="flex items-center gap-2 flex-shrink-0">
-                                <button
+                                <Can permission="crm.create"><button
                                     onClick={() => setShowAddActivity(true)}
                                     className="px-3 py-1.5 text-sm bg-white border border-gray-300 rounded-lg hover:bg-gray-50"
                                 >
                                     + Activity
-                                </button>
+                                </button></Can>
                                 {nextStage && (
-                                    <button
+                                    <Can permission="crm.update"><button
                                         onClick={() => statusMutation.mutate({ status: nextStage })}
                                         disabled={statusMutation.isPending}
                                         className="px-3 py-1.5 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50"
                                     >
                                         Advance to {nextStage}
-                                    </button>
+                                    </button></Can>
                                 )}
                                 {opp.status === 'SUBMITTED' && (
-                                    <button
+                                    <Can permission="crm.update"><button
                                         onClick={() => statusMutation.mutate({ status: 'WON' })}
                                         disabled={statusMutation.isPending}
                                         className="px-3 py-1.5 text-sm bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 disabled:opacity-50"
                                     >
                                         Mark WON
-                                    </button>
+                                    </button></Can>
                                 )}
-                                <button
+                                <Can permission="crm.update"><button
                                     onClick={() => {
                                         const reason = prompt('Reason for loss (optional):');
                                         statusMutation.mutate({ status: 'LOST', lostReason: reason || undefined });
@@ -696,7 +699,7 @@ function OpportunityWorkspace({
                                     className="px-3 py-1.5 text-sm bg-white border border-red-300 text-red-600 rounded-lg hover:bg-red-50 disabled:opacity-50"
                                 >
                                     Mark LOST
-                                </button>
+                                </button></Can>
                             </div>
                         )}
                     </div>
@@ -747,12 +750,12 @@ function OpportunityWorkspace({
                         <div className="bg-white rounded-xl border shadow-sm">
                             <div className="px-4 py-3 border-b flex items-center justify-between">
                                 <h2 className="font-semibold text-gray-900">Activity Timeline</h2>
-                                <button
+                                <Can permission="crm.create"><button
                                     onClick={() => setShowAddActivity(true)}
                                     className="text-xs text-blue-600 hover:text-blue-800 font-medium"
                                 >
                                     + Add
-                                </button>
+                                </button></Can>
                             </div>
                             <div className="divide-y max-h-[500px] overflow-y-auto">
                                 {activities.length === 0 ? (
@@ -764,6 +767,7 @@ function OpportunityWorkspace({
                                         <div key={act.id} className="px-4 py-3 flex gap-3 items-start hover:bg-gray-50">
                                             {/* Toggle complete */}
                                             <button
+                                                disabled={!canUpdate}
                                                 onClick={() =>
                                                     toggleActivity.mutate({
                                                         id: act.id,
@@ -1072,12 +1076,12 @@ function PipelineView({ onOpenOpportunity }: { onOpenOpportunity: (id: string) =
 
             <div className="flex justify-between items-center mb-4">
                 <h2 className="text-lg font-semibold">Opportunity Pipeline</h2>
-                <button
+                <Can permission="crm.create"><button
                     onClick={() => setShowCreate(true)}
                     className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm"
                 >
                     + New Opportunity
-                </button>
+                </button></Can>
             </div>
 
             {isLoading ? (
@@ -1393,12 +1397,12 @@ function LeadsTab() {
                         ))}
                     </select>
                 </div>
-                <button
+                <Can permission="crm.create"><button
                     onClick={() => setShowCreate(true)}
                     className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm"
                 >
                     + New Lead
-                </button>
+                </button></Can>
             </div>
 
             {isLoading ? (
@@ -1456,17 +1460,17 @@ function LeadsTab() {
                                     </td>
                                     <td className="px-4 py-3 text-right space-x-2">
                                         {lead.status !== 'CONVERTED' && lead.status !== 'LOST' && (
-                                            <button
+                                            <Can permission="crm.update"><button
                                                 onClick={() => setConvertingLeadId(lead.id)}
                                                 className="text-green-600 hover:text-green-800 text-sm font-medium"
                                             >
                                                 Convert
-                                            </button>
+                                            </button></Can>
                                         )}
                                         {lead.status === 'CONVERTED' && (
                                             <span className="text-xs text-green-600">Customer</span>
                                         )}
-                                        <button
+                                        <Can permission="crm.delete"><button
                                             onClick={() => {
                                                 if (confirm(`Delete lead "${lead.name}"?`)) {
                                                     deleteMutation.mutate(lead.id);
@@ -1475,7 +1479,7 @@ function LeadsTab() {
                                             className="text-red-600 hover:text-red-800 text-sm"
                                         >
                                             Delete
-                                        </button>
+                                        </button></Can>
                                     </td>
                                 </tr>
                             ))}

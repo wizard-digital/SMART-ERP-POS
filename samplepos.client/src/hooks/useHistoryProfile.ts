@@ -8,7 +8,7 @@ import {
   type HistoryProfileId,
   type ResolvedHistoryProfile,
 } from '@shared/inventory';
-import type { SystemSettings } from '../../../shared/types/systemSettings';
+import type { OperationalSettings } from '../../../shared/types/systemSettings';
 
 /**
  * Tenant history profile from system settings (visibility mask).
@@ -20,9 +20,9 @@ export function useHistoryProfile(): {
   families: HistoryFamilyId[] | null;
 } {
   const { data, isLoading } = useQuery({
-    queryKey: ['systemSettings'],
+    queryKey: ['systemSettings', 'operational'],
     queryFn: async () => {
-      const res = await api.get<{ success: boolean; data: SystemSettings }>('/system-settings');
+      const res = await api.get<{ success: boolean; data: OperationalSettings }>('/system-settings/operational');
       return res.data.data;
     },
     staleTime: 30_000,

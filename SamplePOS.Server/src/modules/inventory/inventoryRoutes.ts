@@ -22,6 +22,7 @@ import { productDistributionService } from './warehouse/productDistributionServi
 import { asyncHandler } from '../../middleware/errorHandler.js';
 import { BatchAdjustmentSchema } from '../../../../shared/zod/inventory.js';
 import { INVENTORY_STOCK_ADJUST_PERMISSIONS } from '../../../../shared/authorization/inventoryAdjustPermissions.js';
+import { POS_ACCESS_PERMISSIONS, POS_CATALOG_PERMISSIONS } from '../../../../shared/authorization/accessGroups.js';
 
 const UpdateProductDistributionPolicySchema = z.object({
   distributionPolicy: z.enum(['GLOBAL', 'RESTRICTED']),
@@ -469,7 +470,7 @@ inventoryRoutes.put(
 inventoryRoutes.get(
   '/assortment-matrix',
   authenticate,
-  requirePermission('inventory.read'),
+  requireAnyPermission(['inventory.read', 'inventory.manage']),
   asyncHandler(inventoryController.getAssortmentMatrix),
 );
 inventoryRoutes.patch(
@@ -507,19 +508,19 @@ inventoryRoutes.get(
 inventoryRoutes.get(
   '/pos/catalog',
   authenticate,
-  requireAnyPermission(['pos.read', 'restaurant.read']),
+  requireAnyPermission([...POS_CATALOG_PERMISSIONS]),
   asyncHandler(inventoryController.getPosCatalog),
 );
 inventoryRoutes.get(
   '/pos/product-search',
   authenticate,
-  requirePermission('pos.read'),
+  requireAnyPermission([...POS_ACCESS_PERMISSIONS]),
   asyncHandler(inventoryController.searchPosProducts),
 );
 inventoryRoutes.post(
   '/pos/lock-allocation',
   authenticate,
-  requirePermission('pos.read'),
+  requireAnyPermission([...POS_ACCESS_PERMISSIONS]),
   asyncHandler(inventoryController.lockPosAllocation),
 );
 inventoryRoutes.get(
@@ -707,8 +708,7 @@ inventoryRoutes.patch(
 
     // Build user context from JWT (req.user set by authenticate middleware)
     // permissions come from req.authContext (loaded by requirePermission middleware)
-    // Fall back to full-grant for legacy ADMIN role if RBAC context is not available
-    const userPermissions: Set<string> = req.authContext?.permissions ?? new Set(['inventory.batch_expiry_edit']);
+    const userPermissions: Set<string> = req.authContext?.permissions ?? new Set<string>();
     const userCtx = {
       id: req.user!.id,
       fullName: req.user!.fullName ?? req.user!.email,

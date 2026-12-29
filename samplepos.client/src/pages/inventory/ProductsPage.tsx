@@ -75,6 +75,7 @@ import {
   AdaptiveToolbar,
   AdaptiveSearch,
   AdaptiveRowActions,
+  type AdaptiveRowAction,
 } from '../../components/adaptive';
 import {
   ADAPTIVE_PAGE_PAD_CLASS,
@@ -370,6 +371,13 @@ export default function ProductsPage() {
   const [showAdjustDrawer, setShowAdjustDrawer] = useState(false);
   const [productAdjustStoreId, setProductAdjustStoreId] = useState<string>('');
   const canAdjustInventory = useHasAnyPermission([...INVENTORY_STOCK_ADJUST_PERMISSIONS]);
+  const canCreateProduct = useHasAnyPermission(['inventory.create']);
+  const canUpdateProduct = useHasAnyPermission(['inventory.update']);
+  const canDeleteProduct = useHasAnyPermission(['inventory.delete']);
+  const productActions = (actions: AdaptiveRowAction[]) =>
+    actions.filter(({ id }) =>
+      id === 'edit' ? canUpdateProduct : id === 'delete' ? canDeleteProduct : id === 'opening' ? canCreateProduct : true,
+    );
 
   // Multistore adjust store: list filter when in store view, else POS SELLING (INV-POS SSOT)
   useEffect(() => {
@@ -611,7 +619,7 @@ export default function ProductsPage() {
   useEffect(() => {
     if (!showModal) return;
     api
-      .get<{ success?: boolean; data?: { taxInclusive?: boolean } }>('/system-settings')
+      .get<{ success?: boolean; data?: { taxInclusive?: boolean } }>('/system-settings/operational')
       .then((response) => {
         const row = response.data?.data;
         if (row && typeof row.taxInclusive === 'boolean') {
@@ -1524,6 +1532,7 @@ export default function ProductsPage() {
                 </>
               }
             >
+              {canCreateProduct && (
               <button
                 type="button"
                 onClick={handleCreate}
@@ -1537,6 +1546,7 @@ export default function ProductsPage() {
               >
                 + Add Product
               </button>
+              )}
             </AdaptiveToolbar>
           </div>
         }
@@ -1643,7 +1653,7 @@ export default function ProductsPage() {
                     <div className="shrink-0 self-start" data-products-card-actions="true">
                       <AdaptiveRowActions
                         menuLabel="More"
-                        actions={[
+                        actions={productActions([
                           {
                             id: 'history',
                             label: 'History',
@@ -1672,7 +1682,7 @@ export default function ProductsPage() {
                             tone: 'danger',
                             onClick: () => handleDeleteClick(product.id!),
                           },
-                        ]}
+                        ])}
                       />
                     </div>
                   </div>
@@ -1834,7 +1844,7 @@ export default function ProductsPage() {
                       <td className={`px-3 py-2 align-middle text-right ${INVENTORY_COL_FIT_CLASS}`}>
                         <AdaptiveRowActions
                           presentationOverride="inline"
-                          actions={[
+                          actions={productActions([
                             {
                               id: 'history',
                               label: 'History',
@@ -1853,7 +1863,7 @@ export default function ProductsPage() {
                               tone: 'danger',
                               onClick: () => handleDeleteClick(product.id!),
                             },
-                          ]}
+                          ])}
                         />
                       </td>
                       ) : null}

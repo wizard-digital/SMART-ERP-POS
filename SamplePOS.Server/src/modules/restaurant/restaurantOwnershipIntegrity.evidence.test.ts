@@ -76,7 +76,7 @@ describe('restaurant ownership + integrity SSOT', () => {
     expect(service).toMatch(/canVoidKitchenSentRestaurantItems/);
     expect(service).toMatch(/listVoidTicketsForOrder/);
     expect(ownership).toMatch(/export function canVoidKitchenSentRestaurantItems/);
-    expect(ownership).toMatch(/role === 'ACCOUNTANT'/);
+    expect(ownership).toMatch(/perms\.has\('restaurant\.pay'\)/);
   });
 
   it('offline cancel uses cancelCheck; KOT fire replays sendKot', () => {

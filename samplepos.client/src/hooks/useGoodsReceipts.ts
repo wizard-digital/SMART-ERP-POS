@@ -1,5 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../utils/api';
+import { useQueryPermitted } from '../authorization/sessionPermissions';
+import { PURCHASING_READ_PERMISSIONS } from '@shared/authorization/accessGroups';
 import type { CreateGoodsReceiptInput, UpdateGoodsReceiptItemInput } from '../types/inputs';
 import type { ServerListParams } from '../lib/serverListParams';
 import { toServerListQuery } from '../lib/serverListParams';
@@ -25,6 +27,7 @@ export function useGoodsReceipts(params?: {
   billingStatus?: 'TO_INVOICE' | 'INVOICED' | 'REVERSED';
   enabled?: boolean;
 } & ServerListParams) {
+  const permitted = useQueryPermitted(PURCHASING_READ_PERMISSIONS);
   return useQuery({
     queryKey: GOODS_RECEIPTS_KEYS.list((params || {}) as Record<string, unknown>),
     queryFn: () =>
@@ -39,16 +42,17 @@ export function useGoodsReceipts(params?: {
         billingStatus: params?.billingStatus,
         ...toServerListQuery(params ?? {}),
       }),
-    enabled: params?.enabled !== false,
+    enabled: permitted && params?.enabled !== false,
   });
 }
 
 // Get goods receipt by ID
 export function useGoodsReceipt(id: string) {
+  const permitted = useQueryPermitted(PURCHASING_READ_PERMISSIONS);
   return useQuery({
     queryKey: GOODS_RECEIPTS_KEYS.detail(id),
     queryFn: () => api.goodsReceipts.getById(id),
-    enabled: !!id,
+    enabled: permitted && !!id,
   });
 }
 

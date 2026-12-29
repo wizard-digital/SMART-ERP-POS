@@ -1,4 +1,7 @@
+import { useContext } from 'react';
 import { Link } from 'react-router-dom';
+import { canOpenNavPath } from '../../authorization/navAccess';
+import { SessionPermissionsContext } from '../../authorization/sessionPermissions';
 import { BarChart3, ChevronRight, Scale } from 'lucide-react';
 
 /** ADR-007 Phase 5C — close package discovery (RP09). */
@@ -86,6 +89,11 @@ const KIND_LABEL: Record<ReportKind, string> = {
 };
 
 export function ReportsLauncher() {
+    const permissions = useContext(SessionPermissionsContext);
+    const visible = permissions
+        ? REPORTS.filter((report) => canOpenNavPath(permissions, report.path))
+        : REPORTS;
+    if (visible.length === 0) return null;
     return (
         <section className="mb-6 rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-100 bg-slate-50/80 flex items-center gap-2">
@@ -98,7 +106,7 @@ export function ReportsLauncher() {
                 </div>
             </div>
             <ul className="divide-y divide-slate-100 sm:grid sm:grid-cols-2 sm:divide-y-0">
-                {REPORTS.map((report) => (
+                {visible.map((report) => (
                     <li key={report.path} className="sm:border-b sm:border-slate-100">
                         <Link
                             to={report.path}

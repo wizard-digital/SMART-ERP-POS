@@ -5,6 +5,8 @@
 
 // Permission Module Types
 export type PermissionModule =
+  | 'invoices'
+  | 'pricing'
   | 'sales'
   | 'inventory'
   | 'accounting'

@@ -38,8 +38,8 @@ describe('sales RBAC policy helpers', () => {
       expect(canProcessRefundType('EXCHANGE', ['sales.exchange'], 'CASHIER')).toBe(true);
     });
 
-    it('falls back to legacy manager sales authority when no RBAC permissions exist', () => {
-      expect(canProcessRefundType('REFUND', [], 'MANAGER')).toBe(true);
+    it('ignores the legacy manager role when no RBAC permissions exist', () => {
+      expect(canProcessRefundType('REFUND', [], 'MANAGER')).toBe(false);
     });
 
     it('does not grant cashier refund authority without explicit RBAC permission', () => {
@@ -61,8 +61,9 @@ describe('sales RBAC policy helpers', () => {
       expect(result.profit).toBe(20);
     });
 
-    it('keeps financial fields for legacy manager when RBAC not loaded', () => {
-      expect(canViewSaleFinancials([], 'MANAGER')).toBe(true);
+    it('hides financial fields from legacy managers without the tick', () => {
+      expect(canViewSaleFinancials([], 'MANAGER')).toBe(false);
+      expect(canViewSaleFinancials([], 'ADMIN')).toBe(false);
     });
   });
 });

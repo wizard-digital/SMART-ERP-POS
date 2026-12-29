@@ -7,7 +7,7 @@ export type LegacyUserRole = 'ADMIN' | 'MANAGER' | 'CASHIER' | 'STAFF';
 
 export interface AuthorizationSubject {
   id: string;
-  /** Legacy users.role column — used only for transition fallback when no RBAC assignments exist */
+  /** Legacy users.role column — informational only, never grants access */
   legacyRole?: string | null;
 }
 

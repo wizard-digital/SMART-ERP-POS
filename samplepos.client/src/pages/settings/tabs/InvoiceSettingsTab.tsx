@@ -1,3 +1,6 @@
+import { EditScope } from '../../../authorization/EditScope';
+import { useHasPermission } from '../../../authorization/useAuthorization';
+import { Can } from '../../../authorization/Can';
 import { useState, useCallback } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import * as Label from '@radix-ui/react-label';
@@ -64,6 +67,7 @@ interface ValidationError {
 // Removed hardcoded API_BASE — uses shared api client
 
 export default function InvoiceSettingsTab() {
+  const canEdit = useHasPermission('admin.update');
   const queryClient = useQueryClient();
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'success' | 'error'>('idle');
   const [errorMessage, setErrorMessage] = useState<string>('');
@@ -185,6 +189,7 @@ export default function InvoiceSettingsTab() {
 
   const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!canEdit) return;
     setSaveStatus('saving');
     setErrorMessage('');
     setValidationErrors([]);
@@ -264,6 +269,7 @@ export default function InvoiceSettingsTab() {
 
   return (
     <form onSubmit={handleSubmit} className="space-y-6">
+      <EditScope editable={canEdit} className="space-y-6">
       {/* Error Alert */}
       {errorMessage && (
         <div className="bg-red-50 border border-red-200 rounded-lg p-4">
@@ -868,15 +874,16 @@ export default function InvoiceSettingsTab() {
           {saveStatus === 'error' && (
             <span className="text-red-600 font-medium">✗ Failed to save settings</span>
           )}
-          <button
+          <Can permission="admin.update"><button
             type="submit"
             disabled={saveStatus === 'saving'}
             className="px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed font-medium transition-colors"
           >
             {saveStatus === 'saving' ? 'Saving...' : 'Save Settings'}
-          </button>
+          </button></Can>
         </div>
       </div>
+      </EditScope>
     </form>
   );
 }

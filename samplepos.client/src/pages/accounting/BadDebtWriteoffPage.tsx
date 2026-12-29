@@ -3,6 +3,7 @@
  * Overdue open invoices → allocate (full/partial, multi-invoice) → post / reverse.
  * Commercial credit notes (4010) are a different path — do not use CN for uncollectibles.
  */
+import { Can } from '../../authorization/Can';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertTriangle, FileWarning, Loader2, ShieldAlert } from 'lucide-react';
@@ -203,12 +204,12 @@ export default function BadDebtWriteoffPage() {
           <div>
             Bad debt write-offs are disabled. Turn on{' '}
             <strong>Enable Bad Debt Write-off</strong> in{' '}
-            <Link
+            <Can permission="system.read" fallback="Settings → System → Tax"><Link
               to="/settings?tab=system&section=tax"
               className="text-amber-900 underline font-medium"
             >
               Settings → System → Tax
-            </Link>{' '}
+            </Link></Can>{' '}
             (Admin). The switch saves immediately — you do not need Save Tax Settings. Then
             return here to post. The workqueue below still lists overdue open invoices.
           </div>

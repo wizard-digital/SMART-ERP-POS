@@ -285,9 +285,9 @@ describe('Restaurant architecture proof (Phase 1)', () => {
     const routes = readRepo('SamplePOS.Server/src/modules/restaurant/restaurantRoutes.ts');
     expect(routes).toMatch(/\/waiters/);
     expect(routes).toMatch(/checks\/:orderId\/waiter/);
-    // Ownership actor must merge legacy pay/manage when RBAC perms empty.
-    expect(routes).toMatch(/legacyRoleGrantsPermission/);
-    expect(routes).toMatch(/restaurant\.edit_others/);
+    // Ownership actor uses only the caller's RBAC permissions.
+    expect(routes).not.toMatch(/legacyRoleGrantsPermission/);
+    expect(routes).toMatch(/req\.authContext\?\.permissions/);
 
     const pos = readRepo('samplepos.client/src/pages/restaurant/RestaurantPosPage.tsx');
     expect(pos).toMatch(/assignWaiter|listWaiters/);
@@ -705,7 +705,7 @@ describe('Restaurant architecture proof (Phase 1)', () => {
     expect(service).toMatch(/canVoidKitchenSentRestaurantItems/);
     expect(service).toMatch(/listVoidTicketsForOrder/);
     const ownership = readRepo('shared/utils/restaurantCheckOwnership.ts');
-    expect(ownership).toMatch(/role === 'ACCOUNTANT'/);
+    expect(ownership).toMatch(/perms\.has\('restaurant\.pay'\)/);
     // Unsent / On bill / KOT — never "New" (confused with bill-printed).
     expect(pos).toMatch(/ticketLineStatus/);
     expect(pos).toMatch(/On bill/);

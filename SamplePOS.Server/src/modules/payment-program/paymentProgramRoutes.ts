@@ -5,7 +5,8 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { authenticate } from '../../middleware/auth.js';
-import { requirePermission } from '../../rbac/middleware.js';
+import { requirePermission, requireAnyPermission } from '../../rbac/middleware.js';
+import { ACCOUNTING_READ_PERMISSIONS } from '@shared/authorization/accessGroups.js';
 import { asyncHandler, ValidationError } from '../../middleware/errorHandler.js';
 import * as paymentProgramService from './paymentProgramService.js';
 
@@ -22,12 +23,13 @@ const CreatePaymentRunSchema = z.object({
 });
 
 const router = Router();
+const requireAccountingRead = requireAnyPermission([...ACCOUNTING_READ_PERMISSIONS]);
 
 // =========================================
 // PAYMENT RUNS
 // =========================================
 
-router.get('/', authenticate, asyncHandler(async (req, res) => {
+router.get('/', authenticate, requireAccountingRead, asyncHandler(async (req, res) => {
   const page = Math.max(1, parseInt(req.query.page as string) || 1);
   const limit = Math.min(100, Math.max(1, parseInt(req.query.limit as string) || 20));
   const status = req.query.status as string | undefined;
@@ -39,12 +41,12 @@ router.get('/', authenticate, asyncHandler(async (req, res) => {
   });
 }));
 
-router.get('/:id', authenticate, asyncHandler(async (req, res) => {
+router.get('/:id', authenticate, requireAccountingRead, asyncHandler(async (req, res) => {
   const run = await paymentProgramService.getPaymentRunById(req.params.id, req.tenantPool);
   res.json({ success: true, data: run });
 }));
 
-router.get('/:id/items', authenticate, asyncHandler(async (req, res) => {
+router.get('/:id/items', authenticate, requireAccountingRead, asyncHandler(async (req, res) => {
   const items = await paymentProgramService.getPaymentRunItems(req.params.id, req.tenantPool);
   res.json({ success: true, data: items });
 }));

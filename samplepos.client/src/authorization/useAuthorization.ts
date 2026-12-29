@@ -23,6 +23,13 @@ export function useHasAnyPermission(permissionKeys: string[]): boolean {
   return permissionKeys.some((key) => authz.hasPermission(key));
 }
 
+/** Check that every given permission is held */
+export function useHasAllPermissions(permissionKeys: string[]): boolean {
+  const authz = useAuthorization();
+  if (!authz || permissionKeys.length === 0) return false;
+  return permissionKeys.every((key) => authz.hasPermission(key));
+}
+
 import type { UserRole } from '../types';
 
 /** Check permissions synchronously. First argument (roles) is ignored — migration compat only. */
@@ -32,6 +39,6 @@ export function useCanAccess(
 ): boolean {
   const authz = useAuthorization();
   if (!authz) return false;
-  if (!requiredPermissions || requiredPermissions.length === 0) return true;
+  if (!requiredPermissions || requiredPermissions.length === 0) return false;
   return requiredPermissions.some((key) => authz.hasPermission(key));
 }

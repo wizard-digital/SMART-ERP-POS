@@ -2,6 +2,8 @@
  * Deposit Worksheet UI — Undeposited Funds → Cash / Mobile Money / Bank
  */
 
+import { Can } from '../../authorization/Can';
+import { LIQUIDITY_WRITE_PERMISSIONS } from '@shared/authorization/accessGroups';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../../utils/api';
 import { Button } from '../../components/ui/button';
@@ -498,14 +500,14 @@ export default function DepositWorksheetPage({ embedded = false }: { embedded?: 
               <span>{formatCurrency(depositAmount)}</span>
             </div>
           </div>
-          <Button
+          <Can anyOf={[...LIQUIDITY_WRITE_PERMISSIONS]}><Button
             className="w-full"
             disabled={posting || !canPost}
             onClick={() => void createAndPost()}
           >
             {posting ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
             <span className={posting ? 'ml-2' : ''}>Create &amp; post deposit</span>
-          </Button>
+          </Button></Can>
         </div>
       </div>
     </div>

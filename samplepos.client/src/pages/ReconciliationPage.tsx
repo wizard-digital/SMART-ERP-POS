@@ -93,7 +93,7 @@ function parsePeriodFromDate(asOfDate: string): { year: number; month: number } 
     return { year: d.getFullYear(), month: d.getMonth() + 1 };
 }
 
-type LaneDataStatus = 'loading' | 'ready' | 'error' | 'skipped';
+type LaneDataStatus = 'loading' | 'ready' | 'error';
 
 export default function ReconciliationPage() {
     const { isLoading: authLoading } = useAuth();
@@ -105,15 +105,13 @@ export default function ReconciliationPage() {
     const { year, month } = parsePeriodFromDate(asOfDate);
     const periodLabel = formatPeriodLabel(year, month);
 
-    const needsLaneData = !access.isAuditorView;
-
     const healthQuery = useQuery({
         queryKey: ['financial-health', asOfDate],
         queryFn: () => fetchFinancialHealth(asOfDate),
         staleTime: 30_000,
         retry: 1,
         refetchOnWindowFocus: false,
-        enabled: needsLaneData && !authLoading,
+        enabled: !authLoading,
     });
 
     // Cash difference is optional enrichment — do not block the tower on legacy summary.
@@ -123,7 +121,7 @@ export default function ReconciliationPage() {
         staleTime: 30_000,
         retry: 0,
         refetchOnWindowFocus: false,
-        enabled: needsLaneData && !authLoading,
+        enabled: !authLoading,
     });
 
     const governanceQuery = useQuery({
@@ -134,9 +132,7 @@ export default function ReconciliationPage() {
         enabled: access.showPeriodClose,
     });
 
-    const laneDataStatus: LaneDataStatus = !needsLaneData
-        ? 'skipped'
-        : authLoading || (healthQuery.isPending && healthQuery.data === undefined)
+    const laneDataStatus: LaneDataStatus = authLoading || (healthQuery.isPending && healthQuery.data === undefined)
           ? 'loading'
           : healthQuery.isError
             ? 'error'
@@ -202,7 +198,7 @@ export default function ReconciliationPage() {
     };
 
     const isRefreshing = healthQuery.isFetching && laneDataStatus === 'ready';
-    const healthLoading = laneDataStatus === 'loading' && needsLaneData;
+    const healthLoading = laneDataStatus === 'loading';
 
     return (
         <div className="p-4 lg:p-6 max-w-7xl mx-auto">
@@ -309,22 +305,7 @@ export default function ReconciliationPage() {
                 <WorkspaceSectionLoading label="Loading control account health…" />
             )}
 
-            {!access.isAuditorView && (
-                <WorkspaceLauncherGrid launchers={launchers} sectionRef={launcherRef} />
-            )}
-
-            {access.isAuditorView && (
-                <div className="rounded-xl border border-slate-200 bg-slate-50 p-6 text-center text-sm text-slate-600 mb-6">
-                    <p className="font-medium text-slate-800">Auditor view</p>
-                    <p className="mt-1">
-                        Use{' '}
-                        <Link to="/accounting/financial-diagnostics" className="underline">
-                            Financial diagnostics
-                        </Link>{' '}
-                        for audit evidence and governance.
-                    </p>
-                </div>
-            )}
+            <WorkspaceLauncherGrid launchers={launchers} sectionRef={launcherRef} />
         </div>
     );
 }

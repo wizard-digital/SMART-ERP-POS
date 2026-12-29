@@ -1,4 +1,6 @@
 import { useMemo } from 'react';
+import { useCanFollowLink } from '../../authorization/useCanFollowLink';
+import { useHasPermission } from '../../authorization/useAuthorization';
 import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { format } from 'date-fns';
@@ -71,6 +73,8 @@ export default function GeneralLedgerReviewPage() {
     const [searchParams, setSearchParams] = useSearchParams();
     const asOfDate = searchParams.get('asOfDate') ?? format(new Date(), 'yyyy-MM-dd');
     const accountHighlight = searchParams.get('account') ?? undefined;
+    const canReadLedger = useHasPermission('accounting.read');
+    const canFollow = useCanFollowLink();
 
     const healthQuery = useQuery({
         queryKey: ['financial-health', asOfDate],
@@ -89,6 +93,7 @@ export default function GeneralLedgerReviewPage() {
         queryKey: ['trial-balance-totals', asOfDate],
         queryFn: () => fetchTrialBalanceTotals(asOfDate),
         staleTime: 30_000,
+        enabled: canReadLedger,
     });
 
     const { data: pendingApprovals } = usePendingApprovals();
@@ -163,6 +168,7 @@ export default function GeneralLedgerReviewPage() {
             },
         ];
     }, [asOfDate, accountHighlight, pendingCount, tb]);
+    const visibleTasks = useMemo(() => tasks.filter((task) => canFollow(task.path)), [tasks, canFollow]);
 
     return (
         <ReconciliationWorkspaceShell
@@ -177,7 +183,7 @@ export default function GeneralLedgerReviewPage() {
                     onClick={() => {
                         void healthQuery.refetch();
                         void summaryQuery.refetch();
-                        void trialBalanceQuery.refetch();
+                        if (canReadLedger) void trialBalanceQuery.refetch();
                     }}
                     disabled={isLoading}
                     className="px-3 py-2 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700 flex items-center gap-2 disabled:opacity-50"
@@ -222,7 +228,7 @@ export default function GeneralLedgerReviewPage() {
                         </div>
                     )}
 
-                    <GlReviewTaskGrid tasks={tasks} />
+                    <GlReviewTaskGrid tasks={visibleTasks} />
 
                     {healthQuery.data && (
                         <GlReviewControlAccounts

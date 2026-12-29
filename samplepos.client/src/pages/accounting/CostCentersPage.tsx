@@ -1,3 +1,4 @@
+import { Can } from '../../authorization/Can';
 import { useState } from 'react';
 import { useCostCenters, useCostCenterHierarchy, useCreateCostCenter, useUpdateCostCenter } from '../../hooks/useAccountingModules';
 import { Building2, Plus, ChevronRight, ChevronDown, FolderTree, Edit2, X } from 'lucide-react';
@@ -73,12 +74,12 @@ export default function CostCentersPage() {
             <FolderTree className="h-4 w-4 mr-2" />
             {viewMode === 'list' ? 'Hierarchy' : 'List'} View
           </button>
-          <button
+          <Can permission="accounting.manage"><button
             onClick={() => { setShowForm(true); setEditItem(null); setForm({ code: '', name: '', description: '', parentId: '' }); }}
             className="inline-flex items-center px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm"
           >
             <Plus className="h-4 w-4 mr-2" /> Add Cost Center
-          </button>
+          </button></Can>
         </div>
       </div>
 
@@ -187,9 +188,9 @@ export default function CostCentersPage() {
                     </span>
                   </td>
                   <td className="px-6 py-4 text-right">
-                    <button onClick={() => startEdit(cc)} className="text-blue-600 hover:text-blue-800">
+                    <Can permission="accounting.manage"><button onClick={() => startEdit(cc)} className="text-blue-600 hover:text-blue-800">
                       <Edit2 className="h-4 w-4" />
-                    </button>
+                    </button></Can>
                   </td>
                 </tr>
               ))}

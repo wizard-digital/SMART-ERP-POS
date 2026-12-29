@@ -1,3 +1,4 @@
+import { Can } from '../../authorization/Can';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import {
     ChevronDown, ChevronRight, Printer, Download,
@@ -267,10 +268,10 @@ export default function BalanceSheetPage() {
                         <Printer className="h-4 w-4 mr-1" />
                         Print
                     </Button>
-                    <Button variant="outline" size="sm" onClick={handleExportCSV} disabled={!data}>
+                    <Can permission="accounting.export"><Button variant="outline" size="sm" onClick={handleExportCSV} disabled={!data}>
                         <Download className="h-4 w-4 mr-1" />
                         CSV
-                    </Button>
+                    </Button></Can>
                 </div>
             </div>
 

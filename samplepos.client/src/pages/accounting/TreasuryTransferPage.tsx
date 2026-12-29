@@ -3,6 +3,8 @@
  * Quiet by default: policy essays live behind hover/focus help, not always-on copy.
  */
 
+import { Can } from '../../authorization/Can';
+import { LIQUIDITY_WRITE_PERMISSIONS } from '@shared/authorization/accessGroups';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { api } from '../../utils/api';
 import { Button } from '../../components/ui/button';
@@ -320,14 +322,14 @@ export default function TreasuryTransferPage({ embedded = false }: { embedded?: 
             <Label>Memo</Label>
             <Input value={memo} onChange={(e) => setMemo(e.target.value)} placeholder="Optional" />
           </div>
-          <Button
+          <Can anyOf={[...LIQUIDITY_WRITE_PERMISSIONS]}><Button
             className="w-full"
             disabled={posting || enabled === false || !!blockReason || !(Number(amount) > 0)}
             onClick={() => void submit()}
           >
             {posting ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
             <span className={posting ? 'ml-2' : ''}>Post transfer</span>
-          </Button>
+          </Button></Can>
         </div>
 
         <div className="rounded-lg border p-4 text-sm space-y-3">

@@ -74,7 +74,7 @@ function runTests(cwd, label, pattern, runner = 'jest') {
   const cmd =
     runner === 'vitest'
       ? ['npm', 'test', '--', 'run', ...pattern.split(/\s+/).filter(Boolean)]
-      : ['npm', 'test', '--', ...pattern.split(/\s+/).filter(Boolean)];
+      : ['npm', 'test', '--', '--forceExit', ...pattern.split(/\s+/).filter(Boolean)];
 
   const result = spawnSync(cmd[0], cmd.slice(1), {
     cwd,
@@ -127,9 +127,9 @@ assert(
   'authenticate wires loadAuthorizationContext'
 );
 assert(
-  fileContains('SamplePOS.Server/src/rbac/middleware.ts', 'legacyRoleGrantsPermission'),
+  fileNotContains('SamplePOS.Server/src/rbac/middleware.ts', 'legacyRoleGrantsPermission'),
   'Phase 0',
-  'RBAC middleware uses shared legacy fallback'
+  'RBAC middleware grants only ticked permissions'
 );
 
 // ─── Phase 1: Server services ──────────────────────────────────────────────

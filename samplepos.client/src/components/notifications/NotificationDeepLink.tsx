@@ -1,9 +1,9 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
 import { getAccessToken } from '../../hooks/useTokenRefresh';
 import { apiClient } from '../../utils/api';
-import { isNotificationId, toInAppLocation } from '../../lib/notificationNavigation';
+import { isNotificationId, resolvePermittedNotificationPath, toInAppLocation } from '../../lib/notificationNavigation';
 
 function stripNid(search: string): string {
   const params = new URLSearchParams(search);
@@ -20,14 +20,16 @@ function stripNid(search: string): string {
  * force-logs-out, and bouncing to settings first is the black-screen blink.
  */
 export default function NotificationDeepLink() {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, isLoading, permissions } = useAuth();
+  const permissionsRef = useRef(permissions);
+  permissionsRef.current = permissions;
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const location = useLocation();
   const nid = params.get('nid');
 
   useEffect(() => {
-    if (!isAuthenticated || !getAccessToken()) return;
+    if (!isAuthenticated || isLoading || !getAccessToken()) return;
     if (!isNotificationId(nid)) return;
     let cancelled = false;
     (async () => {
@@ -35,7 +37,7 @@ export default function NotificationDeepLink() {
         const res = await apiClient.get(`/notifications/${nid}`, { silentErrorToast: true });
         const path = res.data?.data?.navigationPath;
         if (!cancelled) {
-          const next = toInAppLocation(path);
+          const next = toInAppLocation(resolvePermittedNotificationPath(path, permissionsRef.current));
           navigate({ pathname: next.pathname, search: next.search }, { replace: true });
         }
       } catch {
@@ -47,7 +49,7 @@ export default function NotificationDeepLink() {
     return () => {
       cancelled = true;
     };
-  }, [nid, isAuthenticated, navigate, location.search, location.pathname]);
+  }, [nid, isAuthenticated, isLoading, navigate, location.search, location.pathname]);
 
   return null;
 }

@@ -17,8 +17,6 @@ export const TRANSFER_PERMISSION_KEYS = {
     RECEIVE: 'inventory.transfer.receive',
     DIRECT: 'inventory.transfer.direct',
     OVERRIDE: 'inventory.transfer.override',
-    /** Legacy — grants full transfer workflow */
-    LEGACY_APPROVE: 'inventory.approve',
 } as const;
 
 export type TransferPermissionKey =

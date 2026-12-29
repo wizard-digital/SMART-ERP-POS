@@ -4,7 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import Layout from '../../components/Layout';
 import { api } from '../../utils/api';
 import { formatCurrency } from '../../utils/currency';
-import { useHasPermission } from '../../authorization/useAuthorization';
+import { useHasAnyPermission } from '../../authorization/useAuthorization';
 import { BUSINESS_TIMEZONE } from '../../utils/businessDate';
 import { toast } from 'react-hot-toast';
 // ── Types ────────────────────────────────────────────────────────────
@@ -34,8 +34,8 @@ interface PendingOrder {
 export default function OrdersQueuePage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const canPay = useHasPermission('orders.pay');
-  const canCancel = useHasPermission('orders.cancel');
+  const canPay = useHasAnyPermission(['orders.pay', 'restaurant.pay']);
+  const canCancel = useHasAnyPermission(['orders.cancel', 'orders.create']);
   const [cancelOrderId, setCancelOrderId] = useState<string | null>(null);
   const [cancelReason, setCancelReason] = useState('');
 

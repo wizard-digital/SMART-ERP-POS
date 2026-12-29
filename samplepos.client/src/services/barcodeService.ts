@@ -131,6 +131,14 @@ export async function getProductCatalog(): Promise<Product[]> {
     }
   }
 
+  // GET /products requires inventory.read.
+  try {
+    const perms = JSON.parse(localStorage.getItem('rbac_permissions') || '[]') as unknown;
+    if (!Array.isArray(perms) || !perms.includes('inventory.read')) return [];
+  } catch {
+    return [];
+  }
+
   // Fetch from API using centralized apiClient (handles auth automatically)
   try {
     const response = await apiClient.get('/products', {

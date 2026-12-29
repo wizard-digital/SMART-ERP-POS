@@ -9,6 +9,8 @@
  * - Unusual amount alerts
  */
 
+import { Can } from '../../authorization/Can';
+import { useHasPermission } from '../../authorization/useAuthorization';
 import React, { useState } from 'react';
 import {
     AlertCircle,
@@ -56,6 +58,7 @@ const severityConfig: Record<string, { variant: 'default' | 'secondary' | 'destr
 
 export const BankAlertsTab: React.FC = () => {
     const [activeTab, setActiveTab] = useState('NEW');
+    const canUpdate = useHasPermission('banking.update');
     const [selectedAlert, setSelectedAlert] = useState<BankAlert | null>(null);
     const [resolutionNotes, setResolutionNotes] = useState('');
     const [isResolving, setIsResolving] = useState(false);
@@ -156,14 +159,14 @@ export const BankAlertsTab: React.FC = () => {
                         Monitor and resolve banking alerts
                     </p>
                 </div>
-                <Button
+                <Can permission="banking.update"><Button
                     onClick={handleRunChecks}
                     disabled={checkLowBalancesMutation.isPending || checkOverdueMutation.isPending}
                 >
                     <RefreshCw className={`h-4 w-4 mr-2 ${(checkLowBalancesMutation.isPending || checkOverdueMutation.isPending) ? 'animate-spin' : ''
                         }`} />
                     Run Checks
-                </Button>
+                </Button></Can>
             </div>
 
             {/* Alert Status Tabs */}
@@ -249,7 +252,7 @@ export const BankAlertsTab: React.FC = () => {
                                                             >
                                                                 <Eye className="h-4 w-4" />
                                                             </Button>
-                                                            {activeTab === 'NEW' && (
+                                                            {canUpdate && activeTab === 'NEW' && (
                                                                 <>
                                                                     <Button
                                                                         variant="ghost"
@@ -357,7 +360,7 @@ export const BankAlertsTab: React.FC = () => {
                     )}
 
                     <DialogFooter>
-                        {selectedAlert?.status === 'NEW' && !isResolving && (
+                        {canUpdate && selectedAlert?.status === 'NEW' && !isResolving && (
                             <>
                                 <Button
                                     variant="outline"
@@ -388,7 +391,7 @@ export const BankAlertsTab: React.FC = () => {
                                 </Button>
                             </>
                         )}
-                        {selectedAlert?.status !== 'NEW' && (
+                        {(selectedAlert?.status !== 'NEW' || !canUpdate) && (
                             <Button variant="outline" onClick={() => setSelectedAlert(null)}>
                                 Close
                             </Button>

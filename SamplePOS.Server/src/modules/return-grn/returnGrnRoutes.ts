@@ -7,7 +7,8 @@
 
 import { Router } from 'express';
 import { authenticate } from '../../middleware/auth.js';
-import { requirePermission } from '../../rbac/middleware.js';
+import { requirePermission, requireAnyPermission } from '../../rbac/middleware.js';
+import { PURCHASING_READ_PERMISSIONS } from '@shared/authorization/accessGroups.js';
 import { returnGrnController } from './returnGrnController.js';
 
 export const returnGrnRoutes = Router();
@@ -16,6 +17,7 @@ export const returnGrnRoutes = Router();
 returnGrnRoutes.get(
     '/',
     authenticate,
+    requireAnyPermission([...PURCHASING_READ_PERMISSIONS]),
     returnGrnController.list,
 );
 
@@ -23,6 +25,7 @@ returnGrnRoutes.get(
 returnGrnRoutes.get(
     '/grn/:id/returnable',
     authenticate,
+    requireAnyPermission([...PURCHASING_READ_PERMISSIONS]),
     returnGrnController.getReturnableItems,
 );
 
@@ -30,6 +33,7 @@ returnGrnRoutes.get(
 returnGrnRoutes.get(
     '/grn/:id',
     authenticate,
+    requireAnyPermission([...PURCHASING_READ_PERMISSIONS]),
     returnGrnController.getByGrnId,
 );
 
@@ -37,6 +41,7 @@ returnGrnRoutes.get(
 returnGrnRoutes.get(
     '/:id',
     authenticate,
+    requireAnyPermission([...PURCHASING_READ_PERMISSIONS]),
     returnGrnController.getById,
 );
 

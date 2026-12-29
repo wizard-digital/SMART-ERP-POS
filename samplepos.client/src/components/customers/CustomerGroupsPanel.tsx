@@ -42,6 +42,8 @@ export default function CustomerGroupsPanel() {
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
 
   const canManage = useCanAccess([], ['customers.create']);
+  const canUpdateGroup = useCanAccess([], ['customers.update']);
+  const canDeleteGroup = useCanAccess([], ['customers.delete']);
 
   const { data: groups, isLoading, error } = useCustomerGroupsList(
     search ? { search } : undefined,
@@ -138,22 +140,22 @@ export default function CustomerGroupsPanel() {
                     </p>
                   )}
                 </div>
-                {canManage && (
+                {(canUpdateGroup || canDeleteGroup) && (
                   <div className="flex items-center gap-1 ml-2 shrink-0">
-                    <button
+                    {canUpdateGroup && <button
                       onClick={(e) => { e.stopPropagation(); setEditGroup(group); setShowCreate(true); }}
                       className="p-1.5 text-gray-400 hover:text-blue-600 rounded"
                       title="Edit group"
                     >
                       ✎
-                    </button>
-                    <button
+                    </button>}
+                    {canDeleteGroup && <button
                       onClick={(e) => { e.stopPropagation(); setConfirmDelete(group.id); }}
                       className="p-1.5 text-gray-400 hover:text-red-600 rounded"
                       title="Delete group"
                     >
                       ✕
-                    </button>
+                    </button>}
                   </div>
                 )}
               </div>
@@ -183,7 +185,7 @@ export default function CustomerGroupsPanel() {
       {selectedGroupId && (
         <GroupMembersPanel
           groupId={selectedGroupId}
-          canManage={canManage}
+          canManage={canUpdateGroup}
         />
       )}
 

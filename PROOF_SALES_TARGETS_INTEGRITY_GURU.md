@@ -1,6 +1,6 @@
 # Sales Targets Integrity (Guru)
 
-Proven: 2026-10-04T15:53:01.747Z
+Proven: 2026-12-29T18:47:54.090Z
 Gates: 30/30
 
 Opt-in flag default off; Money.round precision; Kampala toUtcRange achievement; progress embed; admin self-approve SoD; no client revenue duplicate math; API/UI gated
@@ -27,7 +27,7 @@ Opt-in flag default off; Money.round precision; Kampala toUtcRange achievement; 
 - PASS PREC_VOIDED_BY_RETURN: VOIDED_BY_RETURN + refund nets to zero
 - PASS PREC_VOID_EXCL: VOID sales excluded
 - PASS SOD_MANAGER: non-admin creator cannot self-approve
-- PASS SOD_ADMIN_OK: ADMIN/SUPER_ADMIN may self-approve
+- PASS SOD_ADMIN_OK: admin.update holders may self-approve
 - PASS ZOD_NO_MASS_ASSIGN: CreateSalesTargetSchema is .strict() without achievement/status fields
 - PASS EMBED_SALES: Sales embeds strip
 - PASS EMBED_DASH: Dashboard embeds strip

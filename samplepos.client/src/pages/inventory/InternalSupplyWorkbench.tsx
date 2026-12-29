@@ -9,12 +9,15 @@
  */
 import { NavLink, Outlet, Navigate, useLocation } from 'react-router-dom';
 import { useMemo } from 'react';
+import { useAuth } from '../../hooks/useAuth';
+import { hasAnyPermission, hasWarehouseTransferAccess } from '@shared/utils/warehouseRbac';
 import { useMultistoreEnabled } from '../../hooks/useMultistore';
 import { useRequisitionEngineEnabled } from '../../hooks/useRequisitionEngineEnabled';
 import { useStoreIssueAccessEnabled } from '../../hooks/useInternalIssueEngineEnabled';
 import { useStoreTransfers } from '../../hooks/useWarehouse';
 import {
   INTERNAL_SUPPLY_FULFILL_ROUTE,
+  INTERNAL_SUPPLY_ISSUE_PERMISSIONS,
   INTERNAL_SUPPLY_ISSUE_ROUTE,
   INTERNAL_SUPPLY_REQUESTS_ROUTE,
   resolveInternalSupplyArea,
@@ -32,8 +35,13 @@ export default function InternalSupplyWorkbench() {
   const location = useLocation();
   const { isMultistoreEnabled, isLoading: multiLoading } = useMultistoreEnabled();
   const { data: engineEnabled = false, isLoading: engineLoading } = useRequisitionEngineEnabled();
-  const { data: storeIssueAccess = false } = useStoreIssueAccessEnabled();
-  const { data: transfers = [] } = useStoreTransfers(Boolean(isMultistoreEnabled && engineEnabled));
+  const { data: storeIssueAccess = false, isLoading: issueLoading } = useStoreIssueAccessEnabled();
+  const { permissions } = useAuth();
+  const held = permissions ?? new Set<string>();
+  const canRequest = hasWarehouseTransferAccess(held);
+  const canFulfill = canRequest;
+  const canIssue = storeIssueAccess && hasAnyPermission(held, INTERNAL_SUPPLY_ISSUE_PERMISSIONS);
+  const { data: transfers = [] } = useStoreTransfers(Boolean(isMultistoreEnabled && engineEnabled && canFulfill));
 
   const area = resolveInternalSupplyArea(location.pathname);
   const fulfillOpen = useMemo(() => {
@@ -44,7 +52,7 @@ export default function InternalSupplyWorkbench() {
     ).length;
   }, [transfers]);
 
-  if (multiLoading || engineLoading) {
+  if (multiLoading || engineLoading || (issueLoading && !canRequest)) {
     return (
       <div className="p-6 text-sm text-gray-500" data-internal-supply-boot="true">
         Loading internal supply…
@@ -53,7 +61,13 @@ export default function InternalSupplyWorkbench() {
   }
 
   if (!isMultistoreEnabled || !engineEnabled) {
-    return <Navigate to="/inventory/store-transfers" replace />;
+    return <Navigate to={canRequest ? '/inventory/store-transfers' : '/kitchen/store-issues'} replace />;
+  }
+
+  const areaAllowed = { requests: canRequest, fulfill: canFulfill, issue: canIssue }[area];
+  if (!areaAllowed && (area !== 'issue' || !issueLoading)) {
+    const fallback = canRequest ? INTERNAL_SUPPLY_REQUESTS_ROUTE : canIssue ? INTERNAL_SUPPLY_ISSUE_ROUTE : '/dashboard';
+    return <Navigate to={fallback} replace />;
   }
 
   const outletCtx: InternalSupplyWorkbenchContext = {
@@ -95,6 +109,7 @@ export default function InternalSupplyWorkbench() {
               role="tablist"
               data-internal-supply-workbench-tabs="true"
             >
+              {canRequest && (
               <NavLink
                 to={INTERNAL_SUPPLY_REQUESTS_ROUTE}
                 end
@@ -107,6 +122,8 @@ export default function InternalSupplyWorkbench() {
                   requisition
                 </span>
               </NavLink>
+              )}
+              {canFulfill && (
               <NavLink
                 to={INTERNAL_SUPPLY_FULFILL_ROUTE}
                 role="tab"
@@ -127,7 +144,8 @@ export default function InternalSupplyWorkbench() {
                   </span>
                 )}
               </NavLink>
-              {storeIssueAccess && (
+              )}
+              {canIssue && (
                 <NavLink
                   to={INTERNAL_SUPPLY_ISSUE_ROUTE}
                   role="tab"

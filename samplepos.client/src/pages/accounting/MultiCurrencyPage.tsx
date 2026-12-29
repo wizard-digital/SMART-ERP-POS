@@ -1,3 +1,4 @@
+import { Can } from '../../authorization/Can';
 import { useState } from 'react';
 import { useCurrencies, useCurrencyConfig, useSetExchangeRate, useUpdateCurrencyConfig } from '../../hooks/useAccountingModules';
 import { api, getErrorMessage } from '../../utils/api';
@@ -83,9 +84,9 @@ export default function MultiCurrencyPage() {
           <p className="text-sm text-gray-500 mt-1">Manage currencies, exchange rates, and conversions</p>
         </div>
         {tab === 'rates' && (
-          <button onClick={() => setShowRateForm(true)} className="inline-flex items-center px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm">
+          <Can permission="accounting.manage"><button onClick={() => setShowRateForm(true)} className="inline-flex items-center px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm">
             <Plus className="h-4 w-4 mr-2" /> Set Rate
-          </button>
+          </button></Can>
         )}
       </div>
 
@@ -98,9 +99,9 @@ export default function MultiCurrencyPage() {
             <span className="text-sm font-bold text-blue-700">{config.functionalCurrency || 'Not Set'}</span>
           </div>
         </div>
-        <button onClick={() => { setTab('config'); startConfigEdit(); }} className="text-xs text-blue-600 hover:text-blue-800 font-medium">
+        <Can permission="accounting.manage"><button onClick={() => { setTab('config'); startConfigEdit(); }} className="text-xs text-blue-600 hover:text-blue-800 font-medium">
           <Settings className="h-4 w-4" />
-        </button>
+        </button></Can>
       </div>
 
       {/* Tabs */}
@@ -269,7 +270,7 @@ export default function MultiCurrencyPage() {
                   <div className="text-sm font-medium text-gray-700">Functional Currency</div>
                   <div className="text-lg font-bold">{config.functionalCurrency || 'Not configured'}</div>
                 </div>
-                <button onClick={startConfigEdit} className="px-4 py-2 border rounded-lg text-sm hover:bg-gray-100">Edit</button>
+                <Can permission="accounting.manage"><button onClick={startConfigEdit} className="px-4 py-2 border rounded-lg text-sm hover:bg-gray-100">Edit</button></Can>
               </div>
               <div className="p-4 bg-gray-50 rounded-lg">
                 <div className="text-sm font-medium text-gray-700">Reporting Currency</div>

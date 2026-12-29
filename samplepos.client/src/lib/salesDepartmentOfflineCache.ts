@@ -61,6 +61,29 @@ export function getCachedRegisterDefaultSalesDepartmentId(): string | null {
   return readJson<string | null>(REGISTER_DEFAULT_KEY, null);
 }
 
+export type SalesDepartmentOfflineSnapshot = {
+  departments: CachedSalesDepartment[];
+  policy: CachedSalesDepartmentPolicy;
+};
+
+/** Warm the cache from GET /sales-departments/offline-snapshot. Failures keep the prior cache. */
+export async function warmSalesDepartmentSnapshot(
+  fetchSnapshot: () => Promise<SalesDepartmentOfflineSnapshot | null | undefined>,
+): Promise<void> {
+  let snapshot: SalesDepartmentOfflineSnapshot | null | undefined;
+  try {
+    snapshot = await fetchSnapshot();
+  } catch {
+    return;
+  }
+  if (!snapshot || !Array.isArray(snapshot.departments) || !snapshot.policy) return;
+  const { departments, policy } = snapshot;
+  await warmSalesDepartmentOfflineCache({
+    listDepartments: async () => departments,
+    getPolicy: async () => policy,
+  });
+}
+
 /**
  * Warm departments + policy when online (FOH / POS). Failures are non-fatal.
  */

@@ -1,6 +1,6 @@
 {
   "feature": "SALES_TARGETS_INTEGRITY_GURU",
-  "provenAt": "2026-10-04T15:53:01.747Z",
+  "provenAt": "2026-12-29T18:47:54.090Z",
   "contract": "Opt-in flag default off; Money.round precision; Kampala toUtcRange achievement; progress embed; admin self-approve SoD; no client revenue duplicate math; API/UI gated",
   "browserHarness": "NOT_AVAILABLE — structural + pure achievement matrix",
   "gates": [
@@ -117,7 +117,7 @@
     {
       "id": "SOD_ADMIN_OK",
       "ok": true,
-      "detail": "ADMIN/SUPER_ADMIN may self-approve"
+      "detail": "admin.update holders may self-approve"
     },
     {
       "id": "ZOD_NO_MASS_ASSIGN",

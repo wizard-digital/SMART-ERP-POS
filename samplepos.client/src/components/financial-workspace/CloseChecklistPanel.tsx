@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { PermittedLink as Link } from '../../authorization/PermittedLink';
 import {
     AlertTriangle,
     CheckCircle,

@@ -1,3 +1,4 @@
+import { Can } from '../../authorization/Can';
 import { useState, useEffect, type ReactNode } from 'react';
 import { pickHrDisbursementAccount } from '@shared/hr/hrDisbursementAccount';
 import {
@@ -28,6 +29,9 @@ import Layout from '../../components/Layout';
 import { DatePicker } from '../../components/ui/date-picker';
 import { apiClient, getErrorMessage } from '../../utils/api';
 import type { ApiResponse } from '../../utils/api';
+import { rbacApi } from '../../api/rbac';
+import { rbacQueryKeys } from '../../hooks/useRbac';
+import { useHasPermission } from '../../authorization/useAuthorization';
 import { downloadFile } from '../../utils/download';
 
 // ============================================================================
@@ -444,9 +448,9 @@ function DepartmentsTab() {
         <div className="space-y-4">
             <div className="flex items-center justify-between">
                 <h2 className="text-lg font-semibold text-gray-900">Departments</h2>
-                <button onClick={() => { resetForm(); setShowForm(true); }} className="px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-medium hover:bg-indigo-700">
+                <Can permission="hr.create"><button onClick={() => { resetForm(); setShowForm(true); }} className="px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-medium hover:bg-indigo-700">
                     + New Department
-                </button>
+                </button></Can>
             </div>
 
             {showForm && (
@@ -484,8 +488,8 @@ function DepartmentsTab() {
                                     <td className="px-4 py-3 font-medium text-gray-900">{d.name}</td>
                                     <td className="px-4 py-3 text-gray-500">{formatTimestampDate(d.createdAt)}</td>
                                     <td className="px-4 py-3 text-right space-x-2">
-                                        <button onClick={() => startEdit(d)} className="text-indigo-600 hover:text-indigo-800 text-xs font-medium">Edit</button>
-                                        <button onClick={() => { if (confirm('Delete this department?')) delMut.mutate(d.id); }} className="text-red-600 hover:text-red-800 text-xs font-medium">Delete</button>
+                                        <Can permission="hr.update"><button onClick={() => startEdit(d)} className="text-indigo-600 hover:text-indigo-800 text-xs font-medium">Edit</button></Can>
+                                        <Can permission="hr.delete"><button onClick={() => { if (confirm('Delete this department?')) delMut.mutate(d.id); }} className="text-red-600 hover:text-red-800 text-xs font-medium">Delete</button></Can>
                                     </td>
                                 </tr>
                             ))}
@@ -533,9 +537,9 @@ function PositionsTab() {
         <div className="space-y-4">
             <div className="flex items-center justify-between">
                 <h2 className="text-lg font-semibold text-gray-900">Positions</h2>
-                <button onClick={() => { resetForm(); setShowForm(true); }} className="px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-medium hover:bg-indigo-700">
+                <Can permission="hr.create"><button onClick={() => { resetForm(); setShowForm(true); }} className="px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-medium hover:bg-indigo-700">
                     + New Position
-                </button>
+                </button></Can>
             </div>
 
             {showForm && (
@@ -579,8 +583,8 @@ function PositionsTab() {
                                     <td className="px-4 py-3 text-right text-gray-700">{fmtCurrency(p.baseSalary)}</td>
                                     <td className="px-4 py-3 text-gray-500">{formatTimestampDate(p.createdAt)}</td>
                                     <td className="px-4 py-3 text-right space-x-2">
-                                        <button onClick={() => startEdit(p)} className="text-indigo-600 hover:text-indigo-800 text-xs font-medium">Edit</button>
-                                        <button onClick={() => { if (confirm('Delete this position?')) delMut.mutate(p.id); }} className="text-red-600 hover:text-red-800 text-xs font-medium">Delete</button>
+                                        <Can permission="hr.update"><button onClick={() => startEdit(p)} className="text-indigo-600 hover:text-indigo-800 text-xs font-medium">Edit</button></Can>
+                                        <Can permission="hr.delete"><button onClick={() => { if (confirm('Delete this position?')) delMut.mutate(p.id); }} className="text-red-600 hover:text-red-800 text-xs font-medium">Delete</button></Can>
                                     </td>
                                 </tr>
                             ))}
@@ -606,6 +610,7 @@ interface EmpContractRow {
 }
 
 function EmployeeContractsPanel({ employeeId, onClose }: { employeeId: string; onClose: () => void }) {
+    const canUpdate = useHasPermission('hr.update');
     const qc = useQueryClient();
     const [renewForm, setRenewForm] = useState({ startDate: '', endDate: '', notes: '' });
     const [convertTo, setConvertTo] = useState<'PERMANENT' | 'CONTRACT'>('PERMANENT');
@@ -704,7 +709,7 @@ function EmployeeContractsPanel({ employeeId, onClose }: { employeeId: string; o
                 </table>
             )}
 
-            {open && (
+            {open && canUpdate && (
                 <div className="border-t pt-3 space-y-3">
                     <p className="text-xs font-medium text-gray-700">
                         Open: {open.employmentType} ? {open.status}
@@ -808,7 +813,15 @@ function EmployeesTab() {
     const [statusFilter, setStatusFilter] = useState<string>('');
     const [typeFilter, setTypeFilter] = useState<string>('');
     const [createLoginForId, setCreateLoginForId] = useState<string | null>(null);
-    const [loginForm, setLoginForm] = useState({ email: '', password: '', role: 'CASHIER' });
+    const [loginForm, setLoginForm] = useState({ email: '', password: '', rbacRoleId: '' });
+    const canUpdateHr = useHasPermission('hr.update');
+    const canCreateUsers = useHasPermission('system.users_create');
+    const canCreateLogin = canUpdateHr && canCreateUsers;
+    const { data: loginRoles = [] } = useQuery({
+        queryKey: rbacQueryKeys.roles,
+        queryFn: () => rbacApi.getRoles(),
+        enabled: canCreateLogin && Boolean(createLoginForId),
+    });
     const [form, setForm] = useState(emptyEmployeeForm);
     const [contractsForId, setContractsForId] = useState<string | null>(null);
 
@@ -923,13 +936,13 @@ function EmployeesTab() {
             hrApi.createRelatedUser(createLoginForId!, {
                 email: loginForm.email,
                 password: loginForm.password,
-                role: loginForm.role,
+                rbacRoleId: loginForm.rbacRoleId,
             }),
         onSuccess: () => {
             qc.invalidateQueries({ queryKey: ['hr', 'employees'] });
             qc.invalidateQueries({ queryKey: ['hr', 'linkable-users'] });
             setCreateLoginForId(null);
-            setLoginForm({ email: '', password: '', role: 'CASHIER' });
+            setLoginForm({ email: '', password: '', rbacRoleId: '' });
         },
     });
 
@@ -970,9 +983,9 @@ function EmployeesTab() {
                         Enterprise HR master (identity, next of kin, NSSF/TIN, bank/MoMo). Monthly allowance is contractual payroll gross ? daily transport stays in Expenses.
                     </p>
                 </div>
-                <button onClick={() => { resetForm(); setShowForm(true); }} className="px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-medium hover:bg-indigo-700">
+                <Can permission="hr.create"><button onClick={() => { resetForm(); setShowForm(true); }} className="px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-medium hover:bg-indigo-700">
                     + New Employee
-                </button>
+                </button></Can>
             </div>
 
             <div className="flex gap-3 flex-wrap">
@@ -1234,19 +1247,19 @@ function EmployeesTab() {
                             <input type="password" value={loginForm.password} onChange={(e) => setLoginForm(f => ({ ...f, password: e.target.value }))} className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm" placeholder="Min 8 chars, mixed case, digit, special" />
                         </div>
                         <div>
-                            <label className="block text-xs font-medium text-gray-600 mb-1">Role</label>
-                            <select value={loginForm.role} onChange={(e) => setLoginForm(f => ({ ...f, role: e.target.value }))} className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm">
-                                <option value="CASHIER">Cashier</option>
-                                <option value="STAFF">Staff</option>
-                                <option value="MANAGER">Manager</option>
-                                <option value="ADMIN">Admin</option>
+                            <label className="block text-xs font-medium text-gray-600 mb-1">Role *</label>
+                            <select aria-label="Login role" value={loginForm.rbacRoleId} onChange={(e) => setLoginForm(f => ({ ...f, rbacRoleId: e.target.value }))} className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm">
+                                <option value="">Select a role...</option>
+                                {loginRoles.map((role) => (
+                                    <option key={role.id} value={role.id}>{role.name}</option>
+                                ))}
                             </select>
                         </div>
                     </div>
                     <div className="flex gap-2 mt-4">
                         <button
                             onClick={() => createLoginMut.mutate()}
-                            disabled={!loginForm.email.trim() || loginForm.password.length < 8 || createLoginMut.isPending}
+                            disabled={!loginForm.email.trim() || loginForm.password.length < 8 || !loginForm.rbacRoleId || createLoginMut.isPending}
                             className="px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-medium hover:bg-indigo-700 disabled:opacity-50"
                         >
                             {createLoginMut.isPending ? 'Creating...' : 'Create & Link Login'}
@@ -1303,9 +1316,9 @@ function EmployeesTab() {
                                         <span className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${statusBadge(e.status)}`}>{e.status}</span>
                                     </td>
                                     <td className="px-4 py-3 text-right space-x-2 whitespace-nowrap">
-                                        <button onClick={() => startEdit(e)} className="text-indigo-600 hover:text-indigo-800 text-xs font-medium">Edit</button>
+                                        <Can permission="hr.update"><button onClick={() => startEdit(e)} className="text-indigo-600 hover:text-indigo-800 text-xs font-medium">Edit</button></Can>
                                         <button onClick={() => setContractsForId(e.id)} className="text-indigo-600 hover:text-indigo-800 text-xs font-medium">Contracts</button>
-                                        <button
+                                        <Can permission="hr.update"><button
                                             onClick={() => {
                                                 const basic = prompt(
                                                     `New basic salary for ${e.firstName} ${e.lastName} (effective today)`,
@@ -1329,15 +1342,15 @@ function EmployeesTab() {
                                             className="text-violet-600 hover:text-violet-800 text-xs font-medium"
                                         >
                                             Promote
-                                        </button>
-                                        {!e.userId && e.status === 'ACTIVE' && (
+                                        </button></Can>
+                                        {canCreateLogin && !e.userId && e.status === 'ACTIVE' && (
                                             <button
                                                 onClick={() => {
                                                     setCreateLoginForId(e.id);
                                                     setLoginForm({
                                                         email: e.email || '',
                                                         password: '',
-                                                        role: 'CASHIER',
+                                                        rbacRoleId: '',
                                                     });
                                                 }}
                                                 className="text-emerald-600 hover:text-emerald-800 text-xs font-medium"
@@ -1345,7 +1358,7 @@ function EmployeesTab() {
                                                 Create login
                                             </button>
                                         )}
-                                        {e.status === 'ACTIVE' && (
+                                        {canUpdateHr && e.status === 'ACTIVE' && (
                                             <button
                                                 onClick={() => {
                                                     if (confirm(`End employment for ${e.firstName} ${e.lastName}? Related login will be deactivated.`)) {
@@ -1357,7 +1370,7 @@ function EmployeesTab() {
                                                 End
                                             </button>
                                         )}
-                                        <button onClick={() => { if (confirm(`Delete ${e.firstName} ${e.lastName}?`)) delMut.mutate(e.id); }} className="text-red-600 hover:text-red-800 text-xs font-medium">Delete</button>
+                                        <Can permission="hr.delete"><button onClick={() => { if (confirm(`Delete ${e.firstName} ${e.lastName}?`)) delMut.mutate(e.id); }} className="text-red-600 hover:text-red-800 text-xs font-medium">Delete</button></Can>
                                     </td>
                                 </tr>
                             ))}
@@ -1371,6 +1384,7 @@ function EmployeesTab() {
 
 // ---------- Payroll Tab ----------
 function PayrollTab() {
+    const canProcess = useHasPermission('hr.payroll_process');
     const qc = useQueryClient();
     const [selectedPeriodId, setSelectedPeriodId] = useState<string | null>(null);
     const [showCreateForm, setShowCreateForm] = useState(false);
@@ -1527,9 +1541,9 @@ function PayrollTab() {
                             disabled={entries.length === 0}
                         />
                     )}
-                    <button onClick={() => setShowCreateForm(true)} className="px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-medium hover:bg-indigo-700">
+                    <Can permission="hr.create"><button onClick={() => setShowCreateForm(true)} className="px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-medium hover:bg-indigo-700">
                         + New Period
-                    </button>
+                    </button></Can>
                 </div>
             </div>
 
@@ -1626,12 +1640,12 @@ function PayrollTab() {
                                     </div>
                                     <div className="flex gap-2 flex-wrap">
                                         {(selectedPeriod.status === 'OPEN' || selectedPeriod.status === 'PROCESSED') && (
-                                            <button onClick={() => processMut.mutate()} disabled={processMut.isPending} className="px-4 py-2 bg-amber-600 text-white rounded-lg text-sm font-medium hover:bg-amber-700 disabled:opacity-50">
+                                            <Can permission="hr.payroll_process"><button onClick={() => processMut.mutate()} disabled={processMut.isPending} className="px-4 py-2 bg-amber-600 text-white rounded-lg text-sm font-medium hover:bg-amber-700 disabled:opacity-50">
                                                 {processMut.isPending ? 'Processing...' : selectedPeriod.status === 'PROCESSED' ? 'Re-process' : 'Process'}
-                                            </button>
+                                            </button></Can>
                                         )}
                                         {selectedPeriod.status === 'PROCESSED' && (
-                                            <button
+                                            <Can permission="hr.payroll_post"><button
                                                 onClick={() => {
                                                     if (
                                                         confirm(
@@ -1647,17 +1661,17 @@ function PayrollTab() {
                                                 className="px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-medium hover:bg-indigo-700 disabled:opacity-50"
                                             >
                                                 {postMut.isPending ? 'Posting...' : 'Post accrual'}
-                                            </button>
+                                            </button></Can>
                                         )}
                                         {canPay && (
-                                            <button onClick={() => setShowPayForm(true)} className="px-4 py-2 bg-green-600 text-white rounded-lg text-sm font-medium hover:bg-green-700">
+                                            <Can permission="hr.payroll_pay"><button onClick={() => setShowPayForm(true)} className="px-4 py-2 bg-green-600 text-white rounded-lg text-sm font-medium hover:bg-green-700">
                                                 Pay salaries
-                                            </button>
+                                            </button></Can>
                                         )}
                                         {selectedPeriod.status !== 'POSTED' &&
                                             selectedPeriod.status !== 'PARTIALLY_PAID' &&
                                             selectedPeriod.status !== 'PAID' && (
-                                            <button
+                                            <Can permission="hr.delete"><button
                                                 onClick={() => {
                                                     if (confirm('Delete this payroll period and all entries?')) deletePeriodMut.mutate(selectedPeriod.id);
                                                 }}
@@ -1665,7 +1679,7 @@ function PayrollTab() {
                                                 className="px-4 py-2 border border-red-300 text-red-600 rounded-lg text-sm font-medium hover:bg-red-50 disabled:opacity-50"
                                             >
                                                 Delete
-                                            </button>
+                                            </button></Can>
                                         )}
                                     </div>
                                 </div>
@@ -1855,7 +1869,7 @@ function PayrollTab() {
                                 )}
                             </div>
 
-                            {(selectedPeriod.status === 'OPEN' || selectedPeriod.status === 'PROCESSED') && (
+                            {canProcess && (selectedPeriod.status === 'OPEN' || selectedPeriod.status === 'PROCESSED') && (
                                 <div className="bg-white rounded-xl border p-4 space-y-2">
                                     <div className="text-sm font-medium text-gray-800">Period OT / bonus (before Process)</div>
                                     <div className="grid grid-cols-1 md:grid-cols-4 gap-2">
@@ -2050,9 +2064,9 @@ function AdvancesTab() {
                         csvName="staff-advances.csv"
                         disabled={advances.length === 0}
                     />
-                    <button onClick={() => setShowForm(true)} className="px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-medium hover:bg-indigo-700">
+                    <Can permission="hr.advance"><button onClick={() => setShowForm(true)} className="px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-medium hover:bg-indigo-700">
                         + Record advance
-                    </button>
+                    </button></Can>
                 </div>
             </div>
 
@@ -2252,6 +2266,7 @@ function BalancesTab() {
 }
 
 function LeaveTab() {
+    const canUpdate = useHasPermission('hr.update');
     const qc = useQueryClient();
     const [form, setForm] = useState({
         employeeId: '',
@@ -2312,7 +2327,7 @@ function LeaveTab() {
                     Approved unpaid leave overlapping a payroll period reduces basic pay on Process (prorata).
                 </p>
             </div>
-            <div className="bg-white rounded-xl border p-4 grid grid-cols-1 md:grid-cols-5 gap-3">
+            <Can permission="hr.create"><div className="bg-white rounded-xl border p-4 grid grid-cols-1 md:grid-cols-5 gap-3">
                 <select
                     value={form.employeeId}
                     onChange={(e) => setForm((f) => ({ ...f, employeeId: e.target.value }))}
@@ -2346,7 +2361,7 @@ function LeaveTab() {
                 >
                     Request leave
                 </button>
-            </div>
+            </div></Can>
             <div className="bg-white rounded-xl border overflow-hidden">
                 {isLoading ? (
                     <div className="p-8 text-center text-gray-500">Loading?</div>
@@ -2380,7 +2395,7 @@ function LeaveTab() {
                                     <td className="px-4 py-3 text-right">{r.days}</td>
                                     <td className="px-4 py-3">{r.status}</td>
                                     <td className="px-4 py-3 text-right space-x-2">
-                                        {r.status === 'PENDING' && (
+                                        {canUpdate && r.status === 'PENDING' && (
                                             <>
                                                 <button
                                                     className="text-green-700 text-xs font-medium"
@@ -2408,6 +2423,7 @@ function LeaveTab() {
 }
 
 function StatutoryTab() {
+    const canUpdate = useHasPermission('hr.update');
     const qc = useQueryClient();
     const { data: settings, isLoading } = useQuery({
         queryKey: ['hr', 'statutory'],
@@ -2465,7 +2481,7 @@ function StatutoryTab() {
                     Turn off to keep legacy gross - advance = net.
                 </p>
             </div>
-            <div className="bg-white rounded-xl border p-4 space-y-3">
+            <fieldset disabled={!canUpdate} className="bg-white rounded-xl border p-4 space-y-3 min-w-0">
                 <label className="flex items-center gap-2 text-sm">
                     <input
                         type="checkbox"
@@ -2511,17 +2527,17 @@ function StatutoryTab() {
                         />
                     </div>
                 </div>
-                <button
+                <Can permission="hr.update"><button
                     onClick={() => saveMut.mutate()}
                     disabled={saveMut.isPending}
                     className="px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-medium disabled:opacity-50"
                 >
                     Save settings
-                </button>
+                </button></Can>
                 {saveMut.isError && (
                     <p className="text-sm text-red-600">{getErrorMessage(saveMut.error)}</p>
                 )}
-            </div>
+            </fieldset>
         </div>
     );
 }

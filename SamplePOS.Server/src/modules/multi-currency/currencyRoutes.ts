@@ -4,23 +4,25 @@
 
 import { Router } from 'express';
 import { authenticate } from '../../middleware/auth.js';
-import { requirePermission } from '../../rbac/middleware.js';
+import { requirePermission, requireAnyPermission } from '../../rbac/middleware.js';
+import { ACCOUNTING_READ_PERMISSIONS } from '@shared/authorization/accessGroups.js';
 import { asyncHandler, ValidationError } from '../../middleware/errorHandler.js';
 import * as currencyService from './currencyService.js';
 
 const router = Router();
+const requireAccountingRead = requireAnyPermission([...ACCOUNTING_READ_PERMISSIONS]);
 
 // =========================================
 // CURRENCIES
 // =========================================
 
-router.get('/currencies', authenticate, asyncHandler(async (req, res) => {
+router.get('/currencies', authenticate, requireAccountingRead, asyncHandler(async (req, res) => {
   const activeOnly = req.query.activeOnly === 'true';
   const currencies = await currencyService.getCurrencies(activeOnly, req.tenantPool);
   res.json({ success: true, data: currencies });
 }));
 
-router.get('/currencies/:code', authenticate, asyncHandler(async (req, res) => {
+router.get('/currencies/:code', authenticate, requireAccountingRead, asyncHandler(async (req, res) => {
   const currency = await currencyService.getCurrencyByCode(req.params.code, req.tenantPool);
   if (!currency) throw new ValidationError(`Currency ${req.params.code} not found`);
   res.json({ success: true, data: currency });
@@ -40,7 +42,7 @@ router.put('/currencies/:code', authenticate, requirePermission('accounting.mana
 // EXCHANGE RATES
 // =========================================
 
-router.get('/rates', authenticate, asyncHandler(async (req, res) => {
+router.get('/rates', authenticate, requireAccountingRead, asyncHandler(async (req, res) => {
   const rates = await currencyService.getExchangeRates({
     fromCurrency: req.query.from as string,
     toCurrency: req.query.to as string,
@@ -56,7 +58,7 @@ router.post('/rates', authenticate, requirePermission('accounting.manage'), asyn
   res.status(201).json({ success: true, data: rate });
 }));
 
-router.get('/rates/effective', authenticate, asyncHandler(async (req, res) => {
+router.get('/rates/effective', authenticate, requireAccountingRead, asyncHandler(async (req, res) => {
   const { from, to, date, rateType } = req.query;
   if (!from || !to || !date) throw new ValidationError('from, to, and date are required');
   const rate = await currencyService.getEffectiveRate(
@@ -69,7 +71,7 @@ router.get('/rates/effective', authenticate, asyncHandler(async (req, res) => {
 // CONVERSION
 // =========================================
 
-router.get('/convert', authenticate, asyncHandler(async (req, res) => {
+router.get('/convert', authenticate, requireAccountingRead, asyncHandler(async (req, res) => {
   const { amount, from, to, date, rateType } = req.query;
   if (!amount || !from || !to || !date) throw new ValidationError('amount, from, to, and date are required');
   const result = await currencyService.convertAmount(
@@ -83,7 +85,7 @@ router.get('/convert', authenticate, asyncHandler(async (req, res) => {
 // SYSTEM CONFIG
 // =========================================
 
-router.get('/config', authenticate, asyncHandler(async (req, res) => {
+router.get('/config', authenticate, requireAccountingRead, asyncHandler(async (req, res) => {
   const config = await currencyService.getSystemCurrencyConfig(req.tenantPool);
   res.json({ success: true, data: config });
 }));

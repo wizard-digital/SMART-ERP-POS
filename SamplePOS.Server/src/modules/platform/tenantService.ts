@@ -13,6 +13,7 @@ import { tenantRepository } from './tenantRepository.js';
 import { getAllPermissions } from '../../rbac/permissions.js';
 import {
   isSystemAccountantPermission,
+  isSystemAuditorPermission,
   isSystemCashierPermission,
   isSystemManagerPermission,
   isSystemWaiterPermission,
@@ -230,6 +231,8 @@ export const tenantService = {
       if ((rbacCheck[0]?.cnt ?? 0) === 0) {
         logger.info('RBAC roles missing — seeding defaults');
         await this.seedDefaultRbac(tenantPool);
+      } else {
+        await tenantMigrationService.alignNewTenantRbac(tenantPool, input.slug);
       }
 
       const { rows: uomCheck } = await tenantPool.query('SELECT count(*)::int AS cnt FROM uoms');
@@ -1013,7 +1016,7 @@ export const tenantService = {
         {
           name: 'Auditor',
           desc: 'Read-only access for auditing purposes',
-          filter: (p) => p.action === 'read',
+          filter: (p) => isSystemAuditorPermission(p),
         },
         {
           name: 'Accountant',
@@ -1025,7 +1028,7 @@ export const tenantService = {
           desc: 'Inventory and warehouse operations - receiving, stock counts, deliveries',
           filter: (p) =>
             ['inventory', 'delivery'].includes(p.module) ||
-            ['purchasing.read', 'purchasing.post', 'suppliers.read', 'settings.read', 'reports.read'].includes(p.key),
+            ['purchasing.read', 'purchasing.post', 'suppliers.read', 'settings.read', 'reports.inventory_view', 'reports.purchasing_view'].includes(p.key),
         },
         {
           name: 'Sales Representative',
@@ -1036,7 +1039,7 @@ export const tenantService = {
               p.key,
             ) &&
             (['sales', 'customers', 'crm', 'reports', 'quotations'].includes(p.module) ||
-              ['pos.read', 'pos.create', 'inventory.read', 'delivery.read', 'settings.read'].includes(
+              ['pos.read', 'pos.create', 'inventory.read', 'delivery.read', 'delivery.delete', 'settings.read'].includes(
                 p.key,
               )),
         },
@@ -1045,7 +1048,7 @@ export const tenantService = {
           desc: 'Human resources and payroll management',
           filter: (p) =>
             ['hr', 'reports'].includes(p.module) ||
-            ['settings.read', 'accounting.read'].includes(p.key),
+            ['settings.read', 'accounting.read', 'invoices.read', 'pricing.read'].includes(p.key),
         },
       ];
 

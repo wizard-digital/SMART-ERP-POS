@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { PermittedLink as Link } from '../../authorization/PermittedLink';
 import {
     Camera,
     CheckCircle,

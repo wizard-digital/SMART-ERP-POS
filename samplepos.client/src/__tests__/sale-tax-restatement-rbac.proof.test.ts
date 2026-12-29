@@ -62,9 +62,9 @@ describe('PROOF: Omitted VAT sales.tax_restatement permissions', () => {
     expect(page).toMatch(/Apply omitted VAT/);
 
     const hook = readClient('hooks/useBackendPermission.ts');
-    expect(hook).toMatch(/sales\.tax_restatement/);
-    expect(hook).toMatch(/Permission\.EDIT_SALES/);
-    pass('UI + client legacy map');
+    expect(hook).toMatch(/permissions\.has\(permissionKey\)/);
+    expect(hook).not.toMatch(/Permission\.EDIT_SALES/);
+    pass('UI + RBAC-only client hook');
   });
 
   it('API requirePermission and heal SQL align with SSOT key', () => {

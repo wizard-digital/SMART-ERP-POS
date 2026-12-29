@@ -4,6 +4,7 @@
  * Uses tabs: Orders | Routes | Analytics | Track
  */
 
+import { Can } from '../../authorization/Can';
 import { useState, useMemo, useEffect, useCallback } from 'react';
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
@@ -191,18 +192,18 @@ function DeliveryOrdersTab() {
           </select>
         </div>
         <div className="flex items-center gap-2">
-          <button
+          <Can permission="delivery.create"><button
             onClick={() => setShowFromSaleModal(true)}
             className="px-5 py-2.5 bg-white hover:bg-gray-50 text-blue-700 border border-blue-300 rounded-lg font-semibold shadow-sm transition-all whitespace-nowrap"
           >
             📋 From Sale
-          </button>
-          <button
+          </button></Can>
+          <Can permission="delivery.create"><button
             onClick={() => setShowCreateModal(true)}
             className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-semibold shadow transition-all whitespace-nowrap"
           >
             + New Delivery
-          </button>
+          </button></Can>
         </div>
       </div>
 
@@ -261,21 +262,21 @@ function DeliveryOrdersTab() {
                         </button>
                         {order.status !== 'DELIVERED' && order.status !== 'CANCELLED' && (
                           <>
-                            <button
+                            <Can permission="delivery.update"><button
                               onClick={() => { setSelectedOrder(order); setShowStatusModal(true); }}
                               className="px-2 py-1 text-xs bg-blue-50 hover:bg-blue-100 text-blue-700 rounded transition-colors"
                               title="Update status"
                             >
                               📍
-                            </button>
+                            </button></Can>
                             {!order.assignedDriverId && (
-                              <button
+                              <Can permission="delivery.update"><button
                                 onClick={() => { setSelectedOrder(order); setShowDriverModal(true); }}
                                 className="px-2 py-1 text-xs bg-green-50 hover:bg-green-100 text-green-700 rounded transition-colors"
                                 title="Assign driver"
                               >
                                 🚗
-                              </button>
+                              </button></Can>
                             )}
                           </>
                         )}
@@ -394,12 +395,12 @@ function RoutesTab() {
     <div>
       <div className="mb-4 flex items-center justify-between">
         <h2 className="text-lg font-semibold text-gray-900">Delivery Routes</h2>
-        <button
+        <Can permission="delivery.create"><button
           onClick={() => setShowCreateRoute(true)}
           className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-semibold shadow transition-all"
         >
           + Plan Route
-        </button>
+        </button></Can>
       </div>
 
       {isLoading ? (
@@ -1008,8 +1009,8 @@ function DriverAssignModal({ order, onClose, onSuccess }: { order: DeliveryOrder
   const { data: usersData } = useQuery({
     queryKey: ['users-staff'],
     queryFn: async () => {
-      const res = await apiClient.get('/users');
-      return (res.data?.data || []) as Array<{ id: string; full_name: string; role: string }>;
+      const res = await apiClient.get('/users/directory');
+      return (res.data?.data || []) as Array<{ id: string; fullName: string; role: string }>;
     },
   });
 
@@ -1036,7 +1037,7 @@ function DriverAssignModal({ order, onClose, onSuccess }: { order: DeliveryOrder
             <select value={driverId} onChange={(e) => setDriverId(e.target.value)} className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500">
               <option value="">Select a driver...</option>
               {driverCandidates.map((user) => (
-                <option key={user.id} value={user.id}>{user.full_name} ({user.role})</option>
+                <option key={user.id} value={user.id}>{user.fullName} ({user.role})</option>
               ))}
             </select>
           </div>

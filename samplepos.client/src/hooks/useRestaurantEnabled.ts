@@ -107,11 +107,12 @@ export function isRestaurantEnabledSettled(
  * Tenant flag: restaurant_mode_enabled via GET /api/restaurant/enabled
  * Uses localStorage initialData so restaurant tenants never briefly route to retail POS.
  */
-export function useRestaurantEnabled() {
+export function useRestaurantEnabled(enabled = true) {
   const cached = readCachedRestaurantEnabled();
   return useQuery({
     queryKey: restaurantEnabledQueryKey,
     queryFn: fetchRestaurantEnabled,
+    enabled,
     staleTime: 30_000,
     retry: false,
     ...(cached !== null ? { initialData: cached } : {}),
@@ -119,8 +120,8 @@ export function useRestaurantEnabled() {
 }
 
 /** Resolved flag + readiness for home/login redirects. */
-export function useRestaurantModeForRouting() {
-  const query = useRestaurantEnabled();
+export function useRestaurantModeForRouting(enabled = true) {
+  const query = useRestaurantEnabled(enabled);
   const cached = readCachedRestaurantEnabled();
   const restaurantEnabled = query.data ?? cached ?? false;
   const isReady = isRestaurantEnabledSettled(query.isFetched, query.data, cached);

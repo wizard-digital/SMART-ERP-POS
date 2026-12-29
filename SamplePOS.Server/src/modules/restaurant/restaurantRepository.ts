@@ -201,17 +201,15 @@ export const restaurantRepository = {
          u.role
        FROM users u
        WHERE u.is_active = TRUE
-         AND (
-           UPPER(COALESCE(u.role, '')) IN ('ADMIN', 'MANAGER', 'CASHIER', 'WAITER', 'STAFF')
-           OR EXISTS (
-             SELECT 1
-             FROM rbac_user_roles ur
-             JOIN rbac_role_permissions rp ON rp.role_id = ur.role_id
-             WHERE ur.user_id = u.id
-               AND ur.is_active = TRUE
-               AND (ur.expires_at IS NULL OR ur.expires_at > NOW())
-               AND rp.permission_key IN ('restaurant.order', 'restaurant.manage', '*')
-           )
+         AND EXISTS (
+           SELECT 1
+           FROM rbac_user_roles ur
+           JOIN rbac_roles r ON r.id = ur.role_id AND r.is_active = TRUE
+           JOIN rbac_role_permissions rp ON rp.role_id = r.id
+           WHERE ur.user_id = u.id
+             AND ur.is_active = TRUE
+             AND (ur.expires_at IS NULL OR ur.expires_at > NOW())
+             AND rp.permission_key IN ('restaurant.order', 'restaurant.manage')
          )
        ORDER BY u.full_name ASC`,
     );

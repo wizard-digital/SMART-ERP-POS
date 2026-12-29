@@ -38,6 +38,7 @@ import { ReconciliationTab } from '../../components/banking/ReconciliationTab';
 import { BankAlertsTab } from '../../components/banking/BankAlertsTab';
 import { RecurringRulesTab } from '../../components/banking/RecurringRulesTab';
 import { BankReportsTab } from '../../components/banking/BankReportsTab';
+import { useHasPermission } from '../../authorization/useAuthorization';
 import { useBankAccounts, useBankAlerts } from '../../hooks/useBanking';
 import { useTreasuryEnabled } from '../../hooks/useTreasuryEnabled';
 import { formatCurrency } from '../../utils/currency';
@@ -73,6 +74,8 @@ const TAB_ALIASES: Record<string, string> = {
 
 const BankingPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
+  const canViewBankReports = useHasPermission('reports.banking_view');
+  const canImportStatements = useHasPermission('banking.import');
   const { data: accounts = [] } = useBankAccounts();
   const { data: alerts = [] } = useBankAlerts('NEW');
   const { data: treasuryOn = false, isLoading: treasuryLoading } = useTreasuryEnabled();
@@ -85,9 +88,11 @@ const BankingPage: React.FC = () => {
       if (!treasuryOn && !treasuryLoading) return 'accounts';
       return requestedTab;
     }
+    if (requestedTab === 'reports' && !canViewBankReports) return 'accounts';
+    if (requestedTab === 'import' && !canImportStatements) return 'accounts';
     if (CORE_TABS.has(requestedTab)) return requestedTab;
     return 'accounts';
-  }, [requestedTab, treasuryOn, treasuryLoading]);
+  }, [requestedTab, treasuryOn, treasuryLoading, canViewBankReports, canImportStatements]);
 
   useEffect(() => {
     if (treasuryLoading) return;
@@ -188,10 +193,12 @@ const BankingPage: React.FC = () => {
             <ArrowLeftRight className="h-4 w-4" />
             Transactions
           </TabsTrigger>
+          {canImportStatements && (
           <TabsTrigger value="import" className="flex items-center gap-2">
             <FileUp className="h-4 w-4" />
             Import
           </TabsTrigger>
+          )}
           <TabsTrigger value="reconciliation" className="flex items-center gap-2">
             <CheckSquare className="h-4 w-4" />
             Reconcile
@@ -212,10 +219,12 @@ const BankingPage: React.FC = () => {
               </Badge>
             )}
           </TabsTrigger>
+          {canViewBankReports && (
           <TabsTrigger value="reports" className="flex items-center gap-2">
             <BarChart3 className="h-4 w-4" />
             Reports
           </TabsTrigger>
+          )}
         </TabsList>
 
         <TabsContent value="accounts">
@@ -243,9 +252,11 @@ const BankingPage: React.FC = () => {
           <BankTransactionsTab />
         </TabsContent>
 
+        {canImportStatements && (
         <TabsContent value="import">
           <StatementImportTab />
         </TabsContent>
+        )}
 
         <TabsContent value="reconciliation">
           <ReconciliationTab />
@@ -259,9 +270,11 @@ const BankingPage: React.FC = () => {
           <BankAlertsTab />
         </TabsContent>
 
-        <TabsContent value="reports">
-          <BankReportsTab />
-        </TabsContent>
+        {canViewBankReports && (
+          <TabsContent value="reports">
+            <BankReportsTab />
+          </TabsContent>
+        )}
       </Tabs>
     </div>
   );

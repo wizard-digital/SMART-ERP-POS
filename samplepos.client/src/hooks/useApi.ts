@@ -14,6 +14,15 @@ import type {
 } from '../types/inputs';
 import type { ServerListParams } from '../lib/serverListParams';
 import { toServerListQuery } from '../lib/serverListParams';
+import { useQueryPermitted } from '../authorization/sessionPermissions';
+import { SALES_ACCESS_PERMISSIONS } from '@shared/authorization/salesPolicy';
+import {
+  CUSTOMER_DETAIL_PERMISSIONS,
+  CUSTOMER_INVOICE_READ_PERMISSIONS,
+  CUSTOMER_LOOKUP_PERMISSIONS,
+  PURCHASING_READ_PERMISSIONS,
+  STOCK_MOVEMENT_READ_PERMISSIONS,
+} from '@shared/authorization/accessGroups';
 
 // Query Keys for React Query
 export const queryKeys = {
@@ -198,6 +207,7 @@ export function useDeleteProduct() {
 
 // Customer Hooks
 export function useCustomers(page = 1, limit = 50, listParams?: ServerListParams) {
+  const permitted = useQueryPermitted(CUSTOMER_LOOKUP_PERMISSIONS);
   return useQuery({
     queryKey: queryKeys.customers.list(page, limit, listParams),
     queryFn: () => api.customers.list({ page, limit, ...toServerListQuery(listParams ?? {}) }),
@@ -206,14 +216,16 @@ export function useCustomers(page = 1, limit = 50, listParams?: ServerListParams
       pagination: resp.data.pagination,
     }),
     staleTime: 30000,
+    enabled: permitted,
   });
 }
 
 export function useCustomer(id: string) {
+  const permitted = useQueryPermitted(CUSTOMER_LOOKUP_PERMISSIONS);
   return useApiQuery(
     queryKeys.customers.detail(id),
     () => api.customers.getById(id),
-    { enabled: !!id }
+    { enabled: permitted && (!!id) }
   );
 }
 
@@ -274,30 +286,34 @@ export function useDeleteCustomer() {
 }
 
 export function useCustomerSales(customerId: string, page = 1, limit = 50) {
+  const permitted = useQueryPermitted(CUSTOMER_DETAIL_PERMISSIONS);
   return useApiQuery(
     ['customers', 'sales', customerId, page, limit],
     () => api.customers.getSales(customerId, { page, limit }),
-    { enabled: !!customerId, staleTime: 10000 }
+    { enabled: permitted && (!!customerId), staleTime: 10000 }
   );
 }
 
 export function useCustomerTransactions(customerId: string, page = 1, limit = 50) {
+  const permitted = useQueryPermitted(CUSTOMER_DETAIL_PERMISSIONS);
   return useApiQuery(
     ['customers', 'transactions', customerId, page, limit],
     () => api.customers.getTransactions(customerId, { page, limit }),
-    { enabled: !!customerId, staleTime: 10000 }
+    { enabled: permitted && (!!customerId), staleTime: 10000 }
   );
 }
 
 export function useCustomerSummary(customerId: string) {
+  const permitted = useQueryPermitted(CUSTOMER_DETAIL_PERMISSIONS);
   return useApiQuery(
     ['customers', 'summary', customerId],
     () => api.customers.getSummary(customerId),
-    { enabled: !!customerId, staleTime: 30000 }
+    { enabled: permitted && (!!customerId), staleTime: 30000 }
   );
 }
 
 export function useCustomerCenterStats(enabled = true) {
+  const permitted = useQueryPermitted(CUSTOMER_DETAIL_PERMISSIONS);
   return useQuery({
     queryKey: ['customers', 'center-stats'],
     queryFn: () => api.customers.getCenterStats(),
@@ -309,17 +325,18 @@ export function useCustomerCenterStats(enabled = true) {
         customersWithDebt: number;
         recentActivityCount: number;
       },
-    enabled,
+    enabled: permitted && enabled,
     staleTime: 30000,
   });
 }
 
 export function useCustomerStatement(customerId: string, options?: { start?: string; end?: string; page?: number; limit?: number }) {
   const { start, end, page = 1, limit = 100 } = options || {};
+  const permitted = useQueryPermitted(CUSTOMER_DETAIL_PERMISSIONS);
   return useApiQuery(
     queryKeys.customers.statement(customerId, start, end, page, limit),
     () => api.customers.getStatement(customerId, { start, end, page, limit }),
-    { enabled: !!customerId, staleTime: 30000 }
+    { enabled: permitted && (!!customerId), staleTime: 30000 }
   );
 }
 
@@ -328,11 +345,12 @@ export function useCustomerSmartStatement(
   options: { startDate: string; endDate: string },
 ) {
   const { startDate, endDate } = options;
+  const permitted = useQueryPermitted(CUSTOMER_DETAIL_PERMISSIONS);
   return useQuery({
     queryKey: queryKeys.customers.smartStatement(customerId, startDate, endDate),
     queryFn: () => api.customers.getSmartStatement(customerId, { startDate, endDate }),
     select: (res) => res.data?.data,
-    enabled: !!customerId && !!startDate && !!endDate,
+    enabled: permitted && (!!customerId && !!startDate && !!endDate),
     staleTime: 30000,
   });
 }
@@ -351,6 +369,7 @@ export function useSales(
   } & ServerListParams,
 ) {
   const { startDate, endDate, cashierId, status, paymentMethod, search, ...listParams } = filters ?? {};
+  const permitted = useQueryPermitted(SALES_ACCESS_PERMISSIONS);
   return useQuery({
     queryKey: [...queryKeys.sales.list(page, limit, listParams), startDate, endDate, cashierId, status, paymentMethod, search],
     queryFn: () =>
@@ -370,14 +389,16 @@ export function useSales(
       pagination: resp.data.pagination,
     }),
     staleTime: 10000,
+    enabled: permitted,
   });
 }
 
 export function useSale(id: string) {
+  const permitted = useQueryPermitted(SALES_ACCESS_PERMISSIONS);
   return useApiQuery(
     queryKeys.sales.detail(id),
     () => api.sales.getById(id),
-    { enabled: !!id }
+    { enabled: permitted && (!!id) }
   );
 }
 
@@ -405,20 +426,22 @@ export function useSalesSummary(
   groupBy?: string,
   options?: { enabled?: boolean },
 ) {
+  const permitted = useQueryPermitted(SALES_ACCESS_PERMISSIONS);
   return useApiQuery(
     queryKeys.sales.summary(startDate, endDate, groupBy),
     () => api.sales.summary({ startDate, endDate, groupBy }),
-    { staleTime: 60000, enabled: options?.enabled !== false },
+    { staleTime: 60000, enabled: permitted && (options?.enabled !== false) },
   );
 }
 
 // Sales Reports Hooks
 export function useProductSalesSummary(filters?: { startDate?: string; endDate?: string; productId?: string; customerId?: string }) {
   const { startDate, endDate, productId, customerId } = filters || {};
+  const permitted = useQueryPermitted(SALES_ACCESS_PERMISSIONS);
   return useApiQuery(
     queryKeys.sales.productSummary(startDate, endDate, productId, customerId),
     () => api.sales.productSummary({ startDate, endDate, productId, customerId }),
-    { staleTime: 60000 } // 1 minute
+    { staleTime: 60000, enabled: permitted } // 1 minute
   );
 }
 
@@ -427,19 +450,21 @@ export function useTopSellingProducts(
   filters?: { startDate?: string; endDate?: string; enabled?: boolean },
 ) {
   const { startDate, endDate, enabled } = filters || {};
+  const permitted = useQueryPermitted(SALES_ACCESS_PERMISSIONS);
   return useApiQuery(
     queryKeys.sales.topSelling(limit, startDate, endDate),
     () => api.sales.topSelling({ limit, startDate, endDate }),
-    { staleTime: 60000, enabled: enabled !== false },
+    { staleTime: 60000, enabled: permitted && (enabled !== false) },
   );
 }
 
 export function useSalesSummaryByDate(groupBy: 'day' | 'week' | 'month' = 'day', filters?: { startDate?: string; endDate?: string }) {
   const { startDate, endDate } = filters || {};
+  const permitted = useQueryPermitted(SALES_ACCESS_PERMISSIONS);
   return useApiQuery(
     queryKeys.sales.summaryByDate(groupBy, startDate, endDate),
     () => api.sales.summaryByDate({ groupBy, startDate, endDate }),
-    { staleTime: 60000 } // 1 minute
+    { staleTime: 60000, enabled: permitted } // 1 minute
   );
 }
 
@@ -451,10 +476,11 @@ export function useSalesResponsibility(filters?: {
   groupBy?: 'detail' | 'cashier' | 'orderedBy';
 }) {
   const { startDate, endDate, cashierId } = filters || {};
+  const permitted = useQueryPermitted(SALES_ACCESS_PERMISSIONS);
   return useApiQuery(
     queryKeys.sales.responsibility(startDate, endDate, cashierId, undefined, undefined),
     () => api.sales.byCashier({ startDate, endDate, cashierId }),
-    { staleTime: 60000 }
+    { staleTime: 60000, enabled: permitted }
   );
 }
 
@@ -464,10 +490,11 @@ export function useSalesByCashier(filters?: {
   cashierId?: string;
 }) {
   const { startDate, endDate, cashierId } = filters || {};
+  const permitted = useQueryPermitted(SALES_ACCESS_PERMISSIONS);
   return useApiQuery(
     queryKeys.sales.responsibility(startDate, endDate, cashierId, undefined, undefined),
     () => api.sales.byCashier({ startDate, endDate, cashierId }),
-    { staleTime: 60000 }
+    { staleTime: 60000, enabled: permitted }
   );
 }
 
@@ -494,10 +521,11 @@ export function useBusinessPerformance(filters?: BusinessPerformanceFilters) {
     include_stock_adjustments: includeStockAdjustments === false ? 'false' : undefined,
     include_expenses: includeExpenses === false ? 'false' : undefined,
   };
+  const permitted = useQueryPermitted(['reports.financial_view']);
   return useApiQuery(
     queryKeys.reports.businessPerformance(params),
     () => api.reports.businessPerformance(params),
-    { staleTime: 60000, enabled: hasValidDates }
+    { staleTime: 60000, enabled: permitted && (hasValidDates) }
   );
 }
 
@@ -536,18 +564,20 @@ export function useProductsNeedingReorder() {
 
 // Purchase Order Hooks
 export function usePurchaseOrders(page = 1, limit = 50, status?: string) {
+  const permitted = useQueryPermitted(PURCHASING_READ_PERMISSIONS);
   return useApiQuery(
     queryKeys.purchaseOrders.list(page, limit, status),
     () => api.purchaseOrders.list({ page, limit, status }),
-    { staleTime: 30000 }
+    { staleTime: 30000, enabled: permitted }
   );
 }
 
 export function usePurchaseOrder(id: string) {
+  const permitted = useQueryPermitted(PURCHASING_READ_PERMISSIONS);
   return useApiQuery(
     queryKeys.purchaseOrders.detail(id),
     () => api.purchaseOrders.getById(id),
-    { enabled: !!id }
+    { enabled: permitted && (!!id) }
   );
 }
 
@@ -580,18 +610,20 @@ export function useSubmitPurchaseOrder() {
 
 // Goods Receipt Hooks
 export function useGoodsReceipts(page = 1, limit = 50, status?: string) {
+  const permitted = useQueryPermitted(PURCHASING_READ_PERMISSIONS);
   return useApiQuery(
     queryKeys.goodsReceipts.list(page, limit, status),
     () => api.goodsReceipts.list({ page, limit, status }),
-    { staleTime: 30000 }
+    { staleTime: 30000, enabled: permitted }
   );
 }
 
 export function useGoodsReceipt(id: string) {
+  const permitted = useQueryPermitted(PURCHASING_READ_PERMISSIONS);
   return useApiQuery(
     queryKeys.goodsReceipts.detail(id),
     () => api.goodsReceipts.getById(id),
-    { enabled: !!id }
+    { enabled: permitted && (!!id) }
   );
 }
 
@@ -628,18 +660,20 @@ export function useFinalizeGoodsReceipt() {
 
 // Stock Movement Hooks
 export function useStockMovements(page = 1, limit = 100) {
+  const permitted = useQueryPermitted(STOCK_MOVEMENT_READ_PERMISSIONS);
   return useApiQuery(
     queryKeys.stockMovements.list(page, limit),
     () => api.stockMovements.list({ page, limit }),
-    { staleTime: 30000 }
+    { staleTime: 30000, enabled: permitted }
   );
 }
 
 export function useStockMovementsByProduct(productId: string, page = 1, limit = 100) {
+  const permitted = useQueryPermitted(STOCK_MOVEMENT_READ_PERMISSIONS);
   return useApiQuery(
     queryKeys.stockMovements.byProduct(productId),
     () => api.stockMovements.byProduct(productId, { page, limit }),
-    { enabled: !!productId }
+    { enabled: permitted && (!!productId) }
   );
 }
 
@@ -648,26 +682,29 @@ export { getErrorMessage, getSuccessMessage, hasAlerts };
 
 // Invoice Hooks
 export function useInvoices(page = 1, limit = 50, customerId?: string) {
+  const permitted = useQueryPermitted(CUSTOMER_INVOICE_READ_PERMISSIONS);
   return useApiQuery(
     queryKeys.invoices.list(page, limit, customerId),
     () => api.invoices.list({ page, limit, customerId }),
-    { staleTime: 15000 }
+    { staleTime: 15000, enabled: permitted }
   );
 }
 
 export function useInvoice(id: string) {
+  const permitted = useQueryPermitted(CUSTOMER_INVOICE_READ_PERMISSIONS);
   return useApiQuery(
     queryKeys.invoices.detail(id),
     () => api.invoices.getById(id),
-    { enabled: !!id }
+    { enabled: permitted && (!!id) }
   );
 }
 
 export function useInvoicePayments(id: string) {
+  const permitted = useQueryPermitted(CUSTOMER_INVOICE_READ_PERMISSIONS);
   return useApiQuery(
     queryKeys.invoices.payments(id),
     () => api.invoices.getPayments(id),
-    { enabled: !!id, staleTime: 10000 }
+    { enabled: permitted && (!!id), staleTime: 10000 }
   );
 }
 

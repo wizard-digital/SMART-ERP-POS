@@ -1,3 +1,4 @@
+import { Can } from '../../authorization/Can';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -278,26 +279,26 @@ export default function WithholdingTaxPage() {
             <FileBarChart2 className="h-4 w-4 mr-2" />
             Tax reports
           </Link>
-          <Button
+          <Can permission="accounting.manage"><Button
             variant="outline"
             className="border-orange-300 text-orange-800 bg-orange-50 hover:bg-orange-100"
             onClick={() => setIsRemitModalOpen(true)}
           >
             <Landmark className="h-4 w-4 mr-2" />
             Remit Payable
-          </Button>
-          <Button
+          </Button></Can>
+          <Can permission="accounting.manage"><Button
             variant="outline"
             className="border-sky-300 text-sky-800 bg-sky-50 hover:bg-sky-100"
             onClick={() => setIsRecoverModalOpen(true)}
           >
             <Banknote className="h-4 w-4 mr-2" />
             Recover Receivable
-          </Button>
-          <Button onClick={() => setIsTypeModalOpen(true)}>
+          </Button></Can>
+          <Can permission="accounting.manage"><Button onClick={() => setIsTypeModalOpen(true)}>
             <Plus className="h-4 w-4 mr-2" />
             Add WHT Type
-          </Button>
+          </Button></Can>
         </div>
       </div>
 

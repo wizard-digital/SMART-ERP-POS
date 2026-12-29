@@ -8,6 +8,7 @@ import {
   ERR_LOT_WRITE_DOWN_ADMIN_ONLY,
   lotWriteDownAdminDeniedMessage,
 } from '@shared/inventory-lot/lotWriteDown.js';
+import { loadUserPermissionKeys } from '../../authorization/serviceAuth.js';
 import { writeDownNearExpiryLot } from './lotWriteDownService.js';
 
 const router = Router();
@@ -19,11 +20,7 @@ const WriteDownSchema = z.object({
   memo: z.string().max(2000).optional(),
 });
 
-/**
- * ADMIN-only gate for clearance markdown.
- * Does NOT use inventory.adjust — managers/cashiers with adjust cannot bypass.
- * Prefers users.role from DB; falls back to JWT role only if DB row missing.
- */
+/** Requires the admin.update tick on one of the caller's assigned roles. */
 async function requireLotWriteDownAdmin(
   req: Request,
   res: Response,
@@ -34,19 +31,14 @@ async function requireLotWriteDownAdmin(
     return;
   }
   const pool = req.tenantPool || globalPool;
-  let actorRole: string | null | undefined = req.user.role;
+  let actorPermissions: Set<string>;
   try {
-    const roleRes = await pool.query<{ role: string | null }>(
-      `SELECT role FROM users WHERE id = $1`,
-      [req.user.id],
-    );
-    if (roleRes.rows[0]) {
-      actorRole = roleRes.rows[0].role;
-    }
-  } catch {
-    // Keep JWT role fallback if users table unavailable mid-migration.
+    actorPermissions = await loadUserPermissionKeys(pool, req.user.id);
+  } catch (error) {
+    next(error);
+    return;
   }
-  if (!canPerformLotWriteDown(actorRole)) {
+  if (!canPerformLotWriteDown(actorPermissions)) {
     res.status(403).json({
       success: false,
       error: lotWriteDownAdminDeniedMessage(),

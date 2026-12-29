@@ -1,3 +1,4 @@
+import { Can } from '../../authorization/Can';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useFiscalYearStatus, useCloseFiscalYear } from '../../hooks/useAccountingModules';
@@ -35,13 +36,13 @@ export default function FiscalYearClosePage() {
           </h1>
           <p className="text-gray-500 mt-1">Close P&L accounts and transfer net income to Retained Earnings</p>
         </div>
-        <Link
+        <Can permission="accounting.manage"><Link
           to="/accounting/gl-integrity"
           className="flex items-center gap-2 px-4 py-2 text-sm text-blue-600 border border-blue-200 rounded-lg hover:bg-blue-50"
         >
           <ShieldCheck className="h-4 w-4" />
           Run Pre-Close Audit
-        </Link>
+        </Link></Can>
       </div>
 
       {/* Year Selector */}
@@ -114,7 +115,7 @@ export default function FiscalYearClosePage() {
           {/* Action */}
           {!status.isClosed && (
             <div className="p-6">
-              <button
+              <Can permission="accounting.manage"><button
                 onClick={handleClose}
                 disabled={closeMutation.isPending || status.openPeriods > 0}
                 className="flex items-center gap-2 px-6 py-3 bg-red-600 text-white rounded-lg hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed"
@@ -125,7 +126,7 @@ export default function FiscalYearClosePage() {
                   <Lock className="h-4 w-4" />
                 )}
                 Close Fiscal Year {year}
-              </button>
+              </button></Can>
               {status.openPeriods > 0 && (
                 <p className="mt-2 text-sm text-red-600">
                   All periods must be closed before closing the fiscal year.

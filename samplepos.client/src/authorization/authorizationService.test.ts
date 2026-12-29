@@ -12,22 +12,23 @@ describe('ClientAuthorizationService', () => {
     expect(authz.hasPermission('inventory.delete')).toBe(false);
   });
 
-  it('uses legacy fallback only when no RBAC permissions loaded', () => {
+  it('denies everything when no RBAC permissions are assigned', () => {
     const authz = createClientAuthorization(
       { id: 'u1', role: 'CASHIER' },
       new Set()
     )!;
-    expect(authz.hasPermission('orders.read')).toBe(true);
+    expect(authz.hasPermission('orders.read')).toBe(false);
     expect(authz.hasPermission('inventory.adjust')).toBe(false);
   });
 
-  it('ADMIN is allowed even when RBAC set is incomplete (missing orders.*)', () => {
+  it('ADMIN holds only the permissions ticked on its role', () => {
     const authz = createClientAuthorization(
       { id: 'u1', role: 'ADMIN' },
       new Set(['pos.read', 'sales.read', 'admin.update'])
     )!;
-    expect(authz.hasPermission('orders.read')).toBe(true);
-    expect(authz.hasPermission('orders.pay')).toBe(true);
+    expect(authz.hasPermission('pos.read')).toBe(true);
+    expect(authz.hasPermission('orders.read')).toBe(false);
+    expect(authz.hasPermission('orders.pay')).toBe(false);
   });
 
   it('renamed role with permissions does not need role name match', () => {

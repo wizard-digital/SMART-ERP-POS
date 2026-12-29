@@ -1,3 +1,5 @@
+import { Can } from '../../authorization/Can';
+import { useHasPermission } from '../../authorization/useAuthorization';
 import { useState, useEffect, useMemo, useRef } from 'react';
 import {
   useAssetCategories, useCreateAssetCategory, useAssets, useCreateAsset, useRunDepreciation,
@@ -95,6 +97,7 @@ const STATUS_CONFIG: Record<string, { bg: string; text: string; icon: typeof Che
 
 // ─── Component ──────────────────────────────────────────────────────
 export default function AssetAccountingPage() {
+  const canManage = useHasPermission('accounting.manage');
   const [activeTab, setActiveTab] = useState<TabId>('register');
   const [showCategoryForm, setShowCategoryForm] = useState(false);
   const [showAssetForm, setShowAssetForm] = useState(false);
@@ -333,27 +336,27 @@ export default function AssetAccountingPage() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <button
+          <Can permission="accounting.manage"><button
             onClick={() => setShowDepRun(true)}
             className="inline-flex items-center px-3 py-2 text-sm border border-amber-300 bg-amber-50 text-amber-800 rounded-lg hover:bg-amber-100 transition-colors"
           >
             <Play className="h-4 w-4 mr-2" /> Run Depreciation
-          </button>
+          </button></Can>
           {activeTab === 'register' && (
-            <button
+            <Can permission="accounting.manage"><button
               onClick={() => setShowAssetForm(true)}
               className="inline-flex items-center px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm transition-colors"
             >
               <Plus className="h-4 w-4 mr-2" /> Acquire Asset
-            </button>
+            </button></Can>
           )}
           {activeTab === 'categories' && (
-            <button
+            <Can permission="accounting.manage"><button
               onClick={() => setShowCategoryForm(true)}
               className="inline-flex items-center px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm transition-colors"
             >
               <Plus className="h-4 w-4 mr-2" /> New Asset Class
-            </button>
+            </button></Can>
           )}
         </div>
       </div>
@@ -374,7 +377,7 @@ export default function AssetAccountingPage() {
             { id: 'categories' as TabId, label: 'Asset Classes', icon: Settings, count: cats.length },
             { id: 'depreciation' as TabId, label: 'Depreciation', icon: TrendingDown },
             { id: 'corrections' as TabId, label: 'Cutover Fix', icon: ShieldAlert },
-          ]).map(tab => (
+          ]).filter((tab) => tab.id !== 'corrections' || canManage).map(tab => (
             <button
               key={tab.id}
               onClick={() => setActiveTab(tab.id)}
@@ -740,12 +743,12 @@ export default function AssetAccountingPage() {
                         Removes asset from register and posts disposal journal: DR Cash + Accum. Depr., CR Fixed Asset, +/– Gain/Loss.
                       </p>
                     </div>
-                    <button
+                    <Can permission="accounting.manage"><button
                       onClick={() => { setDisposeForm({ disposalDate: '', disposalAmount: '0' }); setShowDisposeForm(true); }}
                       className="ml-4 px-3 py-1.5 text-sm bg-red-600 text-white rounded-lg hover:bg-red-700 inline-flex items-center gap-1.5 shrink-0"
                     >
                       <Trash2 className="h-3.5 w-3.5" /> Dispose
-                    </button>
+                    </button></Can>
                   </div>
                 ) : (
                   <form onSubmit={handleDispose} className="space-y-3">
@@ -825,10 +828,10 @@ export default function AssetAccountingPage() {
                   : 'Try adjusting your search or filters.'}
               </p>
               {assetList.length === 0 && (
-                <button onClick={() => setShowAssetForm(true)}
+                <Can permission="accounting.manage"><button onClick={() => setShowAssetForm(true)}
                   className="mt-4 px-4 py-2 bg-blue-600 text-white rounded-lg text-sm hover:bg-blue-700 inline-flex items-center">
                   <Plus className="h-4 w-4 mr-1" /> Acquire Asset
-                </button>
+                </button></Can>
               )}
             </div>
           ) : (
@@ -906,10 +909,10 @@ export default function AssetAccountingPage() {
               <p className="text-sm text-gray-500 mt-1">
                 Asset classes define depreciation rules and GL account mapping for fixed assets.
               </p>
-              <button onClick={() => setShowCategoryForm(true)}
+              <Can permission="accounting.manage"><button onClick={() => setShowCategoryForm(true)}
                 className="mt-4 px-4 py-2 bg-blue-600 text-white rounded-lg text-sm hover:bg-blue-700 inline-flex items-center">
                 <Plus className="h-4 w-4 mr-1" /> Create First Asset Class
-              </button>
+              </button></Can>
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -993,22 +996,22 @@ export default function AssetAccountingPage() {
                 </p>
               </div>
               <div className="flex gap-2">
-                <button
+                <Can permission="accounting.manage"><button
                   onClick={handleCutoverPreview}
                   disabled={cutoverPreview.isPending}
                   className="inline-flex items-center px-4 py-2 bg-amber-50 text-amber-800 border border-amber-300 rounded-lg text-sm hover:bg-amber-100 disabled:opacity-50 transition-colors"
                 >
                   <ShieldAlert className="h-4 w-4 mr-2" />
                   {cutoverPreview.isPending ? 'Scanning...' : 'Preview Candidates'}
-                </button>
+                </button></Can>
                 {cutoverPreviewData && cutoverPreviewData.candidatesFound > 0 && (
-                  <button
+                  <Can permission="accounting.manage"><button
                     onClick={() => setShowApplyConfirm(true)}
                     className="inline-flex items-center px-4 py-2 bg-orange-600 text-white rounded-lg text-sm hover:bg-orange-700 transition-colors"
                   >
                     <CheckCircle className="h-4 w-4 mr-2" />
                     Apply {cutoverPreviewData.results.filter(r => r.status === 'APPLIED').length} Corrections
-                  </button>
+                  </button></Can>
                 )}
               </div>
             </div>
@@ -1066,10 +1069,10 @@ export default function AssetAccountingPage() {
                 <h3 className="text-base font-semibold text-gray-900">Active Assets — Depreciation Status</h3>
                 <p className="text-xs text-gray-500">Assets eligible for periodic depreciation</p>
               </div>
-              <button onClick={() => setShowDepRun(true)}
+              <Can permission="accounting.manage"><button onClick={() => setShowDepRun(true)}
                 className="inline-flex items-center px-3 py-1.5 text-sm bg-amber-50 text-amber-800 border border-amber-300 rounded-lg hover:bg-amber-100">
                 <Play className="h-3.5 w-3.5 mr-1.5" /> Run Depreciation
-              </button>
+              </button></Can>
             </div>
             <div className="overflow-x-auto">
               <table className="min-w-full divide-y divide-gray-200">

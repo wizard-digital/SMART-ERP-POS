@@ -12,7 +12,6 @@ import {
 } from '../../rbac/middleware.js';
 import { asyncHandler } from '../../middleware/errorHandler.js';
 import { pool as globalPool } from '../../db/pool.js';
-import { legacyRoleGrantsPermission } from '@shared/authorization/legacyRoleFallback.js';
 import {
   AmendSalesTargetSchema,
   CancelSalesTargetSchema,
@@ -28,8 +27,6 @@ import { isSalesTargetsEnabled } from './salesTargetSettings.js';
 
 const router = Router();
 router.use(authenticate);
-
-const TARGET_PERMS = ['targets.read', 'targets.manage', 'targets.approve'] as const;
 
 function poolOf(req: Request) {
   return req.tenantPool || globalPool;
@@ -70,12 +67,6 @@ async function actorOf(req: Request): Promise<ActorContext> {
     } catch {
       permissionKeys = [];
     }
-  }
-
-  if (permissionKeys.length === 0 && req.user?.role) {
-    permissionKeys = TARGET_PERMS.filter((k) =>
-      legacyRoleGrantsPermission(req.user!.role, k),
-    );
   }
 
   return {

@@ -3,7 +3,8 @@
 
 import { Router } from 'express';
 import { authenticate } from '../../middleware/auth.js';
-import { requirePermission } from '../../rbac/middleware.js';
+import { requireAnyPermission, requirePermission } from '../../rbac/middleware.js';
+import { SUPPLIER_LOOKUP_PERMISSIONS } from '@shared/authorization/accessGroups.js';
 import {
   getSuppliers,
   getSupplier,
@@ -23,7 +24,12 @@ import {
 const router = Router();
 
 // View routes
-router.get('/', authenticate, requirePermission('suppliers.read'), getSuppliers);
+router.get(
+  '/',
+  authenticate,
+  requireAnyPermission([...SUPPLIER_LOOKUP_PERMISSIONS]),
+  getSuppliers,
+);
 router.get('/search', authenticate, requirePermission('suppliers.read'), searchSuppliers);
 router.get('/by-number/:supplierNumber', authenticate, requirePermission('suppliers.read'), getSupplierByNumber);
 router.get('/:id', authenticate, requirePermission('suppliers.read'), getSupplier);

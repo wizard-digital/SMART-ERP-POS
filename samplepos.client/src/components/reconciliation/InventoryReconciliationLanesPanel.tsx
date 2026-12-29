@@ -1,3 +1,5 @@
+import { Can } from '../../authorization/Can';
+import { GL_REPAIR_PERMISSIONS } from '@shared/authorization/accessGroups';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Database, History, RefreshCw, ShieldCheck } from 'lucide-react';
@@ -108,7 +110,7 @@ export function InventoryReconciliationLanesPanel({ asOfDate }: Props) {
                     onToggleExpand={() => toggleLane('cache')}
                     entityColumnLabel="Product"
                     action={
-                        <button
+                        <Can allOf={[...GL_REPAIR_PERMISSIONS]}><button
                             type="button"
                             onClick={() => refreshCacheMutation.mutate()}
                             disabled={refreshCacheMutation.isPending}
@@ -118,7 +120,7 @@ export function InventoryReconciliationLanesPanel({ asOfDate }: Props) {
                                 className={`h-3.5 w-3.5 ${refreshCacheMutation.isPending ? 'animate-spin' : ''}`}
                             />
                             Refresh Balances
-                        </button>
+                        </button></Can>
                     }
                 />
             )}
@@ -132,12 +134,12 @@ export function InventoryReconciliationLanesPanel({ asOfDate }: Props) {
                     entityColumnLabel="Product / store"
                     expandLabel="View Quarantine Lines"
                     action={
-                        <a
+                        <Can permission="inventory.read"><a
                             href="/inventory/quarantine"
                             className="px-3 py-1.5 text-sm bg-gray-100 hover:bg-gray-200 rounded font-medium"
                         >
                             Open workqueue
-                        </a>
+                        </a></Can>
                     }
                 />
             )}

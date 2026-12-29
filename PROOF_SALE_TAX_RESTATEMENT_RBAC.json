@@ -1,5 +1,5 @@
 {
-  "at": "2026-08-14T07:38:25.738Z",
+  "at": "2026-12-29T18:47:43.348Z",
   "permission": "sales.tax_restatement",
   "allowRoles": [
     "super administrator",
@@ -178,9 +178,9 @@
       "detail": "button not gated on sales.update alone"
     },
     {
-      "id": "CLIENT_LEGACY_MAP",
+      "id": "CLIENT_RBAC_ONLY",
       "ok": true,
-      "detail": "BACKEND_TO_LEGACY maps tax_restatement"
+      "detail": "useBackendPermission reads only the RBAC permission set"
     },
     {
       "id": "SEED_REP_DENY",

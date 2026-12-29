@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../utils/api';
 import { useMultistoreEnabled } from './useMultistore';
+import { useQueryPermitted } from '../authorization/sessionPermissions';
 
 export interface PosAssignedStore {
   storeLocationId: string | null;
@@ -12,7 +13,9 @@ export interface PosAssignedStore {
  * Backend-resolved POS store (active selling location) — never user-selectable.
  */
 export function usePosAssignedStore() {
-  const { isMultistoreEnabled } = useMultistoreEnabled();
+  const { isMultistoreEnabled: multistoreOn } = useMultistoreEnabled();
+  const canSeeStock = useQueryPermitted(['inventory.read']);
+  const isMultistoreEnabled = multistoreOn && canSeeStock;
 
   return useQuery({
     queryKey: ['pos', 'assigned-store', isMultistoreEnabled],

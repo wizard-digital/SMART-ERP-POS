@@ -1,3 +1,4 @@
+import { useHasPermission } from '../../authorization/useAuthorization';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { StoreNetworkLayout } from '../../components/inventory/StoreNetworkLayout';
@@ -25,6 +26,7 @@ import toast from 'react-hot-toast';
 type AssortmentSortField = 'product' | 'category' | 'policy';
 
 export default function StoreAssortmentMatrixPage() {
+  const canManageAssortment = useHasPermission('inventory.manage');
   const [search, setSearch] = useState('');
   const [searchInput, setSearchInput] = useState('');
   const [filterCategory, setFilterCategory] = useState('all');
@@ -247,8 +249,8 @@ export default function StoreAssortmentMatrixPage() {
                           <td key={cell.storeLocationId} className="px-2 py-2 text-center align-top">
                             <button
                               type="button"
-                              disabled={updateCell.isPending}
-                              title={`Click to change — ${assortmentStatusLabel(cell.status)}`}
+                              disabled={updateCell.isPending || !canManageAssortment}
+                              title={canManageAssortment ? `Click to change — ${assortmentStatusLabel(cell.status)}` : assortmentStatusLabel(cell.status)}
                               onClick={() =>
                                 void handleCellClick(
                                   row.productId,

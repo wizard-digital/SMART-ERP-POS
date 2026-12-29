@@ -10,6 +10,7 @@
  * Also exposes an "Opening Stock" mode for adding NEW stock with valuation.
  */
 
+import { Can } from '../../authorization/Can';
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, getErrorMessage } from '../../utils/api';
@@ -110,12 +111,12 @@ export function DamagedItemsBanner({
                         These items cannot be sold or adjusted until cost is set.
                     </span>
                 </div>
-                <button
+                <Can permission="inventory.update"><button
                     onClick={() => setShowDialog(true)}
                     className="shrink-0 px-3 py-1.5 bg-amber-600 text-white text-sm font-medium rounded-md hover:bg-amber-700 transition-colors"
                 >
                     Fix Now
-                </button>
+                </button></Can>
             </div>
 
             {/* ── Repair Dialog ───────────────────────────────────────────────── */}

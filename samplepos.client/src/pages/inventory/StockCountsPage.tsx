@@ -1,3 +1,5 @@
+import { Can } from '../../authorization/Can';
+import { useHasPermission } from '../../authorization/useAuthorization';
 import { useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
 import { Button } from '../../components/ui/button';
@@ -51,6 +53,7 @@ function formatQty(value: string | number | null | undefined): string {
 }
 
 export default function StockCountsPage() {
+  const canManageCounts = useHasPermission('inventory.manage');
   const { isMultistoreEnabled } = useMultistoreEnabled();
   const { data: stores = [] } = useStoreLocations(isMultistoreEnabled);
 
@@ -153,7 +156,7 @@ export default function StockCountsPage() {
     }
   };
 
-  const canEdit = detail?.stockCount?.state === 'counting';
+  const canEdit = canManageCounts && detail?.stockCount?.state === 'counting';
 
   return (
     <div className="p-6 max-w-6xl">
@@ -162,9 +165,9 @@ export default function StockCountsPage() {
           <h2 className="text-2xl font-bold text-gray-900">Stock Counts</h2>
           <p className="text-gray-600 mt-1">Physical stocktake sessions — scoped per store location.</p>
         </div>
-        <Button type="button" onClick={() => setCreateOpen(true)}>
+        <Can permission="inventory.manage"><Button type="button" onClick={() => setCreateOpen(true)}>
           New count
-        </Button>
+        </Button></Can>
       </div>
 
       {createOpen && (

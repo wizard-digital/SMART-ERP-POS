@@ -4012,24 +4012,27 @@ export const salesService = {
       const saleDate = String(sale.sale_date).slice(0, 10);
       await checkAccountingPeriodOpen(client, saleDate);
 
-      // Aged sale return: > 30 days → ADMIN only (server authoritative)
+      // Aged sale return: > 30 days → admin.update only (server authoritative)
       {
         const { getBusinessDate } = await import('../../utils/dateRange.js');
         const {
           canProcessAgedSaleReturn,
+          isAgedSaleReturn,
           agedSaleReturnDeniedMessage,
           ERR_REFUND_AGED_ADMIN_ONLY,
           AGED_SALE_RETURN_DAYS,
+          ADMIN_OVERRIDE_PERMISSION,
         } = await import('@shared/authorization/agedSaleReturnPolicy.js');
-        const roleRes = await client.query<{ role: string | null }>(
-          `SELECT role FROM users WHERE id = $1`,
-          [refundedById],
-        );
-        const actorRole = roleRes.rows[0]?.role ?? null;
+        const asOfDate = getBusinessDate();
+        let actorPermissions = new Set<string>();
+        if (isAgedSaleReturn(saleDate, asOfDate)) {
+          const { loadUserPermissionKeys } = await import('../../authorization/serviceAuth.js');
+          actorPermissions = await loadUserPermissionKeys(client, refundedById);
+        }
         const aged = canProcessAgedSaleReturn({
           saleDate,
-          asOfDate: getBusinessDate(),
-          actorRole,
+          asOfDate,
+          actorPermissions,
         });
         if (!aged.allowed) {
           throw new BusinessError(
@@ -4040,7 +4043,7 @@ export const salesService = {
               saleDate,
               ageDays: aged.ageDays,
               limitDays: AGED_SALE_RETURN_DAYS,
-              actorRole,
+              requiredPermission: ADMIN_OVERRIDE_PERMISSION,
               requiresAdmin: true,
             },
           );

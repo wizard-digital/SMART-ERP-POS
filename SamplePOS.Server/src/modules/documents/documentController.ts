@@ -11,7 +11,7 @@ import { asyncHandler, NotFoundError, ValidationError, UnauthorizedError } from 
 const router = express.Router();
 
 const requireDocumentRead = requireAnyPermission([
-  'reports.read',
+  'reports.financial_view',
   'sales.read',
   'purchasing.read',
   'accounting.read',

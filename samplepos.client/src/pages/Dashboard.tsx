@@ -6,7 +6,12 @@ import { useAuth } from '../hooks/useAuth';
 import { useHasPermission } from '../authorization/useAuthorization';
 import { planFeaturesAllowModule } from '@shared/capabilities';
 import { usePlanFeatures } from '../hooks/useFeatureAccess';
-import { shouldRestrictSalesToOwnUser } from '@shared/authorization/salesPolicy';
+import {
+  canViewSaleFinancials,
+  SALES_ACCESS_PERMISSIONS,
+  shouldRestrictSalesToOwnUser,
+} from '@shared/authorization/salesPolicy';
+import { canOpenNavPath } from '../authorization/navAccess';
 import { formatCurrency } from '../utils/currency';
 import { BUSINESS_TIMEZONE, getBusinessDate, addDaysToDateString } from '../utils/businessDate';
 import {
@@ -18,7 +23,7 @@ import {
 import { useNeedingReorder, useStockLevels } from '../hooks/useInventory';
 import ExpiryAlertsWidget from '../components/ExpiryAlertsWidget';
 import { SalesTargetProgressStrip } from '../components/sales/SalesTargetProgressStrip';
-import { isCashierRole, resolveCashierHomePath } from '../utils/cashierLockdown';
+import { cashierDashboardRedirect } from '../utils/cashierLockdown';
 import {
   isRestaurantWaiterProfile,
   WAITER_HOME_PATH,
@@ -198,8 +203,9 @@ export default function Dashboard() {
   if (!isReady) {
     return <RestaurantModeBoot />;
   }
-  if (isCashierRole(user?.role)) {
-    return <Navigate to={resolveCashierHomePath(restaurantEnabled)} replace />;
+  const cashierHome = cashierDashboardRedirect({ role: user?.role, permissions, restaurantEnabled });
+  if (cashierHome) {
+    return <Navigate to={cashierHome} replace />;
   }
   if (
     isRestaurantWaiterProfile({
@@ -222,9 +228,14 @@ function DashboardContent() {
     [permissions, user?.role],
   );
   const canAccessDataManagement = useHasPermission('admin.delete');
-  const canAccessAuditTrail = useHasPermission('admin.read');
+  const canAccessAuditTrail = useHasPermission('system.audit_read');
+  const hasSalesAccess = SALES_ACCESS_PERMISSIONS.some((key) => permissions.has(key));
+  const showFinancials = canViewSaleFinancials(permissions);
+  const canOpenSales = canOpenNavPath(permissions, '/sales');
+  const canOpenReports = canOpenNavPath(permissions, '/reports');
   const planFeatures = usePlanFeatures();
-  const hasInventoryAccess = planFeaturesAllowModule(planFeatures, 'inventory');
+  const hasInventoryAccess =
+    planFeaturesAllowModule(planFeatures, 'inventory') && permissions.has('inventory.read');
   const today = todayStr();
   const weekAgo = weekAgoStr();
 
@@ -300,13 +311,7 @@ function DashboardContent() {
         hoverColor: 'hover:bg-blue-600',
       };
 
-  const rawModules = isScopedSalesUser
-    ? [
-      sellModule,
-      { name: 'My Sales', path: '/sales', feature: 'sales', icon: DollarSign, color: 'bg-orange-500', hoverColor: 'hover:bg-orange-600' },
-      { name: 'Customers', path: '/customers', feature: 'customers', icon: Users, color: 'bg-amber-500', hoverColor: 'hover:bg-amber-600' },
-    ]
-    : [
+  const rawModules = [
       sellModule,
       { name: 'Products', path: '/inventory/products', feature: 'inventory', icon: Package, color: 'bg-emerald-500', hoverColor: 'hover:bg-emerald-600' },
       { name: 'Inventory', path: '/inventory', feature: 'inventory', icon: BarChart3, color: 'bg-purple-500', hoverColor: 'hover:bg-purple-600' },
@@ -319,7 +324,9 @@ function DashboardContent() {
       { name: 'Reports', path: '/reports', feature: 'reports', icon: FileText, color: 'bg-cyan-500', hoverColor: 'hover:bg-cyan-600' },
     ];
 
-  const modules = rawModules.filter((m) => planFeaturesAllowModule(planFeatures, m.feature));
+  const modules = rawModules.filter(
+    (m) => planFeaturesAllowModule(planFeatures, m.feature) && canOpenNavPath(permissions, m.path),
+  );
 
   const adminModules = [
     ...(canAccessDataManagement
@@ -363,9 +370,9 @@ function DashboardContent() {
         <SalesTargetProgressStrip />
 
         {/* ─── KPI Cards — 2-up on phone (never full-bleed towers) ─ */}
-        <div className={DASHBOARD_KPI_GRID_CLASS} data-dashboard-kpis="true">
+        {(hasSalesAccess || hasInventoryAccess) && (<div className={DASHBOARD_KPI_GRID_CLASS} data-dashboard-kpis="true">
           {/* Today's Revenue */}
-          <div className={DASHBOARD_KPI_CARD_CLASS}>
+          {hasSalesAccess && (<div className={DASHBOARD_KPI_CARD_CLASS}>
             <div className="flex items-start justify-between gap-2 mb-1.5 sm:mb-3">
               <p className={DASHBOARD_KPI_LABEL_CLASS}>Today&apos;s Revenue</p>
               <div className={`${DASHBOARD_KPI_ICON_WRAP_CLASS} bg-blue-50`}>
@@ -385,10 +392,10 @@ function DashboardContent() {
                 </p>
               </>
             )}
-          </div>
+          </div>)}
 
           {/* Today's Profit — hidden for cashiers */}
-          {!isScopedSalesUser && (
+          {hasSalesAccess && showFinancials && (
             <div className={DASHBOARD_KPI_CARD_CLASS}>
               <div className="flex items-start justify-between gap-2 mb-1.5 sm:mb-3">
                 <p className={DASHBOARD_KPI_LABEL_CLASS}>Today&apos;s Profit</p>
@@ -412,7 +419,7 @@ function DashboardContent() {
           )}
 
           {/* This Week */}
-          <div className={DASHBOARD_KPI_CARD_CLASS}>
+          {hasSalesAccess && (<div className={DASHBOARD_KPI_CARD_CLASS}>
             <div className="flex items-start justify-between gap-2 mb-1.5 sm:mb-3">
               <p className={DASHBOARD_KPI_LABEL_CLASS}>This Week</p>
               <div className={`${DASHBOARD_KPI_ICON_WRAP_CLASS} bg-purple-50`}>
@@ -431,10 +438,10 @@ function DashboardContent() {
                 </div>
               </>
             )}
-          </div>
+          </div>)}
 
           {/* Alerts */}
-          <div className={DASHBOARD_KPI_CARD_CLASS}>
+          {hasInventoryAccess && (<div className={DASHBOARD_KPI_CARD_CLASS}>
             <div className="flex items-start justify-between gap-2 mb-1.5 sm:mb-3">
               <p className={DASHBOARD_KPI_LABEL_CLASS}>Alerts</p>
               <div
@@ -469,21 +476,21 @@ function DashboardContent() {
                 </span>
               </button>
             </div>
-          </div>
-        </div>
+          </div>)}
+        </div>)}
 
         {/* ─── Mid section: Recent Sales + Top Products ──────────── */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
+        {hasSalesAccess && (<div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
           {/* Recent Sales */}
           <div className="bg-white rounded-xl shadow-sm border border-gray-100">
             <div className="flex items-center justify-between px-5 py-4 border-b border-gray-100">
               <h2 className="text-base font-semibold text-gray-900">Recent Sales</h2>
-              <button
+              {canOpenSales && (<button
                 onClick={() => navigate('/sales')}
                 className="text-sm text-blue-600 hover:text-blue-700 flex items-center gap-1"
               >
                 View all <ArrowRight className="w-3.5 h-3.5" />
-              </button>
+              </button>)}
             </div>
             <div className="divide-y divide-gray-50">
               {recentSales.length === 0 ? (
@@ -532,12 +539,12 @@ function DashboardContent() {
           <div className="bg-white rounded-xl shadow-sm border border-gray-100">
             <div className="flex items-center justify-between px-5 py-4 border-b border-gray-100">
               <h2 className="text-base font-semibold text-gray-900">Top Products (7d)</h2>
-              <button
+              {canOpenReports && (<button
                 onClick={() => navigate('/reports')}
                 className="text-sm text-blue-600 hover:text-blue-700 flex items-center gap-1"
               >
                 Reports <ArrowRight className="w-3.5 h-3.5" />
-              </button>
+              </button>)}
             </div>
             <div className="divide-y divide-gray-50">
               {topLoading ? (
@@ -591,10 +598,10 @@ function DashboardContent() {
               )}
             </div>
           </div>
-        </div>
+        </div>)}
 
         {/* ─── Payment Breakdown + 7-Day Trend ───────────────────── */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {hasSalesAccess && (<div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Payment Method Breakdown (Today) */}
           <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-5">
             <h2 className="text-base font-semibold text-gray-900 mb-4">
@@ -638,12 +645,12 @@ function DashboardContent() {
           <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-5 lg:col-span-2">
             <div className="flex items-center justify-between mb-4">
               <h2 className="text-base font-semibold text-gray-900">7-Day Trend</h2>
-              <button
+              {canOpenReports && (<button
                 onClick={() => navigate('/reports')}
                 className="text-xs text-blue-600 hover:text-blue-700 flex items-center gap-1"
               >
                 Full reports <ArrowRight className="w-3 h-3" />
-              </button>
+              </button>)}
             </div>
             {dailyData.length > 0 ? (
               <div className="overflow-x-auto">
@@ -653,7 +660,7 @@ function DashboardContent() {
                       <th className="pb-2 font-medium">Date</th>
                       <th className="pb-2 font-medium text-right">Sales</th>
                       <th className="pb-2 font-medium text-right">Revenue</th>
-                      {!isScopedSalesUser && <th className="pb-2 font-medium text-right">Profit</th>}
+                      {showFinancials && <th className="pb-2 font-medium text-right">Profit</th>}
                       <th className="pb-2 font-medium text-right hidden sm:table-cell">Avg</th>
                     </tr>
                   </thead>
@@ -671,7 +678,7 @@ function DashboardContent() {
                             0
                           )}
                         </td>
-                        {!isScopedSalesUser && (
+                        {showFinancials && (
                           <td
                             className={`py-2 text-right font-medium ${safeNum(day.total_profit ?? day.totalProfit) >= 0 ? 'text-green-600' : 'text-red-600'}`}
                           >
@@ -698,18 +705,18 @@ function DashboardContent() {
               <p className="text-sm text-gray-400 text-center py-4">No data available</p>
             )}
           </div>
-        </div>
+        </div>)}
 
         {/* ─── Expiry Alerts ────────────────────────────────────── */}
         {hasInventoryAccess && <ExpiryAlertsWidget maxAlerts={5} />}
 
         {/* ─── All-Time Summary ──────────────────────────────────── */}
-        {allTimeData && (
+        {hasSalesAccess && allTimeData && (
           <div className="bg-gradient-to-r from-gray-50 to-gray-100 rounded-xl border border-gray-200 p-5">
             <h2 className="text-base font-semibold text-gray-700 mb-3">
               {isScopedSalesUser ? 'My All-Time Summary' : 'All-Time Summary'}
             </h2>
-            <div className={`grid grid-cols-2 ${isScopedSalesUser ? '' : 'sm:grid-cols-4'} gap-4`}>
+            <div className={`grid grid-cols-2 ${showFinancials ? 'sm:grid-cols-4' : ''} gap-4`}>
               <div>
                 <p className="text-xs text-gray-500 uppercase tracking-wide">Total Sales</p>
                 <p className="text-lg font-bold text-gray-900">
@@ -722,7 +729,7 @@ function DashboardContent() {
                   {formatCurrency(allTimeData?.totalAmount || 0, true, 0)}
                 </p>
               </div>
-              {!isScopedSalesUser && (
+              {showFinancials && (
                 <>
                   <div>
                     <p className="text-xs text-gray-500 uppercase tracking-wide">Total Profit</p>
@@ -748,6 +755,11 @@ function DashboardContent() {
         )}
 
         {/* ─── Quick Navigation ─────────────────────────────────── */}
+        {permissions.size === 0 && (
+          <div className="bg-white rounded-xl border border-gray-200 p-6 text-sm text-gray-600" data-dashboard-no-access="true">
+            Your account has no permissions assigned. Ask an administrator to assign you a role.
+          </div>
+        )}
         <div>
           <h2 className="text-base font-semibold text-gray-900 mb-3">Quick Access</h2>
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-3">

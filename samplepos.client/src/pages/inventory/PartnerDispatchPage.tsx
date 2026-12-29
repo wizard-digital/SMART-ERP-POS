@@ -206,7 +206,7 @@ function DispatchDetail({ id, onEdit, onClose }: { id: string; onEdit: (doc: Dis
   const post = usePostPartnerDispatch();
   const exportPkg = useExportPartnerDispatch();
   const cancel = useCancelPartnerDispatch();
-  const canDispatch = useCanAccess([], [TRANSFER_PERMISSION_KEYS.DISPATCH, TRANSFER_PERMISSION_KEYS.LEGACY_APPROVE]);
+  const canDispatch = useCanAccess([], [TRANSFER_PERMISSION_KEYS.DISPATCH]);
   if (isLoading || !doc) return <p className="p-4 text-sm text-slate-500">Loading…</p>;
 
   const run = async (fn: () => Promise<unknown>, ok: string) => {
@@ -316,7 +316,7 @@ function DispatchDetail({ id, onEdit, onClose }: { id: string; onEdit: (doc: Dis
 }
 
 export default function PartnerDispatchPage() {
-  const canDispatch = useCanAccess([], [TRANSFER_PERMISSION_KEYS.DISPATCH, TRANSFER_PERMISSION_KEYS.LEGACY_APPROVE]);
+  const canDispatch = useCanAccess([], [TRANSFER_PERMISSION_KEYS.DISPATCH]);
   const { data: dispatches = [], isLoading } = usePartnerDispatches();
   const [mode, setMode] = useState<{ kind: 'list' } | { kind: 'new' } | { kind: 'edit'; doc: DispatchDocument } | { kind: 'detail'; id: string }>({ kind: 'list' });
   const ackRef = useRef<HTMLInputElement | null>(null);

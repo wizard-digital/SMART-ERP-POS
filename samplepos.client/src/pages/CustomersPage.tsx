@@ -1,3 +1,4 @@
+import { Can } from '../authorization/Can';
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Layout from '../components/Layout';
@@ -408,12 +409,12 @@ export default function CustomersPage() {
               ) : displayCustomers.length === 0 ? (
                 <div className="text-center py-12">
                   <p className="text-gray-500 mb-4">No customers found</p>
-                  <button
+                  <Can permission="customers.create"><button
                     onClick={() => setShowQuickAdd(true)}
                     className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
                   >
                     + Add Your First Customer
-                  </button>
+                  </button></Can>
                 </div>
               ) : (
                 <>
@@ -460,7 +461,7 @@ export default function CustomersPage() {
                         </div>
                         <div className="flex gap-2 border-t border-gray-100 pt-2">
                           <button className="flex-1 text-xs text-blue-600 hover:text-blue-900 font-medium py-1" onClick={() => { setSelectedCustomerId(customer.id); setDetailModalTab('overview'); setDetailModalOpen(true); }}>View</button>
-                          <button className="flex-1 text-xs text-gray-600 hover:text-gray-900 font-medium py-1" onClick={() => { setSelectedCustomerId(customer.id); setDetailModalTab('edit'); setDetailModalOpen(true); }}>Edit</button>
+                          <Can permission="customers.update"><button className="flex-1 text-xs text-gray-600 hover:text-gray-900 font-medium py-1" onClick={() => { setSelectedCustomerId(customer.id); setDetailModalTab('edit'); setDetailModalOpen(true); }}>Edit</button></Can>
                           <button className="flex-1 text-xs text-gray-600 hover:text-gray-900 font-medium py-1" onClick={() => { setSelectedCustomerId(customer.id); setDetailModalTab('transactions'); setDetailModalOpen(true); }}>Statement</button>
                         </div>
                       </div>
@@ -541,7 +542,7 @@ export default function CustomersPage() {
                             </td>
                             <td className={`${CUSTOMER_CELL} text-right text-sm font-medium whitespace-nowrap`}>
                               <button className="text-blue-600 hover:text-blue-900 mr-3" onClick={() => { setSelectedCustomerId(customer.id); setDetailModalTab('overview'); setDetailModalOpen(true); }}>View</button>
-                              <button className="text-gray-600 hover:text-gray-900 mr-3" onClick={() => { setSelectedCustomerId(customer.id); setDetailModalTab('edit'); setDetailModalOpen(true); }}>Edit</button>
+                              <Can permission="customers.update"><button className="text-gray-600 hover:text-gray-900 mr-3" onClick={() => { setSelectedCustomerId(customer.id); setDetailModalTab('edit'); setDetailModalOpen(true); }}>Edit</button></Can>
                               <button className="text-gray-600 hover:text-gray-900" onClick={() => { setSelectedCustomerId(customer.id); setDetailModalTab('transactions'); setDetailModalOpen(true); }}>Statement</button>
                             </td>
                           </tr>
@@ -635,6 +636,7 @@ export default function CustomersPage() {
                       />
                     </div>
                     <button className="px-3 py-2 border border-gray-300 rounded bg-white hover:bg-gray-50" onClick={() => { setStmtStart(''); setStmtEnd(''); setStmtPage(1); }} aria-label="Reset Statement Filters">Reset</button>
+                    <Can anyOf={['customers.export', 'accounting.export']}>
                     <div className="flex gap-2 ml-auto">
                       <button
                         onClick={() => {
@@ -665,6 +667,7 @@ export default function CustomersPage() {
                         Export PDF
                       </button>
                     </div>
+                    </Can>
                   </div>
 
                   {/* Invoice/Liability Summary Cards */}

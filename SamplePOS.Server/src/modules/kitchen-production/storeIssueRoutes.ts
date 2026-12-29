@@ -13,6 +13,7 @@ import { z } from 'zod';
 import { authenticate } from '../../middleware/auth.js';
 import { getAuthorizationService, requireAnyPermission } from '../../rbac/middleware.js';
 import { asyncHandler } from '../../middleware/errorHandler.js';
+import { INTERNAL_SUPPLY_ISSUE_PERMISSIONS } from '@shared/domain/internalSupplyWorkbenchSsot.js';
 import { storeIssueService } from './storeIssueService.js';
 import { kitchenDb } from './kitchenDb.js';
 import {
@@ -28,7 +29,7 @@ import {
 const router = Router();
 router.use(authenticate);
 
-const ISSUE_READ = ['kitchen.production.read', 'inventory.read', 'inventory.adjust'] as const;
+const ISSUE_READ = INTERNAL_SUPPLY_ISSUE_PERMISSIONS;
 const ISSUE_CREATE = ['kitchen.production.create', 'inventory.adjust'] as const;
 const ISSUE_POST = ['kitchen.production.post', 'inventory.adjust'] as const;
 const ISSUE_REVERSE = ['kitchen.production.reverse'] as const;

@@ -1,3 +1,4 @@
+import { Can } from '../../authorization/Can';
 import { useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Plus, User } from 'lucide-react';
@@ -295,7 +296,7 @@ export default function CustomerSelector({
             </div>
           ) : null}
         </div>
-        <button
+        <Can permission="customers.create"><button
           type="button"
           onClick={() => setShowQuickAdd(true)}
           className={
@@ -307,7 +308,7 @@ export default function CustomerSelector({
         >
           <span className="hidden sm:inline">+ Add</span>
           <span className="sm:hidden">+</span>
-        </button>
+        </button></Can>
       </div>
       {showDropdown && compact ? (
         <div
@@ -386,7 +387,7 @@ export default function CustomerSelector({
                 className="w-full px-3 py-2.5 pr-11 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
                 aria-label="Search customers"
               />
-              <button
+              <Can permission="customers.create"><button
                 type="button"
                 onClick={() => setShowQuickAdd(true)}
                 className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-green-600 text-white hover:bg-green-700 focus:ring-2 focus:ring-green-500"
@@ -394,7 +395,7 @@ export default function CustomerSelector({
                 aria-label="Add customer"
               >
                 <Plus className="h-5 w-5" aria-hidden />
-              </button>
+              </button></Can>
             </div>
             <div className="max-h-[min(45vh,360px)] overflow-y-auto rounded-lg border border-gray-200 bg-white">
               <CustomerResultList

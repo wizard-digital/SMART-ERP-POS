@@ -1,3 +1,4 @@
+import { Can } from '../../authorization/Can';
 import { useMemo, useState, useEffect, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
@@ -536,6 +537,12 @@ export default function CustomerDetailPage() {
   const [detailsInvoice, setDetailsInvoice] = useState<NormalizedInvoice | null>(null);
   const [adjustInvoiceOpen, setAdjustInvoiceOpen] = useState(false);
   const canAdjustInvoices = useHasAnyPermission(['customers.adjust']);
+  const canUpdateCustomer = useHasAnyPermission(['customers.update']);
+  const canRecordPayment = useHasAnyPermission(['sales.create']);
+  const canCreateInvoice = useHasAnyPermission(['accounting.create']);
+  useEffect(() => {
+    if (tab === 'edit' && !canUpdateCustomer) setTab('overview');
+  }, [tab, canUpdateCustomer]);
   const canPostOpeningBalance = useCanAccess([], ['accounting.opening_balance']);
 
   const detailsRef = useModalAccessibility(isDetailsOpen, () => setDetailsOpen(false));
@@ -670,20 +677,20 @@ export default function CustomerDetailPage() {
             <span className={`px-3 py-1 rounded-full text-sm ${customerIsActive(customer as CustomerDetailData | undefined) ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-800'}`}>
               {customerIsActive(customer as CustomerDetailData | undefined) ? 'Active' : 'Inactive'}
             </span>
-            <button
+            <Can permission="customers.update"><button
               onClick={handleToggleActive}
               disabled={toggleActiveM.isPending}
               className={`px-4 py-2 border rounded-lg hover:bg-gray-50 ${customerIsActive(customer as CustomerDetailData | undefined) ? 'border-gray-300 text-gray-700' : 'border-green-500 text-green-700 bg-green-50'}`}
             >
               {toggleActiveM.isPending ? '...' : (customerIsActive(customer as CustomerDetailData | undefined) ? 'Deactivate' : 'Activate')}
-            </button>
-            <button
+            </button></Can>
+            <Can permission="customers.delete"><button
               onClick={() => setDeleteConfirmOpen(true)}
               className="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700"
             >
               Delete
-            </button>
-            <button onClick={() => setTab('edit')} className="px-4 py-2 bg-white border border-gray-300 rounded-lg hover:bg-gray-50">Edit</button>
+            </button></Can>
+            <Can permission="customers.update"><button onClick={() => setTab('edit')} className="px-4 py-2 bg-white border border-gray-300 rounded-lg hover:bg-gray-50">Edit</button></Can>
           </div>
         </div>
 
@@ -728,7 +735,7 @@ export default function CustomerDetailPage() {
         {/* Tabs */}
         <div className="border-b border-gray-200 mb-6 overflow-x-auto">
           <nav className="-mb-px flex space-x-3 sm:space-x-8 min-w-max">
-            {(['overview', 'invoices', 'transactions', 'deposits', 'credits', 'quotations', 'edit'] as Tab[]).map(t => (
+            {(['overview', 'invoices', 'transactions', 'deposits', 'credits', 'quotations', 'edit'] as Tab[]).filter((t) => t !== 'edit' || canUpdateCustomer).map(t => (
               <button key={t} onClick={() => setTab(t)} className={`py-3 px-1 border-b-2 font-medium text-sm whitespace-nowrap ${tab === t ? 'border-blue-500 text-blue-600' : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'}`}>
                 {t === 'overview' ? 'Overview' :
                   t === 'invoices' ? 'Invoices' :
@@ -792,7 +799,7 @@ export default function CustomerDetailPage() {
                           <td className="px-4 py-2"><span className={`px-2 py-1 rounded-full text-xs ${inv.status === 'PAID' ? 'bg-green-100 text-green-800' : inv.status === 'PARTIALLY_PAID' ? 'bg-yellow-100 text-yellow-800' : 'bg-gray-100 text-gray-800'}`}>{inv.status}</span></td>
                           <td className="px-4 py-2 text-right space-x-2">
                             <button className="px-3 py-1 text-sm border border-gray-300 rounded bg-white hover:bg-gray-50" onClick={() => openDetails(inv)}>View Details</button>
-                            {inv.status !== 'PAID' && (
+                            {canRecordPayment && inv.status !== 'PAID' && (
                               <button className="px-3 py-1 text-sm border border-gray-300 rounded bg-white hover:bg-gray-50" onClick={() => openPaymentModal(inv)}>Record Payment</button>
                             )}
                           </td>
@@ -859,7 +866,7 @@ export default function CustomerDetailPage() {
           <div className="bg-white rounded-lg shadow border border-gray-200">
             <div className="flex items-center justify-between px-6 py-4">
               <div />
-              <button className="px-3 py-2 text-sm border border-gray-300 rounded bg-white hover:bg-gray-50" onClick={openCreateInvoice}>Create Invoice</button>
+              <Can permission="accounting.create"><button className="px-3 py-2 text-sm border border-gray-300 rounded bg-white hover:bg-gray-50" onClick={openCreateInvoice}>Create Invoice</button></Can>
             </div>
             {isLoadingInvoices ? (
               <div className="text-center py-10 text-gray-500">Loading invoices…</div>
@@ -900,7 +907,7 @@ export default function CustomerDetailPage() {
                           <td className="px-6 py-4"><span className={`px-2 py-1 rounded-full text-xs ${inv.status === 'PAID' ? 'bg-green-100 text-green-800' : inv.status === 'PARTIALLY_PAID' ? 'bg-yellow-100 text-yellow-800' : 'bg-gray-100 text-gray-800'}`}>{inv.status}</span></td>
                           <td className="px-6 py-4 text-right space-x-2">
                             <button className="px-3 py-1 text-sm border border-gray-300 rounded bg-white hover:bg-gray-50" onClick={() => openDetails(inv)}>View Details</button>
-                            {inv.status !== 'PAID' && (
+                            {canRecordPayment && inv.status !== 'PAID' && (
                               <button className="px-3 py-1 text-sm border border-gray-300 rounded bg-white hover:bg-gray-50" onClick={() => openPaymentModal(inv)}>Record Payment</button>
                             )}
                           </td>
@@ -928,7 +935,7 @@ export default function CustomerDetailPage() {
             <div className="px-6 pt-4 flex items-center justify-between">
               <h2 className="text-lg font-semibold text-gray-900">Transaction Statement</h2>
               <div className="relative">
-                <button
+                <Can permission="sales.create"><button
                   disabled={isFetchingUnpaid}
                   onClick={async () => {
                     // Use already-loaded invoice data if available
@@ -989,7 +996,7 @@ export default function CustomerDetailPage() {
                     <path fillRule="evenodd" d="M4 4a2 2 0 00-2 2v4a2 2 0 002 2V6h10a2 2 0 00-2-2H4zm2 6a2 2 0 012-2h8a2 2 0 012 2v4a2 2 0 01-2 2H8a2 2 0 01-2-2v-4zm6 1a1 1 0 100 2 1 1 0 000-2z" clipRule="evenodd" />
                   </svg>
                   {isFetchingUnpaid ? 'Loading...' : 'Receive Payment'}
-                </button>
+                </button></Can>
                 {showInvoicePicker && fetchedUnpaidInvoices.length > 0 && (
                   <div className="absolute right-0 top-full mt-1 w-80 bg-white border border-gray-200 rounded-lg shadow-lg z-50 max-h-64 overflow-y-auto">
                     <div className="px-3 py-2 border-b border-gray-100 text-xs text-gray-500 font-medium uppercase">Select Invoice to Pay</div>
@@ -1041,6 +1048,7 @@ export default function CustomerDetailPage() {
 
                     </div>
                     <button className="px-3 py-2 border border-gray-300 rounded bg-white hover:bg-gray-50" onClick={() => { setStmtStart(''); setStmtEnd(''); setStmtPage(1); }} aria-label="Reset Statement Filters">Reset</button>
+                    <Can anyOf={['customers.export', 'accounting.export']}>
                     <div className="flex gap-2 ml-auto">
                       <button
                         onClick={() => {
@@ -1071,6 +1079,7 @@ export default function CustomerDetailPage() {
                         Export PDF
                       </button>
                     </div>
+                    </Can>
                   </div>
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                     <div className="bg-gray-50 border border-gray-200 rounded p-3">
@@ -1307,7 +1316,7 @@ export default function CustomerDetailPage() {
           </div>
         ) : null}
 
-        {customer && tab === 'edit' ? (
+        {customer && tab === 'edit' && canUpdateCustomer ? (
           <div className="bg-white rounded-lg shadow border border-gray-200 p-6 max-w-3xl">
             <h2 className="text-lg font-semibold mb-4">Edit Customer</h2>
             <form className="space-y-4" onSubmit={onEditSubmit}>
@@ -1688,7 +1697,7 @@ export default function CustomerDetailPage() {
                   <div className="flex items-center justify-between mb-2">
                     <h4 className="text-md font-semibold">Payments</h4>
                     {detailsInvoice.status !== 'PAID' && (
-                      <button className="px-3 py-1 text-sm border border-gray-300 rounded bg-white hover:bg-gray-50" onClick={() => { setPaymentOpen(true); setSelectedInvoice(detailsInvoice); }}>Record Payment</button>
+                      <Can permission="sales.create"><button className="px-3 py-1 text-sm border border-gray-300 rounded bg-white hover:bg-gray-50" onClick={() => { setPaymentOpen(true); setSelectedInvoice(detailsInvoice); }}>Record Payment</button></Can>
                     )}
                   </div>
                   {isLoadingPayments ? (
@@ -1733,7 +1742,7 @@ export default function CustomerDetailPage() {
       )}
 
       {/* Create Invoice Modal */}
-      {isCreateOpen && (
+      {isCreateOpen && canCreateInvoice && (
         <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50" onClick={() => setCreateOpen(false)}>
           <div ref={createRef} role="dialog" aria-modal="true" aria-label="Create Invoice" className="bg-white w-full max-w-[95vw] sm:max-w-2xl rounded-lg shadow-lg border border-gray-200 p-4 sm:p-6" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between mb-4">

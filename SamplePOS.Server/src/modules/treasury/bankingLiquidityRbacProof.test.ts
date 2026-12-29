@@ -1,3 +1,4 @@
+import { LIQUIDITY_WRITE_PERMISSIONS } from '@shared/authorization/accessGroups.js';
 import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
@@ -26,7 +27,8 @@ describe('Banking & Liquidity RBAC for Manager/Accountant', () => {
     expect(src).toMatch(/requireLiquidityRead/);
     expect(src).toMatch(/requireLiquidityWrite/);
     expect(src).toMatch(/banking\.read/);
-    expect(src).toMatch(/banking\.create/);
+    expect(src).toContain('requireLiquidityWrite = requireAnyPermission([...LIQUIDITY_WRITE_PERMISSIONS])');
+    expect(LIQUIDITY_WRITE_PERMISSIONS).toContain('banking.create');
     expect(src).not.toMatch(/requirePermission\('accounting\.manage'\)/);
   });
 

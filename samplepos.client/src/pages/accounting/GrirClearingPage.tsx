@@ -1,3 +1,4 @@
+import { Can } from '../../authorization/Can';
 import { useState, useMemo, useRef, useEffect } from 'react';
 import {
   useGrirOpenItems,
@@ -464,12 +465,12 @@ export default function GrirClearingPage() {
           >
             <RefreshCcw className="h-4 w-4" /> Refresh
           </button>
-          <button
+          <Can permission="accounting.reconcile"><button
             onClick={() => setAutoMatchModal(true)}
             className="inline-flex items-center gap-1.5 px-4 py-2 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700"
           >
             <Zap className="h-4 w-4" /> Auto-Match (F.13)
-          </button>
+          </button></Can>
         </div>
       </div>
 
@@ -711,7 +712,7 @@ export default function GrirClearingPage() {
                       </td>
                       <td className="px-3 py-2 text-xs">{fmtDate(row.lastDate)}</td>
                       <td className="px-3 py-2">
-                        <button
+                        <Can permission="accounting.reconcile"><button
                           type="button"
                           disabled={pending || !isResidualClearMethodAllowed(selected, row.netCr)}
                           onClick={() =>
@@ -726,7 +727,7 @@ export default function GrirClearingPage() {
                           className="px-2 py-1 text-xs rounded bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
                         >
                           {pending ? 'Clearing…' : 'Clear'}
-                        </button>
+                        </button></Can>
                       </td>
                     </tr>
                     );
@@ -1290,13 +1291,13 @@ function OpenItemsTable({
                     <History className="h-4 w-4" />
                   </button>
                   {canShowManualClearAction({ clearingStatus: item.clearingStatus, invoiceId: item.invoiceId }) && (
-                    <button
+                    <Can permission="accounting.reconcile"><button
                       onClick={() => onClear(item)}
                       className="p-1.5 text-gray-400 hover:text-green-600 rounded hover:bg-green-50"
                       title="Clear Item (MR11N)"
                     >
                       <ClipboardCheck className="h-4 w-4" />
-                    </button>
+                    </button></Can>
                   )}
                 </div>
               </td>

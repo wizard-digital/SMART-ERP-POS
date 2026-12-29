@@ -7,21 +7,31 @@ import type { Pool } from 'pg';
 import { AuthorizationService, AuthorizationDeniedError } from './authorizationService.js';
 import { BusinessError } from '../middleware/errorHandler.js';
 
-async function resolveLegacyRole(pool: Pool, userId: string, legacyRole?: string | null): Promise<string | undefined> {
-  if (legacyRole) return legacyRole;
-  const result = await pool.query<{ role: string }>(`SELECT role FROM users WHERE id = $1`, [userId]);
-  return result.rows[0]?.role;
-}
-
 export async function userHasPermission(
   pool: Pool,
   userId: string,
   permissionKey: string,
   legacyRole?: string | null
 ): Promise<boolean> {
-  const role = await resolveLegacyRole(pool, userId, legacyRole);
   const authz = AuthorizationService.fromPool(pool);
-  return authz.hasPermission({ id: userId, legacyRole: role }, permissionKey);
+  return authz.hasPermission({ id: userId, legacyRole: legacyRole ?? undefined }, permissionKey);
+}
+
+/** Load the keys ticked on a user's assigned roles inside an existing transaction. */
+export async function loadUserPermissionKeys(
+  db: Pick<Pool, 'query'>,
+  userId: string
+): Promise<Set<string>> {
+  const { rows } = await db.query<{ permission_key: string }>(
+    `SELECT DISTINCT rp.permission_key
+       FROM rbac_user_roles ur
+       JOIN rbac_roles r ON r.id = ur.role_id AND r.is_active = true
+       JOIN rbac_role_permissions rp ON rp.role_id = r.id
+      WHERE ur.user_id = $1 AND ur.is_active = true
+        AND (ur.expires_at IS NULL OR ur.expires_at > NOW())`,
+    [userId]
+  );
+  return new Set(rows.map((r) => r.permission_key));
 }
 
 export async function assertUserPermission(
@@ -50,10 +60,9 @@ export async function assertUserPermissionOrThrow(
   permissionKey: string,
   legacyRole?: string | null
 ): Promise<void> {
-  const role = await resolveLegacyRole(pool, userId, legacyRole);
   const authz = AuthorizationService.fromPool(pool);
   try {
-    await authz.authorize({ id: userId, legacyRole: role }, { permission: permissionKey });
+    await authz.authorize({ id: userId, legacyRole: legacyRole ?? undefined }, { permission: permissionKey });
   } catch (err) {
     if (err instanceof AuthorizationDeniedError) {
       throw new BusinessError(authz.getDeniedReason(err.result), 'ERR_PERMISSION_DENIED', {

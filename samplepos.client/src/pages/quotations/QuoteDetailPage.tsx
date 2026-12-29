@@ -5,6 +5,8 @@
  * All delivery-note and fulfillment details open in Drawers.
  */
 
+import { Can } from '../../authorization/Can';
+import { useHasPermission } from '../../authorization/useAuthorization';
 import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -61,6 +63,7 @@ export default function QuoteDetailPage() {
   const [showFulfillment, setShowFulfillment] = useState(false);
 
   const { isAuthenticated } = useAuth();
+  const mayUpdate = useHasPermission('quotations.update');
 
   const { data, isLoading, error } = useQuery({
     queryKey: ['quotation', quoteNumber],
@@ -157,7 +160,7 @@ export default function QuoteDetailPage() {
   const badge = getQuoteStatusBadge(quotation.status);
   const age = calculateQuoteAge(quotation.createdAt);
   const daysUntilExpiry = getDaysUntilExpiry(quotation.validUntil);
-  const canEdit = isQuoteEditable(quotation.status);
+  const canEdit = mayUpdate && isQuoteEditable(quotation.status);
   const canConvert = isQuoteConvertibleFrom(quotation);
   const conversionLocked = isQuotationConversionLocked({
     status: quotation.status,
@@ -302,29 +305,29 @@ export default function QuoteDetailPage() {
         {/* ── 2. Action Bar ── */}
         <div className="mb-6 flex gap-3 flex-wrap no-print">
           {canConvert && quotation.fulfillmentMode !== 'WHOLESALE' && (
-            <button
+            <Can permission="pos.create"><button
               onClick={() => { localStorage.setItem('loadQuoteNumber', quotation.quoteNumber); navigate('/pos'); }}
               className="px-5 py-2.5 bg-green-600 text-white rounded-lg hover:bg-green-700 font-semibold text-sm"
             >
               Convert to Sale
-            </button>
+            </button></Can>
           )}
           {isWholesaleQuote && quotation.status !== 'CANCELLED' && quotation.status !== 'CONVERTED' && fulfillment?.overallStatus !== 'FULFILLED' && (
-            <button
+            <Can permission="sales.create"><button
               onClick={() => setShowCreateDN(true)}
               className="px-5 py-2.5 bg-orange-600 text-white rounded-lg hover:bg-orange-700 font-semibold text-sm"
             >
               + Delivery Note
-            </button>
+            </button></Can>
           )}
           {isWholesaleQuote && canConvert && (
-            <button
+            <Can permission="distribution.create"><button
               onClick={() => convertToSOmutation.mutate()}
               disabled={convertToSOmutation.isPending}
               className="px-5 py-2.5 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 font-semibold text-sm disabled:opacity-50"
             >
               {convertToSOmutation.isPending ? 'Converting…' : 'Convert to Sales Order'}
-            </button>
+            </button></Can>
           )}
           {canEdit && (
             <button

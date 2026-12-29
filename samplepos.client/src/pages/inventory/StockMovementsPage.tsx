@@ -1,6 +1,7 @@
 import { useState, useMemo, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useStockMovements, exportStockMovementsCSV } from '../../hooks/useStockMovements';
+import { Can } from '../../authorization/Can';
 import { useProducts } from '../../hooks/useProducts';
 import { formatCurrency } from '../../utils/currency';
 import { DatePicker } from '../../components/ui/date-picker';
@@ -621,6 +622,7 @@ export default function StockMovementsPage() {
                     onFieldChange={handleColumnSort}
                     onToggleOrder={() => setSortOrder((o) => (o === 'asc' ? 'desc' : 'asc'))}
                   />
+                  <Can permission="inventory.export">
                   <button
                     type="button"
                     role="menuitem"
@@ -629,6 +631,7 @@ export default function StockMovementsPage() {
                   >
                     Export CSV
                   </button>
+                  </Can>
                   <button
                     type="button"
                     role="menuitem"
@@ -649,14 +652,16 @@ export default function StockMovementsPage() {
                 </>
               }
             >
-              <button
-                type="button"
-                onClick={() => navigate('/inventory/adjustments')}
-                className="inline-flex items-center justify-center rounded-lg bg-amber-600 px-3 py-2 text-sm font-medium text-white hover:bg-amber-700 min-h-[var(--layout-touch-target)]"
-                data-movements-primary-cta="true"
-              >
-                Adjustments
-              </button>
+              <Can anyOf={['inventory.adjust', 'inventory.approve']}>
+                <button
+                  type="button"
+                  onClick={() => navigate('/inventory/adjustments')}
+                  className="inline-flex items-center justify-center rounded-lg bg-amber-600 px-3 py-2 text-sm font-medium text-white hover:bg-amber-700 min-h-[var(--layout-touch-target)]"
+                  data-movements-primary-cta="true"
+                >
+                  Adjustments
+                </button>
+              </Can>
               <span
                 className="text-[11px] sm:text-xs text-stone-500 tabular-nums whitespace-nowrap"
                 data-movements-result-count="true"

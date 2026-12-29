@@ -74,11 +74,18 @@ export async function findAllUsers(dbPool?: DbClient): Promise<User[]> {
       u.created_at as "createdAt",
       u.updated_at as "updatedAt",
       r.id as "rbacRoleId",
-      r.name as "rbacRoleName"
+      r.name as "rbacRoleName",
+      r.names as "rbacRoleNames"
     FROM users u
-    LEFT JOIN rbac_user_roles ur ON ur.user_id = u.id AND ur.is_active = true
-      AND (ur.expires_at IS NULL OR ur.expires_at > NOW())
-    LEFT JOIN rbac_roles r ON r.id = ur.role_id AND r.is_active = true
+    LEFT JOIN LATERAL (
+      SELECT (array_agg(rr.id ORDER BY ur.assigned_at, rr.name))[1] AS id,
+             (array_agg(rr.name ORDER BY ur.assigned_at, rr.name))[1] AS name,
+             COALESCE(array_agg(rr.name::text ORDER BY ur.assigned_at, rr.name), '{}') AS names
+        FROM rbac_user_roles ur
+        JOIN rbac_roles rr ON rr.id = ur.role_id AND rr.is_active = true
+       WHERE ur.user_id = u.id AND ur.is_active = true
+         AND (ur.expires_at IS NULL OR ur.expires_at > NOW())
+    ) r ON true
     ORDER BY u.created_at DESC`
   );
 
@@ -101,11 +108,18 @@ export async function findUserById(id: string, dbPool?: DbClient): Promise<User 
       u.created_at as "createdAt",
       u.updated_at as "updatedAt",
       r.id as "rbacRoleId",
-      r.name as "rbacRoleName"
+      r.name as "rbacRoleName",
+      r.names as "rbacRoleNames"
     FROM users u
-    LEFT JOIN rbac_user_roles ur ON ur.user_id = u.id AND ur.is_active = true
-      AND (ur.expires_at IS NULL OR ur.expires_at > NOW())
-    LEFT JOIN rbac_roles r ON r.id = ur.role_id AND r.is_active = true
+    LEFT JOIN LATERAL (
+      SELECT (array_agg(rr.id ORDER BY ur.assigned_at, rr.name))[1] AS id,
+             (array_agg(rr.name ORDER BY ur.assigned_at, rr.name))[1] AS name,
+             COALESCE(array_agg(rr.name::text ORDER BY ur.assigned_at, rr.name), '{}') AS names
+        FROM rbac_user_roles ur
+        JOIN rbac_roles rr ON rr.id = ur.role_id AND rr.is_active = true
+       WHERE ur.user_id = u.id AND ur.is_active = true
+         AND (ur.expires_at IS NULL OR ur.expires_at > NOW())
+    ) r ON true
     WHERE u.id = $1`,
     [id]
   );

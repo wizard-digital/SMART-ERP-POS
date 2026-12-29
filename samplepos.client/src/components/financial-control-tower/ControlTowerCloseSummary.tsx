@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { PermittedLink as Link } from '../../authorization/PermittedLink';
 import { AlertTriangle, CheckCircle, ChevronRight, ClipboardList } from 'lucide-react';
 import type { TowerCloseSummary } from '../../lib/financialControlTower';
 import { periodCloseWorkspacePath } from '../../lib/financialWorkspaceRoutes';
@@ -78,6 +78,7 @@ export function ControlTowerCloseSummary({ summary, periodLabel, asOfDate, canCl
                     <p className="text-xs font-semibold uppercase text-slate-500">Next step</p>
                     <Link
                         to={summary.nextStep.path}
+                        fallback={<p className="mt-1 font-semibold text-slate-900">{summary.nextStep.title}</p>}
                         className="mt-1 inline-flex items-center gap-1 font-semibold text-slate-900 hover:underline"
                     >
                         {summary.nextStep.title}

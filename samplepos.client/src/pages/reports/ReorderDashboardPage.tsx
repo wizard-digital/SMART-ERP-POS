@@ -1,3 +1,4 @@
+import { Can } from '../../authorization/Can';
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { formatCurrency } from '../../utils/currency';
@@ -409,6 +410,7 @@ export default function ReorderDashboardPage() {
                         >
                             Clear all
                         </button>
+                        <Can permission="reports.export">
                         <button
                             type="button"
                             onClick={() => handleExport('csv')}
@@ -425,6 +427,7 @@ export default function ReorderDashboardPage() {
                         >
                             {exporting === 'pdf' ? 'Exporting…' : 'Export PDF'}
                         </button>
+                        </Can>
                         <button
                             type="button"
                             onClick={handleCreatePurchaseOrder}

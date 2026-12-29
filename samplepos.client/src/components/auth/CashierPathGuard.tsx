@@ -31,8 +31,13 @@ export function CashierPathGuard() {
     return <RestaurantModeBoot />;
   }
 
+  // The root path only forwards to the user's landing page.
+  if (location.pathname === '/') {
+    return <Outlet />;
+  }
+
   if (
-    isCashierLockdownActive({ role: user?.role, permissions }) &&
+    isCashierLockdownActive({ role: user?.role, permissions, restaurantEnabled }) &&
     !isCashierAllowedPath(location.pathname, { restaurantEnabled, permissions })
   ) {
     return <Navigate to={resolveCashierHomePath(restaurantEnabled)} replace />;

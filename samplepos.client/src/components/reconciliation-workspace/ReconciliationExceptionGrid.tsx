@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { PermittedLink as Link } from '../../authorization/PermittedLink';
 import { Search } from 'lucide-react';
 import type { EntityLaneRow } from '../../types/financialLane';
 import { ResponsiveTableWrapper } from '../ui/ResponsiveTableWrapper';

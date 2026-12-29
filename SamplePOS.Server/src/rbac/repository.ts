@@ -1,5 +1,7 @@
 import type { Pool, PoolClient } from 'pg';
 import type { Role, RolePermission, UserRole, RbacAuditLog, RbacAuditAction, EffectivePermission } from './types.js';
+import { getAllPermissions } from './permissions.js';
+import { isInactivePermission } from '@shared/authorization/inactivePermissions.js';
 
 export class RbacRepository {
   constructor(private pool: Pool) { }
@@ -115,10 +117,11 @@ export class RbacRepository {
               r.created_at as "createdAt", r.updated_at as "updatedAt", r.created_by as "createdBy", r.updated_by as "updatedBy",
               COALESCE(COUNT(rp.permission_key), 0)::int as "permissionCount"
        FROM rbac_roles r
-       LEFT JOIN rbac_role_permissions rp ON rp.role_id = r.id
+       LEFT JOIN rbac_role_permissions rp ON rp.role_id = r.id AND rp.permission_key = ANY($1::text[])
        WHERE r.is_active = true
        GROUP BY r.id
-       ORDER BY r.name`
+       ORDER BY r.name`,
+      [getAllPermissions().map((p) => p.key).filter((k) => !isInactivePermission(k))]
     );
     return result.rows;
   }
@@ -162,6 +165,17 @@ export class RbacRepository {
       expiresAt: string | null;
     }
   ): Promise<UserRole> {
+    let scopeType = data.scopeType;
+    if (!data.scopeId && (!scopeType || scopeType === 'global')) {
+      const existing = await client.query<{ scope_type: 'global' | null }>(
+        `SELECT scope_type FROM rbac_user_roles
+          WHERE user_id = $1 AND role_id = $2 AND scope_id IS NULL
+            AND (scope_type IS NULL OR scope_type = 'global')
+          ORDER BY is_active DESC LIMIT 1`,
+        [data.userId, data.roleId]
+      );
+      if (existing.rows[0]) scopeType = existing.rows[0].scope_type;
+    }
     const result = await client.query<UserRole>(
       `INSERT INTO rbac_user_roles (user_id, role_id, scope_type, scope_id, assigned_by, expires_at, is_active)
        VALUES ($1, $2, $3, $4, $5, $6, true)
@@ -169,7 +183,7 @@ export class RbacRepository {
        DO UPDATE SET is_active = true, assigned_at = NOW(), assigned_by = EXCLUDED.assigned_by, expires_at = EXCLUDED.expires_at
        RETURNING id, user_id as "userId", role_id as "roleId", scope_type as "scopeType", scope_id as "scopeId",
                  assigned_at as "assignedAt", assigned_by as "assignedBy", expires_at as "expiresAt", is_active as "isActive"`,
-      [data.userId, data.roleId, data.scopeType, data.scopeId, data.assignedBy, data.expiresAt]
+      [data.userId, data.roleId, scopeType, data.scopeId, data.assignedBy, data.expiresAt]
     );
     return result.rows[0];
   }
@@ -184,8 +198,8 @@ export class RbacRepository {
     const result = await client.query(
       `UPDATE rbac_user_roles SET is_active = false
        WHERE user_id = $1 AND role_id = $2
-         AND (scope_type = $3 OR (scope_type IS NULL AND $3 IS NULL))
-         AND (scope_id = $4 OR (scope_id IS NULL AND $4 IS NULL))
+         AND COALESCE(scope_type, 'global') = COALESCE($3::text, 'global')
+         AND scope_id IS NOT DISTINCT FROM $4::uuid
          AND is_active = true`,
       [userId, roleId, scopeType, scopeId]
     );
@@ -239,7 +253,9 @@ export class RbacRepository {
            AND (ur.expires_at IS NULL OR ur.expires_at > NOW())
            AND (
              ur.scope_type IS NULL
-             OR (ur.scope_type = $3 AND (ur.scope_id = $4 OR ur.scope_id IS NULL))
+             OR ur.scope_type = 'global'
+             OR ($3::text IS NULL)
+             OR (ur.scope_type = $3 AND (ur.scope_id = $4::uuid OR ur.scope_id IS NULL))
            )
        ) as has_permission`,
       [userId, permissionKey, scopeType || null, scopeId || null]

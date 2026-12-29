@@ -12,6 +12,7 @@ import { UserRole } from '../../types';
 import { isCashierRole, resolveCashierHomePath } from '../../utils/cashierLockdown';
 import { createClientAuthorization } from '../../authorization/authorizationService';
 import { useCanAccess } from '../../authorization/useAuthorization';
+import { canOpenNavPath } from '../../authorization/navAccess';
 import { useRestaurantModeForRouting } from '../../hooks/useRestaurantEnabled';
 import { RestaurantModeBoot } from './RestaurantModeBoot';
 
@@ -34,13 +35,12 @@ export function ProtectedRoute({
     requiredRoles,
     requiredPermissions,
     requiredFeature,
-    requireAnyRole = true,
     fallbackPath = '/login',
     showUnauthorized = false
 }: ProtectedRouteProps) {
     const { isAuthenticated, user, permissions } = useAuth();
     const location = useLocation();
-    const { restaurantEnabled, isReady } = useRestaurantModeForRouting();
+    const { restaurantEnabled, isReady } = useRestaurantModeForRouting(isAuthenticated);
 
     if (!isAuthenticated || !user) {
         return <Navigate to={fallbackPath} state={{ from: location }} replace />;
@@ -60,15 +60,7 @@ export function ProtectedRoute({
         ? requiredPermissions.some((key) => authz.hasPermission(key))
         : false;
 
-    // Legacy role check — only when NO permissions specified (migration compatibility)
-    const hasRoleAccess = (!requiredPermissions || requiredPermissions.length === 0)
-        && requiredRoles && requiredRoles.length > 0
-        ? (requireAnyRole
-            ? requiredRoles.includes(user.role)
-            : requiredRoles.every(role => user.role === role))
-        : false;
-
-    if (hasPermissionAccess || hasRoleAccess) {
+    if (hasPermissionAccess) {
         if (requiredFeature) {
             return <FeatureGate feature={requiredFeature}>{children}</FeatureGate>;
         }
@@ -99,9 +91,13 @@ export function ProtectedRoute({
       return <RestaurantModeBoot />;
     }
 
-    const denyFallback = isCashierRole(user.role)
-      ? resolveCashierHomePath(restaurantEnabled)
-      : '/dashboard';
+    const cashierHome = resolveCashierHomePath(restaurantEnabled);
+    const denyFallback =
+      isCashierRole(user.role) &&
+      ((location.pathname === cashierHome && cashierHome === '/restaurant') ||
+        canOpenNavPath(permissions, cashierHome))
+        ? cashierHome
+        : '/dashboard';
 
     // Restaurant ON + missing restaurant.* used to Navigate → /restaurant forever
     // (cashier home === denied path), flashing errors and looking like a logout.

@@ -1904,6 +1904,7 @@ export const api = {
       limit?: number;
     }) =>
       apiClient.get<ApiResponse>('kitchen-production/producible-products', { params }),
+    listProductOptions: () => apiClient.get<ApiResponse>('kitchen-production/product-options'),
     listBatches: (params?: { status?: string; limit?: number }) =>
       apiClient.get<ApiResponse>('kitchen-production/batches', { params }),
     getBatch: (id: string) => apiClient.get<ApiResponse>(`kitchen-production/batches/${id}`),

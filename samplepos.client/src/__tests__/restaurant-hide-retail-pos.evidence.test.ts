@@ -12,6 +12,7 @@ import {
   resolveCashierNavItems,
   resolvePostLoginPath,
 } from '../utils/cashierLockdown';
+import { SYSTEM_CASHIER_PERMISSION_KEYS } from '../../../shared/authorization/systemRoleGrants';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, '../../..');
@@ -30,9 +31,9 @@ describe('restaurant mode hides retail POS', () => {
     expect(resolveCashierHomePath(true)).toBe('/restaurant');
     expect(resolveCashierHomePath(false)).toBe('/pos');
     const plan = ['pos', 'sales', 'customers', 'inventory', 'restaurant'];
-    expect(resolveCashierNavItems(true, null, plan).map((i) => i.path)).toContain('/restaurant');
-    expect(resolveCashierNavItems(true, null, plan).map((i) => i.path)).not.toContain('/pos');
-    expect(resolveCashierNavItems(false, null, plan).map((i) => i.path)).toContain('/pos');
+    expect(resolveCashierNavItems(true, SYSTEM_CASHIER_PERMISSION_KEYS, plan).map((i) => i.path)).toContain('/restaurant');
+    expect(resolveCashierNavItems(true, SYSTEM_CASHIER_PERMISSION_KEYS, plan).map((i) => i.path)).not.toContain('/pos');
+    expect(resolveCashierNavItems(false, SYSTEM_CASHIER_PERMISSION_KEYS, plan).map((i) => i.path)).toContain('/pos');
     expect(isCashierAllowedPath('/pos', { restaurantEnabled: true })).toBe(false);
     expect(isCashierAllowedPath('/restaurant', { restaurantEnabled: true })).toBe(true);
     expect(resolvePostLoginPath({ role: 'CASHIER', restaurantEnabled: true })).toBe('/restaurant');

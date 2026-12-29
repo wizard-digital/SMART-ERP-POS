@@ -1,3 +1,4 @@
+import { Can } from '../../authorization/Can';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useRevaluationPreview, useExecuteRevaluation } from '../../hooks/useAccountingModules';
@@ -69,14 +70,14 @@ export default function CurrencyRevaluationPage() {
           Auto-reverse next day
         </label>
         <div className="flex-1" />
-        <button
+        <Can permission="accounting.manage"><button
           onClick={handleExecute}
           disabled={executeMutation.isPending || balances.length === 0}
           className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 disabled:opacity-50"
         >
           {executeMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowRightLeft className="h-4 w-4" />}
           Execute Revaluation
-        </button>
+        </button></Can>
       </div>
 
       {/* Summary */}

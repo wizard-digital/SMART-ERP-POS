@@ -12,8 +12,8 @@ import {
 import { LEGACY_MANAGER_MODULES } from '@shared/authorization/legacyRoleFallback.js';
 
 describe('systemRoleGrants SSOT', () => {
-  it('Manager modules match legacy Manager modules', () => {
-    expect([...SYSTEM_MANAGER_MODULES]).toEqual([...LEGACY_MANAGER_MODULES]);
+  it('Manager modules extend legacy Manager modules with invoices and pricing', () => {
+    expect([...SYSTEM_MANAGER_MODULES]).toEqual([...LEGACY_MANAGER_MODULES, 'invoices', 'pricing']);
     expect(SYSTEM_MANAGER_MODULES).toContain('accounting');
     expect(SYSTEM_MANAGER_MODULES).toContain('quotations');
     expect(SYSTEM_MANAGER_MODULES).toContain('distribution');

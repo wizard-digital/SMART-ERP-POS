@@ -9,7 +9,8 @@ import {
 } from 'lucide-react';
 import { ACCOUNTING_NAV_PLAN_FEATURE, planFeaturesAllowModule } from '@shared/capabilities';
 import ServerClock from './ServerClock';
-import { useBackendPermission } from '../hooks/useBackendPermission';
+import { useAuth } from '../hooks/useAuth';
+import { canOpenNavPath } from '../authorization/navAccess';
 import { usePlanFeatures } from '../hooks/useFeatureAccess';
 import { AdaptiveAppShell } from './adaptive';
 
@@ -30,12 +31,8 @@ interface NavGroup {
 export default function AccountingLayout({ children }: AccountingLayoutProps) {
   const location = useLocation();
   const navigate = useNavigate();
-  const canManageAccounting = useBackendPermission('accounting.manage');
-  const canReadAccounting = useBackendPermission('accounting.read');
-  const canReadBanking = useBackendPermission('banking.read');
-  const canReadOwnership = useBackendPermission('ownership.read');
+  const { permissions } = useAuth();
   const planFeatures = usePlanFeatures();
-  const showDiagnosticsNav = canManageAccounting || canReadAccounting;
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set(['Overview', 'ERP Controls', 'Advanced Accounting']));
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
@@ -237,16 +234,12 @@ export default function AccountingLayout({ children }: AccountingLayoutProps) {
     {
       name: 'Enterprise Accounting',
       items: [
-        ...(canReadOwnership
-          ? [
-              {
-                name: 'Ownership & Equity',
-                path: '/accounting/ownership',
-                icon: <Landmark className="h-4 w-4" />,
-                description: 'Legal form, owner capital, and company shares',
-              },
-            ]
-          : []),
+        {
+          name: 'Ownership & Equity',
+          path: '/accounting/ownership',
+          icon: <Landmark className="h-4 w-4" />,
+          description: 'Legal form, owner capital, and company shares',
+        },
         {
           name: 'Fiscal Year Close',
           path: '/accounting/fiscal-year-close',
@@ -293,28 +286,22 @@ export default function AccountingLayout({ children }: AccountingLayoutProps) {
     }
     ];
 
-    if (!showDiagnosticsNav) {
-      return groups.map((g) => ({
-        ...g,
-        items: g.items.filter((item) => item.path !== '/accounting/financial-diagnostics'),
-      }));
-    }
     return groups;
-  }, [showDiagnosticsNav, canReadOwnership]);
+  }, []);
 
   const visibleNavGroups = useMemo(() => {
     return navGroups
       .map((g) => ({
         ...g,
         items: g.items.filter((item) => {
-          if (!canReadBanking && item.path === '/accounting/banking') return false;
+          if (!canOpenNavPath(permissions, item.path)) return false;
           const nested = ACCOUNTING_NAV_PLAN_FEATURE[item.path];
           if (nested && !planFeaturesAllowModule(planFeatures, nested)) return false;
           return true;
         }),
       }))
       .filter((g) => g.items.length > 0);
-  }, [navGroups, canReadBanking, planFeatures]);
+  }, [navGroups, permissions, planFeatures]);
 
   const isActive = (path: string) => {
     return location.pathname === path ||

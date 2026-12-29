@@ -3,7 +3,8 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../../utils/api';
 import { useAdaptiveLayoutOptional } from '../adaptive';
-import { resolveAuthorizedNotificationPath, inboxMatchesFilter, type InboxOperatorFilter } from '../../lib/notificationNavigation';
+import { useAuth } from '../../hooks/useAuth';
+import { resolvePermittedNotificationPath, inboxMatchesFilter, type InboxOperatorFilter } from '../../lib/notificationNavigation';
 import {
   notificationCenterMaxHeightCss,
   notificationCenterWidthClass,
@@ -74,6 +75,7 @@ function groupInbox(rows: InboxItem[]): DisplayRow[] {
 }
 
 export default function NotificationCenter() {
+  const { permissions } = useAuth();
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState<InboxOperatorFilter>('attention');
   const rootRef = useRef<HTMLDivElement>(null);
@@ -134,10 +136,10 @@ export default function NotificationCenter() {
     (item: InboxItem) => {
       if (!item.isRead) markRead.mutate(item.id);
       close();
-      const path = resolveAuthorizedNotificationPath(item.navigationPath);
+      const path = resolvePermittedNotificationPath(item.navigationPath, permissions);
       navigate(path);
     },
-    [close, markRead, navigate],
+    [close, markRead, navigate, permissions],
   );
 
   useEffect(() => {

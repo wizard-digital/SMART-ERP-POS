@@ -10,7 +10,8 @@ import { z } from 'zod';
 import { pool as globalPool } from '../../db/pool.js';
 import * as depositsService from './depositsService.js';
 import { authenticate } from '../../middleware/auth.js';
-import { requirePermission } from '../../rbac/middleware.js';
+import { requirePermission, requireAnyPermission } from '../../rbac/middleware.js';
+import { DEPOSIT_READ_PERMISSIONS, DEPOSIT_WRITE_PERMISSIONS } from '@shared/authorization/accessGroups.js';
 import logger from '../../utils/logger.js';
 import { asyncHandler } from '../../middleware/errorHandler.js';
 
@@ -22,6 +23,9 @@ const CustomerIdParamSchema = z.object({
 
 // Apply authentication to all routes
 router.use(authenticate);
+
+const requireDepositRead = requireAnyPermission([...DEPOSIT_READ_PERMISSIONS]);
+const requireDepositWrite = requireAnyPermission([...DEPOSIT_WRITE_PERMISSIONS]);
 
 // Validation schemas
 const CreateDepositSchema = z.object({
@@ -42,7 +46,7 @@ const ApplyDepositSchema = z.object({
  * GET /api/deposits
  * Get all deposits with pagination
  */
-router.get('/', asyncHandler(async (req, res) => {
+router.get('/', requireDepositRead, asyncHandler(async (req, res) => {
     const pool = req.tenantPool || globalPool;
     const page = parseInt(req.query.page as string) || 1;
     const limit = parseInt(req.query.limit as string) || 20;
@@ -67,7 +71,7 @@ router.get('/', asyncHandler(async (req, res) => {
  * Get customer's deposit balance (for POS checkout)
  * Registered before /:id so "customer" is never treated as a deposit id.
  */
-router.get('/customer/:customerId/balance', asyncHandler(async (req, res) => {
+router.get('/customer/:customerId/balance', requireDepositRead, asyncHandler(async (req, res) => {
     const pool = req.tenantPool || globalPool;
     const parsed = CustomerIdParamSchema.safeParse(req.params);
     if (!parsed.success) {
@@ -97,7 +101,7 @@ router.get('/customer/:customerId/balance', asyncHandler(async (req, res) => {
  * GET /api/deposits/customer/:customerId
  * Get all deposits for a customer
  */
-router.get('/customer/:customerId', asyncHandler(async (req, res) => {
+router.get('/customer/:customerId', requireDepositRead, asyncHandler(async (req, res) => {
     const pool = req.tenantPool || globalPool;
     const parsed = CustomerIdParamSchema.safeParse(req.params);
     if (!parsed.success) {
@@ -125,7 +129,7 @@ router.get('/customer/:customerId', asyncHandler(async (req, res) => {
  * GET /api/deposits/sale/:saleId/applications
  * Get deposit applications for a sale
  */
-router.get('/sale/:saleId/applications', asyncHandler(async (req, res) => {
+router.get('/sale/:saleId/applications', requireDepositRead, asyncHandler(async (req, res) => {
     const pool = req.tenantPool || globalPool;
     const applications = await depositsService.getSaleDepositApplications(
         pool,
@@ -142,7 +146,7 @@ router.get('/sale/:saleId/applications', asyncHandler(async (req, res) => {
  * POST /api/deposits
  * Create a new deposit
  */
-router.post('/', asyncHandler(async (req, res) => {
+router.post('/', requireDepositWrite, asyncHandler(async (req, res) => {
     const pool = req.tenantPool || globalPool;
     const parsed = CreateDepositSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -170,7 +174,7 @@ router.post('/', asyncHandler(async (req, res) => {
  * POST /api/deposits/apply
  * Apply deposits to a sale
  */
-router.post('/apply', asyncHandler(async (req, res) => {
+router.post('/apply', requireDepositWrite, asyncHandler(async (req, res) => {
     const pool = req.tenantPool || globalPool;
     const parsed = ApplyDepositSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -218,7 +222,7 @@ router.post('/backfill-gl', requirePermission('accounting.approve'), asyncHandle
  * GET /api/deposits/:id
  * Get deposit by ID (parametric — register last among GET paths)
  */
-router.get('/:id', asyncHandler(async (req, res) => {
+router.get('/:id', requireDepositRead, asyncHandler(async (req, res) => {
     const pool = req.tenantPool || globalPool;
     const deposit = await depositsService.getDepositById(pool, req.params.id);
 

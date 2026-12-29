@@ -18,35 +18,13 @@ export interface TransferWorkflowContext {
     totalInventoryValue: number;
 }
 
-const ALL_TRANSFER_KEYS = [
-    TRANSFER_PERMISSION_KEYS.REQUEST,
-    TRANSFER_PERMISSION_KEYS.APPROVE,
-    TRANSFER_PERMISSION_KEYS.DISPATCH,
-    TRANSFER_PERMISSION_KEYS.RECEIVE,
-    TRANSFER_PERMISSION_KEYS.DIRECT,
-    TRANSFER_PERMISSION_KEYS.OVERRIDE,
-    TRANSFER_PERMISSION_KEYS.LEGACY_APPROVE,
-] as const;
-
 function hasPermission(permissions: Set<string>, key: string): boolean {
-    if (permissions.has(key)) return true;
-    if (permissions.has(TRANSFER_PERMISSION_KEYS.LEGACY_APPROVE)) return true;
-    return false;
+    return permissions.has(key);
 }
 
 function involvesSpecialStore(source: StoreLocation, destination: StoreLocation): boolean {
     const special = new Set<string>(SPECIAL_STORE_TYPES_REQUIRING_APPROVAL);
     return special.has(source.storeType) || special.has(destination.storeType);
-}
-
-export function expandLegacyTransferPermissions(permissions: Set<string>): Set<string> {
-    const expanded = new Set(permissions);
-    if (expanded.has(TRANSFER_PERMISSION_KEYS.LEGACY_APPROVE)) {
-        for (const key of ALL_TRANSFER_KEYS) {
-            expanded.add(key);
-        }
-    }
-    return expanded;
 }
 
 export function policyRequiresApproval(ctx: Omit<TransferWorkflowContext, 'dto'>): boolean {
@@ -75,7 +53,7 @@ export function policyRequiresApproval(ctx: Omit<TransferWorkflowContext, 'dto'>
  * Backend workflow resolution — UI must not decide.
  */
 export function resolveCreateWorkflowMode(ctx: TransferWorkflowContext): TransferWorkflowMode {
-    const permissions = expandLegacyTransferPermissions(ctx.permissions);
+    const permissions = ctx.permissions;
 
     // Requisition bridge: never allow immediate stock movement on this create path.
     if (ctx.dto.forceWorkflowMode === 'REQUEST') {
@@ -116,7 +94,7 @@ export function buildWorkflowCapabilities(
     permissions: Set<string>,
     policy: TransferPolicy,
 ): TransferWorkflowCapabilities {
-    const expanded = expandLegacyTransferPermissions(permissions);
+    const expanded = permissions;
 
     const canRequest = hasPermission(expanded, TRANSFER_PERMISSION_KEYS.REQUEST);
     const canDirect = hasPermission(expanded, TRANSFER_PERMISSION_KEYS.DIRECT) && policy.allowDirect;

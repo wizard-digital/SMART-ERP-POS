@@ -7,9 +7,11 @@ import { authenticate } from '../middleware/auth.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import {
   requirePermission,
+  requireAnyPermission,
   attachRbacService,
   loadAuthorizationContext,
 } from './middleware.js';
+import { ROLE_LIST_PERMISSIONS } from '@shared/authorization/accessGroups.js';
 
 export function createRbacRoutes(pool: Pool): Router {
   const router = Router();
@@ -38,7 +40,7 @@ export function createRbacRoutes(pool: Pool): Router {
     '/permissions',
     authenticate,
     loadAuthorizationContext,
-    requirePermission('system.permissions_read'),
+    requireAnyPermission(['system.permissions_read', 'system.roles_read', 'system.roles_create', 'system.roles_update']),
     asyncHandler(async (req, res) => getController(req).getPermissionCatalog(req, res))
   );
 
@@ -54,7 +56,7 @@ export function createRbacRoutes(pool: Pool): Router {
     '/roles',
     authenticate,
     loadAuthorizationContext,
-    requirePermission('system.roles_read'),
+    requireAnyPermission([...ROLE_LIST_PERMISSIONS]),
     asyncHandler(async (req, res) => getController(req).getAllRoles(req, res))
   );
 
@@ -62,7 +64,7 @@ export function createRbacRoutes(pool: Pool): Router {
     '/roles/:roleId',
     authenticate,
     loadAuthorizationContext,
-    requirePermission('system.roles_read'),
+    requireAnyPermission(['system.roles_read', 'system.roles_update']),
     asyncHandler(async (req, res) => getController(req).getRole(req, res))
   );
 

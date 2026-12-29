@@ -3,7 +3,8 @@ import { z } from 'zod';
 import { pool as globalPool } from '../../db/pool.js';
 import { purchaseOrderService } from './purchaseOrderService.js';
 import { authenticate } from '../../middleware/auth.js';
-import { requirePermission } from '../../rbac/middleware.js';
+import { requirePermission, requireAnyPermission } from '../../rbac/middleware.js';
+import { PURCHASING_READ_PERMISSIONS } from '@shared/authorization/accessGroups.js';
 import { asyncHandler } from '../../middleware/errorHandler.js';
 import { EnterpriseListQueryFields } from '../../../../shared/zod/enterpriseListQuery.js';
 import * as supplierProductPriceRepository from '../suppliers/supplierProductPriceRepository.js';
@@ -521,13 +522,13 @@ async function resolveUnitCost(req: Request, res: Response): Promise<void> {
 export const purchaseOrderRoutes = Router();
 
 // View routes - all authenticated users
-purchaseOrderRoutes.get('/', authenticate, asyncHandler(purchaseOrderController.listPOs));
+purchaseOrderRoutes.get('/', authenticate, requireAnyPermission([...PURCHASING_READ_PERMISSIONS]), asyncHandler(purchaseOrderController.listPOs));
 
 // Resolve unit cost — must be before /:id
-purchaseOrderRoutes.get('/resolve-unit-cost', authenticate, asyncHandler(resolveUnitCost));
+purchaseOrderRoutes.get('/resolve-unit-cost', authenticate, requireAnyPermission([...PURCHASING_READ_PERMISSIONS]), asyncHandler(resolveUnitCost));
 
-purchaseOrderRoutes.get('/:id', authenticate, asyncHandler(purchaseOrderController.getPOById));
-purchaseOrderRoutes.get('/:id/items', authenticate, asyncHandler(purchaseOrderController.getPOItems));
+purchaseOrderRoutes.get('/:id', authenticate, requireAnyPermission([...PURCHASING_READ_PERMISSIONS]), asyncHandler(purchaseOrderController.getPOById));
+purchaseOrderRoutes.get('/:id/items', authenticate, requireAnyPermission([...PURCHASING_READ_PERMISSIONS]), asyncHandler(purchaseOrderController.getPOItems));
 
 // Create/modify routes - requires purchasing permissions
 purchaseOrderRoutes.post(

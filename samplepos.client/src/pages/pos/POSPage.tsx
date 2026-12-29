@@ -133,8 +133,12 @@ import { syncOfflineCustomers } from '../../services/offlineSyncEngine';
 import { useAuth } from '../../hooks/useAuth';
 import { useDiscountLimitPercent } from '../../authorization/useDiscountLimitPercent';
 import { useHasPermission } from '../../authorization/useAuthorization';
+import { accountingEntryPath, canOpenNavPath } from '../../authorization/navAccess';
+import { useTenant } from '../../contexts/TenantContext';
+import { planFeaturesAllowModule } from '@shared/capabilities';
 import { getBusinessDate, formatTimestampDate, formatTimestampTime } from '../../utils/businessDate';
 import {
+  cashierDashboardRedirect,
   isCashierLockdownActive,
   resolveCashierNavItems,
 } from '../../utils/cashierLockdown';
@@ -469,15 +473,18 @@ export default function POSPage() {
   const isWideViewport = useMediaQuery('(min-width: 1600px)');
   const cartColWidths = isWideViewport ? POS_CART_COL_WIDTHS_FULL : POS_CART_COL_WIDTHS_COMPACT;
   const discountLimitPercent = useDiscountLimitPercent();
-  const canAccessImport = useHasPermission('admin.create');
-  const canAccessSettings = useHasPermission('system.read');
-  const canAccessRolesUpdate = useHasPermission('system.roles_update');
-  const canAccessRolesAdmin = useHasPermission('admin.update');
-  const canAccessRoles = canAccessRolesUpdate || canAccessRolesAdmin;
+  const { config: tenantConfig } = useTenant();
+  const planFeatures = tenantConfig?.planFeatures;
+  const hasAdminOverridePerm = useHasPermission('admin.update');
+  const mayCreateSale = useHasPermission('sales.create');
+  const mayHoldCart = useHasPermission('pos.create');
+  const mayCreateOrder = useHasPermission('orders.create');
+  const mayCreateQuote = useHasPermission('quotations.create');
+  const mayReadQuotes = useHasPermission('quotations.read');
   const canTaxOverride = useHasPermission('sales.tax_override');
   const canApproveSales = useHasPermission('sales.approve');
   const canGiftPerm = useHasPermission(GIFT_PERMISSION);
-  const canGift = canGiftPerm && canAccessRolesAdmin;
+  const canGift = canGiftPerm && hasAdminOverridePerm;
   const { data: assignedStore } = usePosAssignedStore();
   const [showNavDrawer, setShowNavDrawer] = useState(false);
   const [items, setItems] = useState<LineItem[]>([]);
@@ -776,7 +783,7 @@ export default function POSPage() {
       });
 
     void apiClient
-      .get<{ success?: boolean; data?: { taxInclusive?: boolean } }>('system-settings')
+      .get<{ success?: boolean; data?: { taxInclusive?: boolean } }>('system-settings/operational')
       .then((res) => {
         const row = res.data?.data;
         if (row && typeof row.taxInclusive === 'boolean') {
@@ -794,7 +801,7 @@ export default function POSPage() {
         loadPrintConfig();
         void refreshTaxSnapshot().then(() => setTaxSnapshotRev((n) => n + 1));
         void apiClient
-          .get<{ success?: boolean; data?: { taxInclusive?: boolean } }>('system-settings')
+          .get<{ success?: boolean; data?: { taxInclusive?: boolean } }>('system-settings/operational')
           .then((res) => {
             const row = res.data?.data;
             if (row && typeof row.taxInclusive === 'boolean') {
@@ -922,7 +929,7 @@ export default function POSPage() {
   // Fetch held orders count on mount and after relevant actions (no polling)
   useEffect(() => {
     const fetchHeldOrdersCount = async () => {
-      if (activeUser?.id && activeUser?.token) {
+      if (mayHoldCart && activeUser?.id && activeUser?.token) {
         try {
           const response = await api.hold.list();
           if (response.data.success) {
@@ -943,11 +950,11 @@ export default function POSPage() {
     } else {
       setHeldOrdersCount(0);
     }
-  }, [activeUser?.id, activeUser?.token, storageVersion]);
+  }, [activeUser?.id, activeUser?.token, storageVersion, mayHoldCart]);
 
   // Helper function to refresh held orders count manually
   const refreshHeldOrdersCount = useCallback(async () => {
-    if (activeUser?.id && activeUser?.token) {
+    if (mayHoldCart && activeUser?.id && activeUser?.token) {
       try {
         const response = await api.hold.list();
         if (response.data.success) {
@@ -958,7 +965,7 @@ export default function POSPage() {
         console.error('Failed to refresh held orders count:', error);
       }
     }
-  }, [activeUser?.id, activeUser?.token]);
+  }, [activeUser?.id, activeUser?.token, mayHoldCart]);
 
   // Fetch customer deposit balance when a persisted customer is selected
   useEffect(() => {
@@ -1381,7 +1388,7 @@ export default function POSPage() {
         if (items.length > 0) {
           if (isOrderMode) {
             handleCreateOrder();
-          } else if (!showPaymentModal) {
+          } else if (!showPaymentModal && mayCreateSale) {
             setShowPaymentModal(true);
           }
         }
@@ -1499,7 +1506,7 @@ export default function POSPage() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [items, showPaymentModal, showUomModal, focusedCartIndex, uomModalItemIndex, isOrderMode]);
+  }, [items, showPaymentModal, showUomModal, focusedCartIndex, uomModalItemIndex, isOrderMode, mayCreateSale, mayHoldCart, mayCreateOrder, mayCreateQuote, mayReadQuotes]);
 
   // Clear all data (cart + localStorage offline data)
   const handleClearAllData = () => {
@@ -2028,6 +2035,7 @@ export default function POSPage() {
 
   // Hold cart handler - instant one-click action
   const handleHoldCart = async () => {
+    if (!mayHoldCart) return;
     if (items.length === 0) {
       toast.error('Cannot hold empty cart');
       return;
@@ -2195,6 +2203,7 @@ export default function POSPage() {
 
   // Smart toggle button handler (QuickBooks POS style)
   const handleHoldRetrieveToggle = () => {
+    if (!mayHoldCart) return;
     // If cart has items, hold it
     if (items.length > 0) {
       handleHoldCart();
@@ -2213,6 +2222,7 @@ export default function POSPage() {
 
   // Smart quote toggle handler
   const handleQuoteToggle = () => {
+    if (items.length > 0 ? !mayCreateQuote : !mayReadQuotes) return;
     // If cart has items, save as quote
     if (items.length > 0) {
       // Pre-fill customer info if selected
@@ -2705,6 +2715,7 @@ export default function POSPage() {
 
   // Can complete if: paid exact amount OR overpaid with cash OR credit with remaining balance
   const canCompleteSale = useMemo(() => {
+    if (!mayCreateSale) return false;
     const giftReady =
       canGift &&
       giftReason.trim().length >= GIFT_REASON_MIN_LENGTH &&
@@ -2745,7 +2756,7 @@ export default function POSPage() {
 
     console.log('❌ No completion condition met');
     return false;
-  }, [paymentLines, remainingBalance, hasCashPayment, selectedCustomer, canGift, paymentMethod, giftReason]);
+  }, [mayCreateSale, paymentLines, remainingBalance, hasCashPayment, selectedCustomer, canGift, paymentMethod, giftReason]);
 
   // Debug logging
   useEffect(() => {
@@ -2976,6 +2987,10 @@ export default function POSPage() {
 
   // ----- Order Mode: Save Order (no payment) -----
   const handleCreateOrder = async () => {
+    if (!mayCreateOrder) {
+      toast.error('You do not have permission to create orders.');
+      return;
+    }
     if (isCreatingOrder) return;
     if (items.length === 0) {
       toast.error('Cart is empty. Add items before saving an order.');
@@ -3191,6 +3206,10 @@ export default function POSPage() {
 
   // Finalize sale handler
   const handleFinalizeSale = async () => {
+    if (!mayCreateSale) {
+      toast.error('You do not have permission to create sales.');
+      return;
+    }
     console.log('🔵 handleFinalizeSale called');
 
     // CRITICAL: Block sales if no cash register session, or if session could not be verified.
@@ -3930,38 +3949,33 @@ export default function POSPage() {
   };
 
   const posNavItems = useMemo(() => {
-    if (isCashierLockdownActive({ role: user?.role, permissions })) {
-      return resolveCashierNavItems(restaurantEnabled, permissions);
+    if (isCashierLockdownActive({ role: user?.role, permissions, restaurantEnabled })) {
+      return resolveCashierNavItems(restaurantEnabled, permissions, planFeatures ?? []);
     }
-    return [
+    const items: Array<{ name: string; path: string; icon: string; feature?: string }> = [
       { name: 'Dashboard', path: '/dashboard', icon: '📊' },
-      ...(restaurantEnabled
-        ? [{ name: 'Restaurant', path: '/restaurant', icon: '🍽️' }]
-        : [{ name: 'Point of Sale', path: '/pos', icon: '🛒' }]),
-      { name: 'Inventory', path: '/inventory', icon: '📦' },
-      { name: 'Customers', path: '/customers', icon: '👥' },
-      { name: 'Suppliers', path: '/suppliers', icon: '🏢' },
-      { name: 'Sales', path: '/sales', icon: '💰' },
-      { name: 'Quotations', path: '/quotations', icon: '💼' },
-      { name: 'Delivery', path: '/delivery', icon: '🚚' },
-      { name: 'Accounting', path: '/accounting', icon: '🧾' },
-      { name: 'Reports', path: '/reports', icon: '📈' },
-      ...(canAccessImport || canAccessSettings || canAccessRoles
-        ? [
-            ...(canAccessImport ? [{ name: 'Import', path: '/import', icon: '📥' }] : []),
-            ...(canAccessSettings ? [{ name: 'Settings', path: '/settings', icon: '⚙️' }] : []),
-            ...(canAccessRoles ? [{ name: 'Roles', path: '/admin/roles', icon: '🔐' }] : []),
-          ]
-        : []),
+      restaurantEnabled
+        ? { name: 'Restaurant', path: '/restaurant', icon: '🍽️', feature: 'restaurant' }
+        : { name: 'Point of Sale', path: '/pos', icon: '🛒', feature: 'pos' },
+      { name: 'Inventory', path: '/inventory', icon: '📦', feature: 'inventory' },
+      { name: 'Customers', path: '/customers', icon: '👥', feature: 'customers' },
+      { name: 'Suppliers', path: '/suppliers', icon: '🏢', feature: 'suppliers' },
+      { name: 'Sales', path: '/sales', icon: '💰', feature: 'sales' },
+      { name: 'Quotations', path: '/quotations', icon: '💼', feature: 'quotations' },
+      { name: 'Delivery', path: '/delivery', icon: '🚚', feature: 'distribution' },
+      { name: 'Accounting', path: accountingEntryPath(permissions) ?? '/accounting', icon: '🧾', feature: 'accounting' },
+      { name: 'Reports', path: '/reports', icon: '📈', feature: 'reports' },
+      { name: 'Import', path: '/import', icon: '📥' },
+      { name: 'Settings', path: '/settings', icon: '⚙️' },
+      { name: 'Roles', path: '/admin/roles', icon: '🔐' },
     ];
-  }, [
-    canAccessImport,
-    canAccessSettings,
-    canAccessRoles,
-    user?.role,
-    permissions,
-    restaurantEnabled,
-  ]);
+    return items.filter(
+      (item) =>
+        !(item.path === '/dashboard' && cashierDashboardRedirect({ role: user?.role, permissions, restaurantEnabled })) &&
+        canOpenNavPath(permissions, item.path) &&
+        (!item.feature || planFeaturesAllowModule(planFeatures ?? [], item.feature)),
+    );
+  }, [user?.role, permissions, restaurantEnabled, planFeatures]);
 
   return (
     <AdaptiveAppShell className="h-screen" pathname={location.pathname}>
@@ -4629,7 +4643,11 @@ export default function POSPage() {
           )}
 
           {/* Primary Action — Payment or Save Order */}
-          {isOrderMode ? (
+          {(isOrderMode ? !mayCreateOrder : !mayCreateSale) ? (
+            <p className="mb-2 sm:mb-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-center text-xs sm:text-sm text-slate-600">
+              {isOrderMode ? 'You do not have permission to create orders.' : 'You do not have permission to create sales.'}
+            </p>
+          ) : isOrderMode ? (
             <button
               onClick={handleCreateOrder}
               disabled={items.length === 0 || isCreatingOrder}
@@ -4675,6 +4693,7 @@ export default function POSPage() {
             </button>
 
             {/* Hold / Retrieve */}
+            {mayHoldCart && (
             <button
               onClick={handleHoldRetrieveToggle}
               disabled={items.length === 0 && heldOrdersCount === 0}
@@ -4690,8 +4709,10 @@ export default function POSPage() {
                 </span>
               )}
             </button>
+            )}
 
             {/* Quote */}
+            {(items.length > 0 ? mayCreateQuote : mayReadQuotes) && (
             <button
               onClick={handleQuoteToggle}
               disabled={items.length === 0 && quotesCount === 0}
@@ -4707,6 +4728,7 @@ export default function POSPage() {
                 </span>
               )}
             </button>
+            )}
           </div>
 
           {/* Clear — subtle danger button */}

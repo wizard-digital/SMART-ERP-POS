@@ -1,3 +1,4 @@
+import { useHasPermission } from '../../authorization/useAuthorization';
 import { useMemo } from 'react';
 import { Check, Eye, Sparkles, XCircle } from 'lucide-react';
 import {
@@ -35,6 +36,7 @@ export function CustomerNotesAdaptiveGrid({
   onPost,
   onCancel,
 }: CustomerNotesAdaptiveGridProps) {
+  const canWrite = useHasPermission('accounting.create');
   const columns = useMemo((): AdaptiveDataColumn<CreditDebitNote>[] => [
     {
       id: 'number',
@@ -117,7 +119,7 @@ export function CustomerNotesAdaptiveGrid({
             <Eye className="h-4 w-4 shrink-0" />
             <span className="ml-2 sm:hidden">View</span>
           </Button>
-          {note.status === 'Draft' && (
+          {canWrite && note.status === 'Draft' && (
             <Button
               size="sm"
               onClick={() => onPost(note.id)}
@@ -127,7 +129,7 @@ export function CustomerNotesAdaptiveGrid({
               Post
             </Button>
           )}
-          {note.status === 'Posted' && (
+          {canWrite && note.status === 'Posted' && (
             <Button
               variant="destructive"
               size="sm"
@@ -163,6 +165,7 @@ export function SupplierNotesAdaptiveGrid({
   onCancel,
   onApplyFifo,
 }: SupplierNotesAdaptiveGridProps) {
+  const canWrite = useHasPermission('accounting.create');
   const columns = useMemo((): AdaptiveDataColumn<SupplierCreditDebitNote>[] => [
     {
       id: 'number',
@@ -291,7 +294,7 @@ export function SupplierNotesAdaptiveGrid({
             <Eye className="h-4 w-4 shrink-0" />
             <span className="ml-2 sm:hidden">View</span>
           </Button>
-          {isNoteDraftStatus(note.status) && (
+          {canWrite && isNoteDraftStatus(note.status) && (
             <Button
               size="sm"
               onClick={() => onPost(note)}
@@ -301,7 +304,7 @@ export function SupplierNotesAdaptiveGrid({
               Post to GL
             </Button>
           )}
-          {(note.status === 'POSTED' || note.status === 'APPLIED') && (
+          {canWrite && (note.status === 'POSTED' || note.status === 'APPLIED') && (
             <Button
               variant="destructive"
               size="sm"
@@ -314,7 +317,7 @@ export function SupplierNotesAdaptiveGrid({
           )}
           {note.documentType === 'SUPPLIER_CREDIT_NOTE'
             && note.status === 'POSTED'
-            && note.outstandingBalance > 0 && (
+            && note.outstandingBalance > 0 && canWrite && (
               <Button
                 size="sm"
                 onClick={() => onApplyFifo(note.id)}

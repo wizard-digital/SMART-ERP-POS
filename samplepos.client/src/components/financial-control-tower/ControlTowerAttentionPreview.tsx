@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { PermittedLink as Link } from '../../authorization/PermittedLink';
 import { AlertTriangle, ChevronRight, Inbox } from 'lucide-react';
 import type { TowerAttentionItem } from '../../lib/financialControlTower';
 import { formatCurrency } from '../../utils/currency';

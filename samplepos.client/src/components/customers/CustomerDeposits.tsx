@@ -4,6 +4,8 @@
  * Bound mode (customer detail/modal): customerId + customerName required.
  * Browse mode: picker may list customers; after pick, identity = useCustomer(id).
  */
+import { Can } from '../../authorization/Can';
+import { DEPOSIT_WRITE_PERMISSIONS } from '@shared/authorization/accessGroups';
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import ReactDOM from 'react-dom';
 import { formatCurrency } from '../../utils/currency';
@@ -265,7 +267,7 @@ const CustomerDeposits: React.FC<CustomerDepositsProps> = (props) => {
               Manage customer prepayments and deposits
             </p>
           </div>
-          <button
+          <Can anyOf={[...DEPOSIT_WRITE_PERMISSIONS]}><button
             onClick={() => {
               if (!canPostCustomerDeposit(selectedCustomer)) {
                 alert('Please select a customer first');
@@ -281,7 +283,7 @@ const CustomerDeposits: React.FC<CustomerDepositsProps> = (props) => {
             }`}
           >
             + Add Deposit
-          </button>
+          </button></Can>
         </div>
       </div>
 
@@ -437,7 +439,7 @@ const CustomerDeposits: React.FC<CustomerDepositsProps> = (props) => {
                         >
                           Use at POS →
                         </span>
-                        <button
+                        <Can permission="accounting.approve"><button
                           type="button"
                           onClick={() =>
                             refundDeposit(deposit.id, deposit.depositNumber, deposit.amountAvailable)
@@ -445,7 +447,7 @@ const CustomerDeposits: React.FC<CustomerDepositsProps> = (props) => {
                           className="text-red-600 hover:text-red-900"
                         >
                           Refund
-                        </button>
+                        </button></Can>
                       </>
                     )}
                     {(deposit.status === 'USED' || deposit.status === 'DEPLETED') && (

@@ -6,14 +6,16 @@
 
 import { Router } from 'express';
 import { authenticate } from '../../middleware/auth.js';
-import { requirePermission } from '../../rbac/middleware.js';
+import { requirePermission, requireAnyPermission } from '../../rbac/middleware.js';
+import { ACCOUNTING_READ_PERMISSIONS } from '@shared/authorization/accessGroups.js';
 import { asyncHandler } from '../../middleware/errorHandler.js';
 import * as periodControlService from './periodControlService.js';
 
 const router = Router();
+const requireAccountingRead = requireAnyPermission([...ACCOUNTING_READ_PERMISSIONS]);
 
 // GET /api/period-control/special/:year — List special periods for year
-router.get('/special/:year', authenticate, asyncHandler(async (req, res) => {
+router.get('/special/:year', authenticate, requireAccountingRead, asyncHandler(async (req, res) => {
   const year = parseInt(req.params.year);
   const periods = await periodControlService.getSpecialPeriods(year, req.tenantPool);
   res.json({ success: true, data: periods });
@@ -31,7 +33,7 @@ router.post('/special', authenticate, requirePermission('accounting.manage'), as
 }));
 
 // GET /api/period-control/:year — List all periods (standard + special) for year
-router.get('/:year', authenticate, asyncHandler(async (req, res) => {
+router.get('/:year', authenticate, requireAccountingRead, asyncHandler(async (req, res) => {
   const year = parseInt(req.params.year);
   if (isNaN(year)) {
     throw new (await import('../../middleware/errorHandler.js')).ValidationError('Invalid year');
@@ -94,7 +96,7 @@ router.post('/:periodId/close', authenticate, requirePermission('accounting.mana
 }));
 
 // GET /api/period-control/:periodId/account-types — Get controls for period
-router.get('/:periodId/account-types', authenticate, asyncHandler(async (req, res) => {
+router.get('/:periodId/account-types', authenticate, requireAccountingRead, asyncHandler(async (req, res) => {
   const controls = await periodControlService.getAccountTypeControls(req.params.periodId, req.tenantPool);
   res.json({ success: true, data: controls });
 }));

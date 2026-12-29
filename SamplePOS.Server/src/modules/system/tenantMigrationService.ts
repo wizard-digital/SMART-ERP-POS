@@ -489,6 +489,14 @@ export const tenantMigrationService = {
         await assertTenantSchemaIntegrity(tenantPool, tenantSlug);
     },
 
+    /**
+     * A cloned template can carry RBAC rows from before migration 672 while
+     * tracking marks 672 as applied. Re-run that data alignment on new tenants.
+     */
+    async alignNewTenantRbac(tenantPool: Pool, tenantSlug: string): Promise<void> {
+        await this._applyMigrationFile(tenantPool, tenantSlug, '672_rbac_explicit_permissions.sql', resolveSqlDir());
+    },
+
     async _applyMigrationFile(
         tenantPool: Pool,
         tenantSlug: string,

@@ -143,7 +143,7 @@ export default function SalesTargetsPage() {
   useEffect(() => {
     if (!canManage) return;
     void api
-      .get('/users', { params: { limit: 200 } })
+      .get('/users/directory')
       .then((res) => {
         const data = res.data?.data as
           | { users?: UserOption[]; items?: UserOption[] }

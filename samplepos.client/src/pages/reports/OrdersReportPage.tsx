@@ -3,6 +3,7 @@
  * Column ids / defaults / never-empty resolution come from shared SSOT.
  * Screen, CSV, and PDF always use the same resolved column set.
  */
+import { Can } from '../../authorization/Can';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import Layout from '../../components/Layout';
@@ -474,6 +475,7 @@ export default function OrdersReportPage() {
               )}
               Refresh
             </Button>
+            <Can permission="reports.export">
             <Button
               variant="outline"
               size="sm"
@@ -498,6 +500,7 @@ export default function OrdersReportPage() {
               )}
               PDF ({visibleCols.length} cols)
             </Button>
+            </Can>
           </div>
         }
       >

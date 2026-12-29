@@ -3,6 +3,7 @@
  * KPIs + always-visible movement list. Reverse rate flags unusual cancellations.
  */
 
+import { Can } from '../../../authorization/Can';
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Download, Loader2, RefreshCw, ShieldAlert } from 'lucide-react';
@@ -350,6 +351,7 @@ export default function StoreIssueAuditReportPage() {
               {loading ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-1.5 h-4 w-4" />}
               Refresh
             </Button>
+            <Can permission="reports.export">
             {data && (
               <Button
                 variant="outline"
@@ -414,6 +416,7 @@ export default function StoreIssueAuditReportPage() {
                 PDF
               </Button>
             )}
+            </Can>
           </div>
         }
         toolbar={

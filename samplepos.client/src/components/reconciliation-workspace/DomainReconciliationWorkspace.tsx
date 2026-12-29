@@ -1,3 +1,5 @@
+import { Can } from '../../authorization/Can';
+import { GL_REPAIR_PERMISSIONS } from '@shared/authorization/accessGroups';
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
@@ -178,7 +180,7 @@ export function DomainReconciliationWorkspace({ config }: Props) {
                                 onToggleExpand={() => toggleLane('cache')}
                                 entityColumnLabel={config.entityLabel}
                                 action={
-                                    <button
+                                    <Can allOf={[...GL_REPAIR_PERMISSIONS]}><button
                                         type="button"
                                         onClick={() => refreshCacheMutation.mutate()}
                                         disabled={refreshCacheMutation.isPending}
@@ -188,7 +190,7 @@ export function DomainReconciliationWorkspace({ config }: Props) {
                                             className={`h-3.5 w-3.5 ${refreshCacheMutation.isPending ? 'animate-spin' : ''}`}
                                         />
                                         {config.cacheRefresh.label}
-                                    </button>
+                                    </button></Can>
                                 }
                             />
                         )}

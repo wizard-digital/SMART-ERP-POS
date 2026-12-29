@@ -4,7 +4,12 @@
 
 import { Router } from 'express';
 import { authenticate } from '../../middleware/auth.js';
-import { requirePermission } from '../../rbac/middleware.js';
+import { requireAnyPermission, requirePermission } from '../../rbac/middleware.js';
+import {
+  SALES_DEPARTMENT_ATTRIBUTION_PERMISSIONS,
+  SALES_DEPARTMENT_LOOKUP_PERMISSIONS,
+  SALES_DEPARTMENT_READ_PERMISSIONS,
+} from '@shared/authorization/accessGroups.js';
 import { asyncHandler } from '../../middleware/errorHandler.js';
 import { salesDepartmentService } from './salesDepartmentService.js';
 import type { AuditContext } from '../../../../shared/types/audit.js';
@@ -30,7 +35,7 @@ function auditFromReq(req: {
 router.get(
   '/',
   authenticate,
-  requirePermission('sales_departments.read'),
+  requireAnyPermission([...SALES_DEPARTMENT_LOOKUP_PERMISSIONS]),
   asyncHandler(async (req, res) => {
     const includeArchived = req.query.includeArchived === 'true';
     const activeOnly = req.query.activeOnly === 'true';
@@ -45,17 +50,48 @@ router.get(
 router.get(
   '/hierarchy',
   authenticate,
-  requirePermission('sales_departments.read'),
+  requireAnyPermission([...SALES_DEPARTMENT_READ_PERMISSIONS]),
   asyncHandler(async (req, res) => {
     const data = await salesDepartmentService.getHierarchy(req.tenantPool!);
     res.json({ success: true, data });
   })
 );
 
+/** Lean read model for stamping offline POS and restaurant sales. */
+router.get(
+  '/offline-snapshot',
+  authenticate,
+  requireAnyPermission([...SALES_DEPARTMENT_ATTRIBUTION_PERMISSIONS]),
+  asyncHandler(async (req, res) => {
+    const pool = req.tenantPool!;
+    const [departments, policy] = await Promise.all([
+      salesDepartmentService.list(pool, { includeArchived: false, activeOnly: false }),
+      salesDepartmentService.getPolicy(pool),
+    ]);
+    res.json({
+      success: true,
+      data: {
+        departments: departments.map((d) => ({
+          id: d.id,
+          code: d.code,
+          name: d.name,
+          isActive: d.isActive,
+          archivedAt: d.archivedAt,
+        })),
+        policy: {
+          stationMappingEnabled: policy.stationMappingEnabled,
+          mandatoryAttribution: policy.mandatoryAttribution,
+          fallbackDepartmentId: policy.fallbackDepartmentId,
+        },
+      },
+    });
+  })
+);
+
 router.get(
   '/policy',
   authenticate,
-  requirePermission('sales_departments.read'),
+  requireAnyPermission([...SALES_DEPARTMENT_READ_PERMISSIONS]),
   asyncHandler(async (req, res) => {
     const data = await salesDepartmentService.getPolicy(req.tenantPool!);
     res.json({ success: true, data });
@@ -119,7 +155,7 @@ router.post(
 router.get(
   '/:id',
   authenticate,
-  requirePermission('sales_departments.read'),
+  requireAnyPermission([...SALES_DEPARTMENT_READ_PERMISSIONS]),
   asyncHandler(async (req, res) => {
     const data = await salesDepartmentService.getById(req.tenantPool!, req.params.id);
     res.json({ success: true, data });

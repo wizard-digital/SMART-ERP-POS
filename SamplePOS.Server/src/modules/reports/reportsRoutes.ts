@@ -10,6 +10,7 @@ import { liquidityMovementsReportController } from './liquidityMovementsReportCo
 import { inventoryReportsController } from './inventory/inventoryReportsController.js';
 import { authenticate } from '../../middleware/auth.js';
 import { requirePermission } from '../../rbac/middleware.js';
+import { requireAnyReportView, requireGeneratedReport, requireReportPath } from './reportAccess.js';
 import { requireReport } from '../../middleware/requireFeature.js';
 import { asyncHandler } from '../../middleware/errorHandler.js';
 import { demandForecastService } from './demandForecastService.js';
@@ -27,25 +28,29 @@ export function createReportsRouter(pool: Pool) {
 
   router.get(
     '/system-settings',
+    requireAnyReportView,
     asyncHandler(async (req, res) => reportsController.getSystemSettings(req, res, p(req)))
   );
   router.post(
     '/generate',
+    requireGeneratedReport,
     asyncHandler(async (req, res) => reportsController.generateReport(req, res, p(req)))
   );
   router.get(
     '/types',
+    requireAnyReportView,
     asyncHandler(async (req, res) => reportsController.getReportTypes(req, res))
   );
 
   // Inventory Reports
   router.get(
     '/product-categories',
+    requireAnyReportView,
     asyncHandler(async (req, res) => reportsController.getProductCategories(req, res, p(req)))
   );
   router.get(
     '/inventory-valuation',
-    requirePermission('reports.read'),
+    requireReportPath('/inventory-valuation'),
     asyncHandler(async (req, res) => reportsController.getInventoryValuation(req, res, p(req)))
   );
 
@@ -53,14 +58,14 @@ export function createReportsRouter(pool: Pool) {
   // Valuation = finance truth (cost_layers only)
   router.get(
     '/inventory/valuation',
-    requirePermission('reports.read'),
+    requireReportPath('/inventory/valuation'),
     requireReport('/reports/inventory/valuation'),
     asyncHandler(async (req, res) => inventoryReportsController.getValuation(req, res, p(req)))
   );
   // Reconciliation = accounting control (subledger vs GL 1300)
   router.get(
     '/inventory/reconciliation',
-    requirePermission('reports.read'),
+    requireReportPath('/inventory/reconciliation'),
     requireReport('/reports/inventory/reconciliation'),
     asyncHandler(async (req, res) =>
       inventoryReportsController.getReconciliation(req, res, p(req))
@@ -69,284 +74,284 @@ export function createReportsRouter(pool: Pool) {
   // Analytics = operations insight (ABC, velocity, dead stock)
   router.get(
     '/inventory/analytics',
-    requirePermission('reports.read'),
+    requireReportPath('/inventory/analytics'),
     requireReport('/reports/inventory/analytics'),
     asyncHandler(async (req, res) => inventoryReportsController.getAnalytics(req, res, p(req)))
   );
   // Margins = commercial insight (cost vs price)
   router.get(
     '/inventory/margins',
-    requirePermission('reports.read'),
+    requireReportPath('/inventory/margins'),
     requireReport('/reports/inventory/margins'),
     asyncHandler(async (req, res) => inventoryReportsController.getMargins(req, res, p(req)))
   );
   // Store issue audit = posted GI + reverse list (who / why / reverse rate)
   router.get(
     '/inventory/store-issues',
-    requirePermission('reports.read'),
+    requireReportPath('/inventory/store-issues'),
     requireReport('/reports/inventory/store-issues'),
     asyncHandler(async (req, res) => inventoryReportsController.getStoreIssues(req, res, p(req)))
   );
   // Partner transfer movements = outbound dispatches + inbound posted receipts
   router.get(
     '/inventory/partner-transfers',
-    requirePermission('reports.read'),
+    requireReportPath('/inventory/partner-transfers'),
     requireReport('/reports/inventory/partner-transfers'),
     asyncHandler(async (req, res) => inventoryReportsController.getPartnerTransfers(req, res, p(req)))
   );
 
   router.get(
     '/inventory-adjustments',
-    requirePermission('reports.read'),
+    requireReportPath('/inventory-adjustments'),
     asyncHandler(async (req, res) => reportsController.getInventoryAdjustments(req, res, p(req)))
   );
   router.get(
     '/low-stock',
-    requirePermission('reports.read'),
+    requireReportPath('/low-stock'),
     asyncHandler(async (req, res) => reportsController.getLowStock(req, res, p(req)))
   );
   router.get(
     '/expiring-items',
-    requirePermission('reports.read'),
+    requireReportPath('/expiring-items'),
     asyncHandler(async (req, res) => reportsController.getExpiringItems(req, res, p(req)))
   );
 
   // Sales Reports
   router.get(
     '/sales',
-    requirePermission('reports.read'),
+    requireReportPath('/sales'),
     asyncHandler(async (req, res) => reportsController.getSalesReport(req, res, p(req)))
   );
   router.get(
     '/best-selling',
-    requirePermission('reports.read'),
+    requireReportPath('/best-selling'),
     asyncHandler(async (req, res) => reportsController.getBestSelling(req, res, p(req)))
   );
   router.get(
     '/profit-loss',
-    requirePermission('reports.read'),
+    requireReportPath('/profit-loss'),
     asyncHandler(async (req, res) => reportsController.getProfitLoss(req, res, p(req)))
   );
 
   // Supplier Reports
   router.get(
     '/supplier-cost',
-    requirePermission('reports.read'),
+    requireReportPath('/supplier-cost'),
     asyncHandler(async (req, res) => reportsController.getSupplierCostAnalysis(req, res, p(req)))
   );
   router.get(
     '/goods-received',
-    requirePermission('reports.read'),
+    requireReportPath('/goods-received'),
     asyncHandler(async (req, res) => reportsController.getGoodsReceived(req, res, p(req)))
   );
 
   // Payment Reports
   router.get(
     '/payments',
-    requirePermission('reports.read'),
+    requireReportPath('/payments'),
     asyncHandler(async (req, res) => reportsController.getPaymentReport(req, res, p(req)))
   );
   router.get(
     '/customer-payments',
-    requirePermission('reports.read'),
+    requireReportPath('/customer-payments'),
     asyncHandler(async (req, res) => reportsController.getCustomerPayments(req, res, p(req)))
   );
 
   // Audit Reports
   router.get(
     '/deleted-items',
-    requirePermission('reports.read'),
+    requireReportPath('/deleted-items'),
     asyncHandler(async (req, res) => reportsController.getDeletedItems(req, res, p(req)))
   );
 
   // Void & Refund Reports
   router.get(
     '/void-sales',
-    requirePermission('reports.read'),
+    requireReportPath('/void-sales'),
     asyncHandler(async (req, res) => reportsController.getVoidSalesReport(req, res, p(req)))
   );
   router.get(
     '/refunds',
-    requirePermission('reports.read'),
+    requireReportPath('/refunds'),
     asyncHandler(async (req, res) => reportsController.getRefundReport(req, res, p(req)))
   );
 
   // Enhanced Reports
   router.get(
     '/purchase-order-summary',
-    requirePermission('reports.read'),
+    requireReportPath('/purchase-order-summary'),
     asyncHandler(async (req, res) => reportsController.getPurchaseOrderSummary(req, res, p(req)))
   );
   router.get(
     '/stock-movement-analysis',
-    requirePermission('reports.read'),
+    requireReportPath('/stock-movement-analysis'),
     asyncHandler(async (req, res) => reportsController.getStockMovementAnalysis(req, res, p(req)))
   );
   router.get(
     '/customer-account-statement',
-    requirePermission('reports.read'),
+    requireReportPath('/customer-account-statement'),
     asyncHandler(async (req, res) =>
       reportsController.getCustomerAccountStatement(req, res, p(req))
     )
   );
   router.get(
     '/profit-margin',
-    requirePermission('reports.read'),
+    requireReportPath('/profit-margin'),
     asyncHandler(async (req, res) => reportsController.getProfitMarginByProduct(req, res, p(req)))
   );
   router.get(
     '/daily-cash-flow',
-    requirePermission('reports.read'),
+    requireReportPath('/daily-cash-flow'),
     asyncHandler(async (req, res) => reportsController.getDailyCashFlow(req, res, p(req)))
   );
   router.get(
     '/supplier-payment-status',
-    requirePermission('reports.read'),
+    requireReportPath('/supplier-payment-status'),
     asyncHandler(async (req, res) => reportsController.getSupplierPaymentStatus(req, res, p(req)))
   );
   router.get(
     '/top-customers',
-    requirePermission('reports.read'),
+    requireReportPath('/top-customers'),
     asyncHandler(async (req, res) => reportsController.getTopCustomers(req, res, p(req)))
   );
   router.get(
     '/customer-aging',
-    requirePermission('reports.read'),
+    requireReportPath('/customer-aging'),
     asyncHandler(async (req, res) => reportsController.getCustomerAging(req, res, p(req)))
   );
   router.get(
     '/stock-aging',
-    requirePermission('reports.read'),
+    requireReportPath('/stock-aging'),
     asyncHandler(async (req, res) => reportsController.getStockAging(req, res, p(req)))
   );
   router.get(
     '/waste-damage',
-    requirePermission('reports.read'),
+    requireReportPath('/waste-damage'),
     asyncHandler(async (req, res) => reportsController.getWasteDamage(req, res, p(req)))
   );
   router.get(
     '/reorder-recommendations',
-    requirePermission('reports.read'),
+    requireReportPath('/reorder-recommendations'),
     asyncHandler(async (req, res) => reportsController.getReorderRecommendations(req, res, p(req)))
   );
   router.get(
     '/reorder-dashboard',
-    requirePermission('reports.read'),
+    requireReportPath('/reorder-dashboard'),
     asyncHandler(async (req, res) => reportsController.getReorderDashboard(req, res, p(req)))
   );
   router.post(
     '/reorder-dashboard/pdf',
-    requirePermission('reports.read'),
+    requireReportPath('/reorder-dashboard/pdf'),
     asyncHandler(async (req, res) => reportsController.exportReorderDashboardPdf(req, res, p(req)))
   );
   router.post(
     '/reorder-dashboard/csv',
-    requirePermission('reports.read'),
+    requireReportPath('/reorder-dashboard/csv'),
     asyncHandler(async (req, res) => reportsController.exportReorderDashboardCsv(req, res, p(req)))
   );
   router.get(
     '/business-position',
-    requirePermission('reports.read'),
+    requireReportPath('/business-position'),
     asyncHandler(async (req, res) => reportsController.getBusinessPositionReport(req, res, p(req)))
   );
 
   // Sales Analysis Reports
   router.get(
     '/sales-by-category',
-    requirePermission('reports.read'),
+    requireReportPath('/sales-by-category'),
     asyncHandler(async (req, res) => reportsController.getSalesByCategory(req, res, p(req)))
   );
   router.get(
     '/sales-by-department',
-    requirePermission('reports.read'),
+    requireReportPath('/sales-by-department'),
     asyncHandler(async (req, res) => reportsController.getSalesByDepartment(req, res, p(req)))
   );
   router.get(
     '/department-category-matrix',
-    requirePermission('reports.read'),
+    requireReportPath('/department-category-matrix'),
     asyncHandler(async (req, res) =>
       reportsController.getDepartmentCategoryMatrix(req, res, p(req))
     )
   );
   router.get(
     '/department-profitability',
-    requirePermission('reports.read'),
+    requireReportPath('/department-profitability'),
     asyncHandler(async (req, res) =>
       reportsController.getDepartmentProfitability(req, res, p(req))
     )
   );
   router.get(
     '/sales-by-kitchen-station',
-    requirePermission('reports.read'),
+    requireReportPath('/sales-by-kitchen-station'),
     asyncHandler(async (req, res) =>
       reportsController.getSalesByKitchenStation(req, res, p(req))
     )
   );
   router.get(
     '/sales-by-service-channel',
-    requirePermission('reports.read'),
+    requireReportPath('/sales-by-service-channel'),
     asyncHandler(async (req, res) =>
       reportsController.getSalesByServiceChannel(req, res, p(req))
     )
   );
   router.get(
     '/sales-by-payment-method',
-    requirePermission('reports.read'),
+    requireReportPath('/sales-by-payment-method'),
     asyncHandler(async (req, res) => reportsController.getSalesByPaymentMethod(req, res, p(req)))
   );
   router.get(
     '/hourly-sales-analysis',
-    requirePermission('reports.read'),
+    requireReportPath('/hourly-sales-analysis'),
     asyncHandler(async (req, res) => reportsController.getHourlySalesAnalysis(req, res, p(req)))
   );
   router.get(
     '/sales-comparison',
-    requirePermission('reports.read'),
+    requireReportPath('/sales-comparison'),
     asyncHandler(async (req, res) => reportsController.getSalesComparison(req, res, p(req)))
   );
   router.get(
     '/customer-purchase-history',
-    requirePermission('reports.read'),
+    requireReportPath('/customer-purchase-history'),
     asyncHandler(async (req, res) => reportsController.getCustomerPurchaseHistory(req, res, p(req)))
   );
 
   // Additional Sales Reports
   router.get(
     '/sales-summary-by-date',
-    requirePermission('reports.read'),
+    requireReportPath('/sales-summary-by-date'),
     asyncHandler(async (req, res) =>
       reportsController.getSalesSummaryByDateReport(req, res, p(req))
     )
   );
   router.get(
     '/sales-details',
-    requirePermission('reports.read'),
+    requireReportPath('/sales-details'),
     asyncHandler(async (req, res) => reportsController.getSalesDetailsReport(req, res, p(req)))
   );
   router.get(
     '/sales-by-cashier',
-    requirePermission('reports.read'),
+    requireReportPath('/sales-by-cashier'),
     asyncHandler(async (req, res) => reportsController.getSalesByCashierReport(req, res, p(req)))
   );
 
   // Cash Register Session Reports
   router.get(
     '/cash-register/session/:sessionId',
-    requirePermission('reports.read'),
+    requireReportPath('/cash-register/session/:sessionId'),
     asyncHandler(async (req, res) =>
       reportsController.getCashRegisterSessionSummary(req, res, p(req))
     )
   );
   router.get(
     '/cash-register/movement-breakdown',
-    requirePermission('reports.read'),
+    requireReportPath('/cash-register/movement-breakdown'),
     asyncHandler(async (req, res) =>
       reportsController.getCashRegisterMovementBreakdown(req, res, p(req))
     )
   );
   router.get(
     '/cash-register/session-history',
-    requirePermission('reports.read'),
+    requireReportPath('/cash-register/session-history'),
     asyncHandler(async (req, res) =>
       reportsController.getCashRegisterSessionHistory(req, res, p(req))
     )
@@ -355,22 +360,22 @@ export function createReportsRouter(pool: Pool) {
   // Delivery Notes, Quotations, Journal Entries, Bank Transactions Reports
   router.get(
     '/delivery-notes',
-    requirePermission('reports.read'),
+    requireReportPath('/delivery-notes'),
     asyncHandler(async (req, res) => reportsController.getDeliveryNoteReport(req, res, p(req)))
   );
   router.get(
     '/quotations',
-    requirePermission('reports.read'),
+    requireReportPath('/quotations'),
     asyncHandler(async (req, res) => reportsController.getQuotationReport(req, res, p(req)))
   );
   router.get(
     '/manual-journal-entries',
-    requirePermission('reports.read'),
+    requireReportPath('/manual-journal-entries'),
     asyncHandler(async (req, res) => reportsController.getManualJournalEntryReport(req, res, p(req)))
   );
   router.get(
     '/bank-transactions',
-    requirePermission('reports.read'),
+    requireReportPath('/bank-transactions'),
     asyncHandler(async (req, res) => reportsController.getBankTransactionReport(req, res, p(req)))
   );
 
@@ -398,6 +403,7 @@ export function createReportsRouter(pool: Pool) {
   // Get learned demand stats for a specific product
   router.get(
     '/demand-forecast/product/:productId',
+    requireReportPath('/demand-forecast/product/:productId'),
     asyncHandler(async (req, res) => {
       const stats = await demandForecastRepository.getStatsForProduct(p(req), req.params.productId);
       const currentMonth = parseInt(getBusinessDate().slice(5, 7), 10);
@@ -419,6 +425,7 @@ export function createReportsRouter(pool: Pool) {
   // Get forecast run history
   router.get(
     '/demand-forecast/runs',
+    requireReportPath('/demand-forecast/runs'),
     asyncHandler(async (req, res) => {
       const limit = parseInt(String(req.query.limit || '20'), 10);
       const runs = await demandForecastRepository.getRecentRuns(p(req), limit);
@@ -429,99 +436,99 @@ export function createReportsRouter(pool: Pool) {
   // ── Credit/Debit Note Reports ────────────────────────────────────
   router.get(
     '/sales-returns',
-    requirePermission('reports.read'),
+    requireReportPath('/sales-returns'),
     asyncHandler(async (req, res) => cnDnReportsController.getSalesReturns(req, res, p(req)))
   );
   router.get(
     '/purchase-returns',
-    requirePermission('reports.read'),
+    requireReportPath('/purchase-returns'),
     asyncHandler(async (req, res) => cnDnReportsController.getPurchaseReturns(req, res, p(req)))
   );
   router.get(
     '/ar-ledger',
-    requirePermission('reports.read'),
+    requireReportPath('/ar-ledger'),
     asyncHandler(async (req, res) => cnDnReportsController.getArLedger(req, res, p(req)))
   );
   router.get(
     '/ap-ledger',
-    requirePermission('reports.read'),
+    requireReportPath('/ap-ledger'),
     asyncHandler(async (req, res) => cnDnReportsController.getApLedger(req, res, p(req)))
   );
   router.get(
     '/note-register',
-    requirePermission('reports.read'),
+    requireReportPath('/note-register'),
     asyncHandler(async (req, res) => cnDnReportsController.getNoteRegister(req, res, p(req)))
   );
   router.get(
     '/tax-reversal',
-    requirePermission('reports.read'),
+    requireReportPath('/tax-reversal'),
     asyncHandler(async (req, res) => cnDnReportsController.getTaxReversal(req, res, p(req)))
   );
 
   // Tax compliance (SSOT: withholding-tax/whtReportService)
   router.get(
     '/tax-compliance/summary',
-    requirePermission('reports.read'),
+    requireReportPath('/tax-compliance/summary'),
     asyncHandler(async (req, res) => taxComplianceReportController.getSummary(req, res, p(req)))
   );
   router.get(
     '/tax-compliance/register',
-    requirePermission('reports.read'),
+    requireReportPath('/tax-compliance/register'),
     asyncHandler(async (req, res) => taxComplianceReportController.getRegister(req, res, p(req)))
   );
   router.get(
     '/tax-compliance/liability',
-    requirePermission('reports.read'),
+    requireReportPath('/tax-compliance/liability'),
     asyncHandler(async (req, res) => taxComplianceReportController.getLiability(req, res, p(req)))
   );
 
   // Liquidity movements (Banking & Liquidity SSOT — posted ledger)
   router.get(
     '/liquidity-movements',
-    requirePermission('reports.read'),
+    requireReportPath('/liquidity-movements'),
     asyncHandler(async (req, res) =>
       liquidityMovementsReportController.getMovements(req, res, p(req)),
     ),
   );
   router.get(
     '/liquidity-movements/balances',
-    requirePermission('reports.read'),
+    requireReportPath('/liquidity-movements/balances'),
     asyncHandler(async (req, res) =>
       liquidityMovementsReportController.getBalances(req, res, p(req)),
     ),
   );
   router.get(
     '/liquidity-movements/columns',
-    requirePermission('reports.read'),
+    requireReportPath('/liquidity-movements/columns'),
     asyncHandler(async (req, res) => liquidityMovementsReportController.getColumns(req, res)),
   );
 
   router.get(
     '/invoice-adjustments/:invoiceId',
-    requirePermission('reports.read'),
+    requireReportPath('/invoice-adjustments/:invoiceId'),
     asyncHandler(async (req, res) => cnDnReportsController.getInvoiceAdjustments(req, res, p(req)))
   );
   router.get(
     '/supplier-statement/:supplierId',
-    requirePermission('reports.read'),
+    requireReportPath('/supplier-statement/:supplierId'),
     asyncHandler(async (req, res) => cnDnReportsController.getSupplierStatement(req, res, p(req)))
   );
   router.get(
     '/supplier-aging',
-    requirePermission('reports.read'),
+    requireReportPath('/supplier-aging'),
     asyncHandler(async (req, res) => cnDnReportsController.getSupplierAging(req, res, p(req)))
   );
 
   // Orders Reports
   router.get(
     '/orders-report',
-    requirePermission('reports.read'),
+    requireReportPath('/orders-report'),
     requireReport('report.orders'),
     asyncHandler(async (req, res) => reportsController.getOrdersReport(req, res, p(req)))
   );
   router.get(
     '/cancelled-orders',
-    requirePermission('reports.read'),
+    requireReportPath('/cancelled-orders'),
     requireReport('report.cancelled_orders_report'),
     asyncHandler(async (req, res) => reportsController.getCancelledOrdersReport(req, res, p(req)))
   );
@@ -529,7 +536,7 @@ export function createReportsRouter(pool: Pool) {
   // Category Intelligence
   router.get(
     '/category-intelligence',
-    requirePermission('reports.financial_view'),
+    requireReportPath('/category-intelligence'),
     requireReport('/reports/category-intelligence'),
     asyncHandler(async (req, res) => reportsController.getCategoryIntelligenceReport(req, res, p(req)))
   );

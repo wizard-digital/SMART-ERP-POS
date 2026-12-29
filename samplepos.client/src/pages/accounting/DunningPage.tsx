@@ -1,3 +1,4 @@
+import { Can } from '../../authorization/Can';
 import { useState } from 'react';
 import { useDunningLevels, useCreateDunningLevel, useDunningAnalysis } from '../../hooks/useAccountingModules';
 import { getBusinessDate } from '../../utils/businessDate';
@@ -102,12 +103,12 @@ export default function DunningPage() {
           <h1 className="text-2xl font-bold text-gray-900">Dunning Management</h1>
           <p className="text-sm text-gray-500 mt-1">Configure dunning levels and analyze overdue receivables</p>
         </div>
-        <button
+        <Can permission="accounting.manage"><button
           onClick={openForm}
           className="inline-flex items-center px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm"
         >
           <Plus className="h-4 w-4 mr-2" /> Add Level
-        </button>
+        </button></Can>
       </div>
 
       {/* Create Form */}
@@ -259,13 +260,13 @@ export default function DunningPage() {
               placeholder="As of date"
             />
           </div>
-          <button
+          <Can permission="accounting.manage"><button
             onClick={runAnalysis}
             disabled={analysisMutation.isPending}
             className="inline-flex items-center px-4 py-2 bg-orange-600 text-white rounded-lg hover:bg-orange-700 text-sm disabled:opacity-50"
           >
             <Search className="h-4 w-4 mr-2" /> Run Analysis
-          </button>
+          </button></Can>
         </div>
 
         {showAnalysis && (

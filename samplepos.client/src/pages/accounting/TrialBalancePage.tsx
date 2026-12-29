@@ -1,3 +1,4 @@
+import { Can } from '../../authorization/Can';
 import { useState, useEffect } from 'react';
 import Decimal from 'decimal.js';
 import { BarChart3, FileText, Download, AlertTriangle, TrendingUp } from 'lucide-react';
@@ -282,14 +283,14 @@ const TrialBalancePage = () => {
                 <Button onClick={() => loadTrialBalance()} disabled={loading} className="min-h-[var(--layout-touch-target)]">
                   {loading ? 'Generating...' : 'Generate Report'}
                 </Button>
-                <Button variant="outline" onClick={exportToPDF} disabled={!trialBalance || loading} className="min-h-[var(--layout-touch-target)]">
+                <Can permission="accounting.export"><Button variant="outline" onClick={exportToPDF} disabled={!trialBalance || loading} className="min-h-[var(--layout-touch-target)]">
                   <FileText className="h-4 w-4 mr-2" />
                   Export PDF
-                </Button>
-                <Button variant="outline" onClick={exportToCSV} disabled={!trialBalance || loading} className="min-h-[var(--layout-touch-target)]">
+                </Button></Can>
+                <Can permission="accounting.export"><Button variant="outline" onClick={exportToCSV} disabled={!trialBalance || loading} className="min-h-[var(--layout-touch-target)]">
                   <Download className="h-4 w-4 mr-2" />
                   Export CSV
-                </Button>
+                </Button></Can>
               </div>
             </div>
           </CardContent>

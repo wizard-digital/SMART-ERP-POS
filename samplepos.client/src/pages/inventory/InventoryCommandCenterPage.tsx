@@ -6,6 +6,9 @@ import { useInventoryCommandCenter } from '../../hooks/useInventoryCommandCenter
 import { useMultistoreEnabled } from '../../hooks/useMultistore';
 import { useRequisitionEngineEnabled } from '../../hooks/useRequisitionEngineEnabled';
 import { MultistoreGate } from '../../components/inventory/MultistoreGate';
+import { canOpenInventoryPath } from '../../components/inventory/inventoryNavConfig';
+import { useAuth } from '../../hooks/useAuth';
+import { hasWarehouseTransferAccess } from '@shared/utils/warehouseRbac';
 import { formatTimestamp } from '../../utils/businessDate';
 import { Button } from '../../components/ui/button';
 import { resolvePendingFulfillPath } from '@shared/domain/internalSupplyWorkbenchSsot';
@@ -82,7 +85,15 @@ function QuickAction({
 
 export default function InventoryCommandCenterPage() {
   const navigate = useNavigate();
+  const { permissions } = useAuth();
+  const canOpen = (path: string) => canOpenInventoryPath(permissions, path);
+  const canReadTransfers = hasWarehouseTransferAccess(permissions);
   const { isMultistoreEnabled } = useMultistoreEnabled();
+  const quickActionPaths = [
+    '/inventory/goods-receipts',
+    '/inventory/adjustments',
+    ...(isMultistoreEnabled ? ['/inventory/store-transfers', '/inventory/stock-counts', '/inventory/quarantine'] : []),
+  ];
   const { data: requisitionEngineEnabled = false } = useRequisitionEngineEnabled();
   const pendingFulfillPath = resolvePendingFulfillPath(requisitionEngineEnabled);
   const { metrics, recentActivity, activityLoading } = useInventoryCommandCenter();
@@ -99,6 +110,7 @@ export default function InventoryCommandCenterPage() {
       <section className="mb-8">
         <h3 className="text-sm font-semibold text-gray-700 uppercase tracking-wide mb-3">Today</h3>
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
+          {canOpen('/inventory/goods-receipts') && (
           <TodayMetric
             label="Receipts"
             value={metrics.receiptsToday}
@@ -106,13 +118,16 @@ export default function InventoryCommandCenterPage() {
             loading={metrics.isLoading}
             to="/inventory/goods-receipts"
           />
+          )}
+          {canReadTransfers && (
+          <>
           <MultistoreGate>
             <TodayMetric
               label="Transfers"
               value={metrics.transfersToday}
               accent="text-indigo-700"
               loading={metrics.isLoading}
-              to="/inventory/store-transfers"
+              to={canOpen('/inventory/store-transfers') ? '/inventory/store-transfers' : undefined}
             />
           </MultistoreGate>
           <MultistoreGate>
@@ -121,22 +136,24 @@ export default function InventoryCommandCenterPage() {
               value={metrics.pendingTransfers}
               accent="text-amber-700"
               loading={metrics.isLoading}
-              to={pendingFulfillPath}
+              to={canOpen(pendingFulfillPath) ? pendingFulfillPath : undefined}
             />
           </MultistoreGate>
+          </>
+          )}
           <TodayMetric
             label="Low stock"
             value={metrics.lowStockCount}
             accent={metrics.lowStockCount > 0 ? 'text-red-700' : 'text-gray-900'}
             loading={metrics.isLoading}
-            to="/inventory/stock-levels"
+            to={canOpen('/inventory/stock-levels') ? '/inventory/stock-levels' : undefined}
           />
           <TodayMetric
             label="Expiring"
             value={metrics.expiringCount}
             accent={metrics.expiringCount > 0 ? 'text-orange-700' : 'text-gray-900'}
             loading={metrics.isLoading}
-            to="/inventory/batches"
+            to={canOpen('/inventory/batches') ? '/inventory/batches' : undefined}
           />
         </div>
         {!isMultistoreEnabled && (
@@ -146,17 +163,21 @@ export default function InventoryCommandCenterPage() {
         )}
       </section>
 
+      {quickActionPaths.some(canOpen) && (
       <section className="mb-8">
         <h3 className="text-sm font-semibold text-gray-700 uppercase tracking-wide mb-3">
           Quick actions
         </h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {canOpen('/inventory/goods-receipts') && (
           <QuickAction
             label="Receive goods"
             description="Record incoming stock from suppliers"
             icon="📥"
             onClick={() => navigate('/inventory/goods-receipts')}
           />
+          )}
+          {canOpen('/inventory/store-transfers') && (
           <MultistoreGate>
             <QuickAction
               label="Transfer stock"
@@ -165,6 +186,8 @@ export default function InventoryCommandCenterPage() {
               onClick={() => navigate('/inventory/store-transfers')}
             />
           </MultistoreGate>
+          )}
+          {canOpen('/inventory/stock-counts') && (
           <MultistoreGate>
             <QuickAction
               label="Count inventory"
@@ -173,12 +196,16 @@ export default function InventoryCommandCenterPage() {
               onClick={() => navigate('/inventory/stock-counts')}
             />
           </MultistoreGate>
+          )}
+          {canOpen('/inventory/adjustments') && (
           <QuickAction
             label="Adjust stock"
             description="Corrections, damage, and write-offs"
             icon="⚖️"
             onClick={() => navigate('/inventory/adjustments')}
           />
+          )}
+          {canOpen('/inventory/quarantine') && (
           <MultistoreGate>
             <QuickAction
               label="Quarantine queue"
@@ -187,19 +214,23 @@ export default function InventoryCommandCenterPage() {
               onClick={() => navigate('/inventory/quarantine')}
             />
           </MultistoreGate>
+          )}
         </div>
       </section>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <section className="lg:col-span-2 bg-white border rounded-xl shadow-sm">
           <div className="px-5 py-4 border-b flex items-center justify-between">
             <h3 className="font-semibold text-gray-900">Recent activity</h3>
+            {canOpen('/inventory/stock-movements') && (
             <Link
               to="/inventory/stock-movements"
               className="text-sm text-blue-600 hover:text-blue-800 font-medium"
             >
               View all
             </Link>
+            )}
           </div>
           <div className="divide-y">
             {activityLoading ? (
@@ -236,6 +267,7 @@ export default function InventoryCommandCenterPage() {
         <section className="bg-white border rounded-xl shadow-sm p-5">
           <h3 className="font-semibold text-gray-900 mb-4">Browse</h3>
           <div className="space-y-2">
+            {canOpen('/inventory/stock-levels') && (
             <Button
               type="button"
               variant="outline"
@@ -244,6 +276,8 @@ export default function InventoryCommandCenterPage() {
             >
               📦 Stock levels
             </Button>
+            )}
+            {canOpen('/inventory/products') && (
             <Button
               type="button"
               variant="outline"
@@ -252,6 +286,8 @@ export default function InventoryCommandCenterPage() {
             >
               🏷️ Products
             </Button>
+            )}
+            {canOpen('/inventory/store-network/stores') && (
             <MultistoreGate>
               <Button
                 type="button"
@@ -262,6 +298,8 @@ export default function InventoryCommandCenterPage() {
                 🏪 Warehouse network
               </Button>
             </MultistoreGate>
+            )}
+            {canOpen('/inventory/purchase-orders') && (
             <Button
               type="button"
               variant="outline"
@@ -270,6 +308,7 @@ export default function InventoryCommandCenterPage() {
             >
               📝 Purchase orders
             </Button>
+            )}
           </div>
         </section>
       </div>

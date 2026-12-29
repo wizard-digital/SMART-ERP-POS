@@ -6,7 +6,8 @@ import * as productController from './productController.js';
 import { getProductHistory } from './productHistoryController.js';
 import * as uomController from './uomController.js';
 import { authenticate } from '../../middleware/auth.js';
-import { requirePermission } from '../../rbac/middleware.js';
+import { requireAnyPermission, requirePermission } from '../../rbac/middleware.js';
+import { MASTER_UOM_LOOKUP_PERMISSIONS } from '@shared/authorization/accessGroups.js';
 
 const router = Router();
 
@@ -28,7 +29,7 @@ router.get('/:id/history', authenticate, requirePermission('inventory.read'), ge
 router.get('/:id/supplier-prices', authenticate, requirePermission('inventory.read'), productController.getProductSupplierPrices);
 
 // UoM endpoints
-router.get('/uoms/master', authenticate, requirePermission('inventory.read'), uomController.listUoms);
+router.get('/uoms/master', authenticate, requireAnyPermission([...MASTER_UOM_LOOKUP_PERMISSIONS]), uomController.listUoms);
 router.post('/uoms/master', authenticate, requirePermission('inventory.create'), uomController.createUom);
 router.patch('/uoms/master/:uomId', authenticate, requirePermission('inventory.update'), uomController.updateUom);
 router.delete('/uoms/master/:uomId', authenticate, requirePermission('inventory.delete'), uomController.deleteUom);

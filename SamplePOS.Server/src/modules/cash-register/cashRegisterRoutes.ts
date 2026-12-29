@@ -8,7 +8,8 @@
 import express from 'express';
 import { z } from 'zod';
 import { authenticate } from '../../middleware/auth.js';
-import { requirePermission, getAuthorizationService } from '../../rbac/middleware.js';
+import { requirePermission, getAuthorizationService, requireAnyPermission } from '../../rbac/middleware.js';
+import { CASH_REGISTER_READ_PERMISSIONS, CASH_REGISTER_OPERATE_PERMISSIONS } from '@shared/authorization/accessGroups.js';
 import { cashRegisterService } from './cashRegisterService.js';
 import logger from '../../utils/logger.js';
 import { asyncHandler } from '../../middleware/errorHandler.js';
@@ -112,6 +113,9 @@ const ApproveVarianceBodySchema = z.object({
 // HEALTH CHECK
 // =============================================================================
 
+const requireRegisterRead = requireAnyPermission([...CASH_REGISTER_READ_PERMISSIONS]);
+const requireRegisterOperate = requireAnyPermission([...CASH_REGISTER_OPERATE_PERMISSIONS]);
+
 router.get('/health', (_req, res) => {
     res.json({
         success: true,
@@ -135,6 +139,7 @@ router.get('/health', (_req, res) => {
 router.get(
     '/',
     authenticate,
+    requireRegisterRead,
     asyncHandler(async (req, res) => {
         const pool = req.tenantPool || globalPool;
         const authz = getAuthorizationService(req);
@@ -194,6 +199,7 @@ const ZReportQuerySchema = z.object({
 router.get(
     '/z-reports',
     authenticate,
+    requireRegisterRead,
     asyncHandler(async (req, res) => {
         const pool = req.tenantPool || globalPool;
         const filters = ZReportQuerySchema.parse(req.query);
@@ -218,6 +224,7 @@ router.get(
 router.get(
     '/:id',
     authenticate,
+    requireRegisterRead,
     asyncHandler(async (req, res) => {
         const pool = req.tenantPool || globalPool;
         const { id } = UuidParamSchema.parse(req.params);
@@ -302,6 +309,7 @@ router.put(
 router.get(
     '/sessions/current',
     authenticate,
+    requireRegisterRead,
     asyncHandler(async (req, res) => {
         const pool = req.tenantPool || globalPool;
         const user = req.user as { id: string };
@@ -331,6 +339,7 @@ router.get(
 router.get(
     '/sessions',
     authenticate,
+    requireRegisterRead,
     asyncHandler(async (req, res) => {
         const pool = req.tenantPool || globalPool;
         const filters = SessionQuerySchema.parse(req.query);
@@ -355,6 +364,7 @@ router.get(
 router.get(
     '/sessions/:id',
     authenticate,
+    requireRegisterRead,
     asyncHandler(async (req, res) => {
         const pool = req.tenantPool || globalPool;
         const { id } = UuidParamSchema.parse(req.params);
@@ -381,6 +391,7 @@ router.get(
 router.get(
     '/sessions/:id/summary',
     authenticate,
+    requireRegisterRead,
     asyncHandler(async (req, res) => {
         const pool = req.tenantPool || globalPool;
         const { id } = UuidParamSchema.parse(req.params);
@@ -407,6 +418,7 @@ router.get(
 router.post(
     '/sessions/open',
     authenticate,
+    requireRegisterOperate,
     asyncHandler(async (req, res) => {
         const pool = req.tenantPool || globalPool;
         const data = OpenSessionSchema.parse(req.body);
@@ -435,6 +447,7 @@ router.post(
 router.post(
     '/sessions/:id/close',
     authenticate,
+    requireRegisterOperate,
     asyncHandler(async (req, res) => {
         const pool = req.tenantPool || globalPool;
         const { id } = UuidParamSchema.parse(req.params);
@@ -554,6 +567,7 @@ router.post(
 router.get(
     '/sessions/:id/movements',
     authenticate,
+    requireRegisterRead,
     asyncHandler(async (req, res) => {
         const pool = req.tenantPool || globalPool;
         const { id } = UuidParamSchema.parse(req.params);
@@ -573,6 +587,7 @@ router.get(
 router.post(
     '/movements',
     authenticate,
+    requireRegisterOperate,
     asyncHandler(async (req, res) => {
         const pool = req.tenantPool || globalPool;
         const data = RecordMovementSchema.parse(req.body);
@@ -622,6 +637,7 @@ router.post(
 router.get(
     '/sessions/:id/x-report',
     authenticate,
+    requireRegisterRead,
     asyncHandler(async (req, res) => {
         const pool = req.tenantPool || globalPool;
         const { id } = UuidParamSchema.parse(req.params);
@@ -649,6 +665,7 @@ const ZReportSchema = z.object({
 router.post(
     '/sessions/:id/z-report',
     authenticate,
+    requireRegisterOperate,
     asyncHandler(async (req, res) => {
         const pool = req.tenantPool || globalPool;
         const { id } = UuidParamSchema.parse(req.params);
@@ -729,6 +746,7 @@ router.post(
 router.get(
     '/sessions/:id/reconciliations',
     authenticate,
+    requireRegisterRead,
     asyncHandler(async (req, res) => {
         const pool = req.tenantPool || globalPool;
         const { id } = UuidParamSchema.parse(req.params);
@@ -752,6 +770,7 @@ router.get(
 router.get(
     '/sessions/:id/z-report-stored',
     authenticate,
+    requireRegisterRead,
     asyncHandler(async (req, res) => {
         const pool = req.tenantPool || globalPool;
         const { id } = UuidParamSchema.parse(req.params);

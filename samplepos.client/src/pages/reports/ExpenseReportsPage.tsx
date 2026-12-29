@@ -8,6 +8,7 @@
  * Column chooser lets the operator pick visible fields (persisted per report).
  */
 
+import { Can } from '../../authorization/Can';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import Layout from '../../components/Layout';
@@ -378,12 +379,14 @@ export default function ExpenseReportsPage() {
               )}
               Refresh
             </Button>
+            <Can anyOf={['expenses.export', 'reports.export']}>
             {tableRows && visibleCols.length > 0 && (
               <Button variant="outline" size="sm" onClick={exportVisibleCsv} className="min-h-[var(--layout-touch-target)]">
                 <Download className="mr-1.5 h-4 w-4" />
                 Export CSV
               </Button>
             )}
+            </Can>
           </div>
         }
       >

@@ -3,6 +3,8 @@
  * CRUD for product categories with search and status toggle
  */
 
+import { Can } from '../../authorization/Can';
+import { CATEGORY_CREATE_PERMISSIONS } from '@shared/authorization/accessGroups';
 import { useState, useMemo, useCallback, useRef, useEffect } from 'react';
 import toast from 'react-hot-toast';
 import { formatTimestampDate } from '../../utils/businessDate';
@@ -312,6 +314,7 @@ export default function CategoriesPage() {
             </p>
           </div>
           <div className="flex gap-2">
+            <Can permission="pricing.manage">
             <button
               onClick={() => openMergeDialog(selectedIds.size >= 2 ? selectedIds : new Set())}
               className="px-4 py-2 bg-orange-500 text-white rounded-lg hover:bg-orange-600 transition-colors text-sm font-medium flex items-center gap-1.5"
@@ -324,12 +327,15 @@ export default function CategoriesPage() {
                 </span>
               )}
             </button>
+            </Can>
+            <Can anyOf={[...CATEGORY_CREATE_PERMISSIONS]}>
             <button
               onClick={openCreate}
               className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
             >
               + New Category
             </button>
+            </Can>
           </div>
         </div>
 
@@ -391,6 +397,7 @@ export default function CategoriesPage() {
                 <TableHeader>
                   <TableRow className="bg-gray-50">
                     <TableHead className="w-10">
+                      <Can permission="pricing.manage">
                       <input
                         type="checkbox"
                         checked={allOnPageSelected}
@@ -399,6 +406,7 @@ export default function CategoriesPage() {
                         className="rounded border-gray-300 accent-orange-500 cursor-pointer"
                         aria-label="Select all on this page"
                       />
+                      </Can>
                     </TableHead>
                     <TableHead>Name</TableHead>
                     <TableHead>Description</TableHead>
@@ -419,6 +427,7 @@ export default function CategoriesPage() {
                         ].join(' ')}
                       >
                         <TableCell className="w-10">
+                          <Can permission="pricing.manage">
                           <input
                             type="checkbox"
                             checked={isChecked}
@@ -426,6 +435,7 @@ export default function CategoriesPage() {
                             className="rounded border-gray-300 accent-orange-500 cursor-pointer"
                             aria-label={`Select ${cat.name}`}
                           />
+                          </Can>
                         </TableCell>
                         <TableCell className="font-medium">{cat.name}</TableCell>
                         <TableCell className="text-sm text-gray-500 max-w-xs truncate">
@@ -440,6 +450,7 @@ export default function CategoriesPage() {
                           {formatTimestampDate(cat.createdAt)}
                         </TableCell>
                         <TableCell className="text-right space-x-2">
+                          <Can permission="pricing.manage">
                           <button
                             onClick={() => handleToggleActive(cat)}
                             disabled={pendingToggleId === cat.id}
@@ -461,6 +472,7 @@ export default function CategoriesPage() {
                           >
                             Merge
                           </button>
+                          </Can>
                         </TableCell>
                       </TableRow>
                     );
@@ -470,6 +482,7 @@ export default function CategoriesPage() {
             </div>
 
             {/* Floating Selection Bar - appears when 1+ rows checked */}
+            <Can permission="pricing.manage">
             {selectedIds.size > 0 && (
               <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 bg-gray-900 text-white rounded-full px-5 py-3 shadow-2xl text-sm font-medium animate-in slide-in-from-bottom-4">
                 <span className="bg-orange-500 text-white rounded-full text-xs font-bold w-5 h-5 flex items-center justify-center">
@@ -492,6 +505,7 @@ export default function CategoriesPage() {
                 </button>
               </div>
             )}
+            </Can>
           </>
         )}
 

@@ -57,7 +57,7 @@ router.get('/sessions/user/:userId', auditController.getUserSessions.bind(auditC
  * Force logout idle sessions (admin only)
  * Body: { idleMinutes: number }
  */
-router.post('/sessions/force-logout-idle', auditController.forceLogoutIdleSessions.bind(auditController));
+router.post('/sessions/force-logout-idle', requirePermission('admin.update'), auditController.forceLogoutIdleSessions.bind(auditController));
 
 // =====================================================
 // FAILED TRANSACTION ROUTES

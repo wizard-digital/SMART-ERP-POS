@@ -1,3 +1,4 @@
+import { useHasPermission } from '../../authorization/useAuthorization';
 import { useEffect, useState } from 'react';
 import type { StoreLocation, StoreType } from '../../../../shared/types/warehouseNetwork';
 import { STORE_TYPES } from '../../../../shared/types/warehouseNetwork';
@@ -34,6 +35,7 @@ export function StoreLocationSettingsPanel({
   posSellingStores,
 }: StoreLocationSettingsPanelProps) {
   const updateStore = useUpdateStoreLocation();
+  const canEditStore = useHasPermission('inventory.approve');
   const [editForm, setEditForm] = useState({
     name: store.name,
     storeType: store.storeType,
@@ -53,6 +55,7 @@ export function StoreLocationSettingsPanel({
   }, [store]);
 
   const handleSave = async () => {
+    if (!canEditStore) return;
     try {
       await updateStore.mutateAsync({
         id: store.id,
@@ -77,7 +80,8 @@ export function StoreLocationSettingsPanel({
         <TabsTrigger value="staff">Staff & POS</TabsTrigger>
       </TabsList>
 
-      <TabsContent value="configuration" className="space-y-5">
+      <TabsContent value="configuration">
+        <fieldset disabled={!canEditStore} className="min-w-0 space-y-5">
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-1">Display name</label>
           <Input
@@ -134,9 +138,12 @@ export function StoreLocationSettingsPanel({
             className="w-full px-3 py-2 border rounded-lg text-sm"
           />
         </div>
+        {canEditStore && (
         <Button type="button" onClick={handleSave} disabled={updateStore.isPending}>
           Save changes
         </Button>
+        )}
+        </fieldset>
       </TabsContent>
 
       <TabsContent value="staff" className="space-y-4">

@@ -9,11 +9,10 @@ const TRANSFER_KEYS = [
     TRANSFER_PERMISSION_KEYS.RECEIVE,
     TRANSFER_PERMISSION_KEYS.DIRECT,
     TRANSFER_PERMISSION_KEYS.OVERRIDE,
-    TRANSFER_PERMISSION_KEYS.LEGACY_APPROVE,
 ] as const;
 
 /**
- * Resolve effective transfer permissions via AuthorizationService (RBAC + transition fallback).
+ * Resolve effective transfer permissions via AuthorizationService (assigned RBAC permissions).
  */
 export async function resolveTransferPermissions(req: Request): Promise<Set<string>> {
     const granted = new Set<string>();
@@ -26,12 +25,6 @@ export async function resolveTransferPermissions(req: Request): Promise<Set<stri
 
     for (const key of TRANSFER_KEYS) {
         if (await authz.hasPermission(subject, key)) {
-            granted.add(key);
-        }
-    }
-
-    if (granted.has(TRANSFER_PERMISSION_KEYS.LEGACY_APPROVE)) {
-        for (const key of TRANSFER_KEYS) {
             granted.add(key);
         }
     }

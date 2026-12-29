@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { pool as globalPool } from '../../../db/pool.js';
 import { authenticate } from '../../../middleware/auth.js';
 import { requirePermission, requireAnyPermission } from '../../../rbac/middleware.js';
-import { WAREHOUSE_NETWORK_READ_PERMISSIONS } from '../../../../../shared/utils/warehouseRbac.js';
+import { STORE_LOCATION_LOOKUP_PERMISSIONS } from '../../../../../shared/utils/warehouseRbac.js';
 import { asyncHandler, ValidationError } from '../../../middleware/errorHandler.js';
 import { storeLocationRepository } from './storeLocationRepository.js';
 import { isMultistoreEnabled } from './multistoreSettings.js';
@@ -116,7 +116,7 @@ export const storeLocationRoutes = Router();
 storeLocationRoutes.get(
     '/',
     authenticate,
-    requireAnyPermission([...WAREHOUSE_NETWORK_READ_PERMISSIONS]),
+    requireAnyPermission([...STORE_LOCATION_LOOKUP_PERMISSIONS]),
     asyncHandler(storeLocationController.list),
 );
 storeLocationRoutes.post(

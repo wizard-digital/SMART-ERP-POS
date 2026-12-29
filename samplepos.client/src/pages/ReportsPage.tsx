@@ -78,6 +78,7 @@ import {
 import { useRestaurantEnabled } from '../hooks/useRestaurantEnabled';
 import { useInternalIssueEngineEnabled } from '../hooks/useInternalIssueEngineEnabled';
 import { useReportHubAllows, useReportPathAllows } from '../hooks/useReportAccess';
+import { canViewReportPage, canViewReportType } from '@shared/authorization/reportPermissions';
 /** Inclusive equal-length window immediately before [start, end] (YYYY-MM-DD). */
 function equalLengthPriorRange(startYmd: string, endYmd: string): { start: string; end: string } {
   const parse = (s: string) => {
@@ -1138,13 +1139,14 @@ interface ReportData {
 
 export default function ReportsPage() {
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { permissions } = useAuth();
   const { data: restaurantEnabled = false } = useRestaurantEnabled();
   const { data: internalIssueEngineEnabled = false } = useInternalIssueEngineEnabled();
   const planAllowsPath = useReportPathAllows();
   const planAllowsHub = useReportHubAllows();
-  /** Clearance markdown is ADMIN-only — UI mirrors server; inventory.adjust cannot unlock it. */
-  const canClearanceMarkdown = canPerformLotWriteDown(user?.role);
+  /** Clearance markdown requires admin.update — UI mirrors server. */
+  const canClearanceMarkdown = canPerformLotWriteDown(permissions);
+  const canExportReports = permissions.has('reports.export');
   const [selectedReport, setSelectedReport] = useState<ReportType | null>(null);
   const [startDate, setStartDate] = useState<string>('');
   const [endDate, setEndDate] = useState<string>('');
@@ -1345,8 +1347,7 @@ export default function ReportsPage() {
     if (selectedReport === 'SALES_BY_CASHIER') {
       setSbcUsersLoading(true);
       const token = localStorage.getItem('auth_token');
-      api.get('/users', {
-        params: { limit: 200, is_active: true },
+      api.get('/users/directory', {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       })
         .then(res => {
@@ -1381,6 +1382,11 @@ export default function ReportsPage() {
   const handleGenerateReport = async () => {
     if (!selectedReport) {
       setError('Please select a report type');
+      return;
+    }
+
+    if (!canViewReportType(permissions, selectedReport)) {
+      setError('You do not have permission to view this report.');
       return;
     }
 
@@ -1556,6 +1562,7 @@ export default function ReportsPage() {
   };
 
   const handleExportPDF = async () => {
+    if (!canExportReports) return;
     if (!selectedReport) {
       alert('Please select a report type first');
       return;
@@ -1588,7 +1595,7 @@ export default function ReportsPage() {
         'TOP_CUSTOMERS': 'top-customers',
         'SALES_REPORT': 'sales',
         'GOODS_RECEIVED': 'goods-received',
-        'SUPPLIER_COST_ANALYSIS': 'supplier-cost-analysis',
+        'SUPPLIER_COST_ANALYSIS': 'supplier-cost',
         'CUSTOMER_PAYMENTS': 'customer-payments',
         'DAILY_CASH_FLOW': 'daily-cash-flow',
         'PURCHASE_ORDER_SUMMARY': 'purchase-order-summary',
@@ -1754,6 +1761,7 @@ export default function ReportsPage() {
    * No manual field mapping required - new backend fields appear automatically
    */
   const handleExportCSV = () => {
+    if (!canExportReports) return;
     if (!reportData?.data) return;
 
     const exportRows =
@@ -6140,6 +6148,7 @@ export default function ReportsPage() {
 
         {/* Export Buttons - Enhanced */}
         <div className="flex flex-wrap gap-4">
+          {canExportReports && (<>
           <button
             onClick={handleExportPDF}
             className="flex items-center gap-2 px-6 py-3 bg-gradient-to-r from-red-600 to-red-700 text-white font-semibold rounded-lg hover:from-red-700 hover:to-red-800 focus:outline-none focus:ring-4 focus:ring-red-300 shadow-lg hover:shadow-xl transition-all"
@@ -6154,6 +6163,7 @@ export default function ReportsPage() {
             <span className="text-xl">📊</span>
             Export CSV
           </button>
+          </>)}
           <button
             onClick={() => {
               setReportData(null);
@@ -6173,13 +6183,14 @@ export default function ReportsPage() {
   const groupedReports = useMemo(() => {
     return REPORT_OPTIONS.reduce((acc, report) => {
       if (!planAllowsHub(report.value)) return acc;
+      if (!canViewReportType(permissions, report.value)) return acc;
       if (!acc[report.category]) {
         acc[report.category] = [];
       }
       acc[report.category].push(report);
       return acc;
     }, {} as Record<string, ReportOption[]>);
-  }, [planAllowsHub]);
+  }, [planAllowsHub, permissions]);
 
   const categoryColors = {
     Sales: 'from-blue-500 to-blue-600',
@@ -6207,7 +6218,7 @@ export default function ReportsPage() {
               className="flex w-full flex-wrap gap-2 lg:w-auto lg:max-w-xl lg:justify-end"
               data-reports-shortcuts="true"
             >
-              {planAllowsPath('/reports/business-performance') && (
+              {planAllowsPath('/reports/business-performance') && canViewReportPage(permissions, '/reports/business-performance') && (
                 <Link to="/reports/business-performance">
                   <button
                     type="button"
@@ -6217,7 +6228,7 @@ export default function ReportsPage() {
                   </button>
                 </Link>
               )}
-              {planAllowsPath('/reports/expenses') && (
+              {planAllowsPath('/reports/expenses') && canViewReportPage(permissions, '/reports/expenses') && (
                 <Link to="/reports/expenses">
                   <button
                     type="button"
@@ -6227,7 +6238,7 @@ export default function ReportsPage() {
                   </button>
                 </Link>
               )}
-              {planAllowsPath('/reports/tax-compliance') && (
+              {planAllowsPath('/reports/tax-compliance') && canViewReportPage(permissions, '/reports/tax-compliance') && (
                 <Link to="/reports/tax-compliance">
                   <button
                     type="button"
@@ -6237,7 +6248,7 @@ export default function ReportsPage() {
                   </button>
                 </Link>
               )}
-              {planAllowsPath('/reports/liquidity-movements') && (
+              {planAllowsPath('/reports/liquidity-movements') && canViewReportPage(permissions, '/reports/liquidity-movements') && (
                 <Link to="/reports/liquidity-movements">
                   <button
                     type="button"
@@ -6247,6 +6258,18 @@ export default function ReportsPage() {
                   </button>
                 </Link>
               )}
+              {!groupedReports.Inventory &&
+                planAllowsPath('/reports/category-intelligence') &&
+                canViewReportPage(permissions, '/reports/category-intelligence') && (
+                  <Link to="/reports/category-intelligence">
+                    <button
+                      type="button"
+                      className="bg-indigo-500 hover:bg-indigo-600 text-white px-3 py-2 sm:px-4 rounded-lg shadow-md hover:shadow-lg transition-all flex items-center gap-2 text-sm min-h-[var(--layout-touch-target)]"
+                    >
+                      Category Intelligence
+                    </button>
+                  </Link>
+                )}
             </div>
           </div>
 
@@ -6334,7 +6357,8 @@ export default function ReportsPage() {
                           {
                             restaurantEnabled: !!restaurantEnabled,
                             internalIssueEngineEnabled,
-                            planAllowsPath,
+                            planAllowsPath: (path: string) =>
+                              planAllowsPath(path) && canViewReportPage(permissions, path),
                           },
                         ).map((card) => {
                           const badgeColor =

@@ -1,5 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../utils/api';
+import { useQueryPermitted } from '../authorization/sessionPermissions';
+import { STORE_LOCATION_LOOKUP_PERMISSIONS, WAREHOUSE_TRANSFER_READ_PERMISSIONS } from '@shared/utils/warehouseRbac';
 import type { StoreLocation } from '../../../shared/types/warehouseNetwork';
 import type { StoreTransfer } from '../../../shared/types/storeTransfer';
 import type { TransferWorkflowCapabilities } from '../../../shared/types/transferWorkflow';
@@ -16,13 +18,14 @@ export const warehouseKeys = {
 };
 
 export function useStoreLocations(enabled = true) {
+  const permitted = useQueryPermitted(STORE_LOCATION_LOOKUP_PERMISSIONS);
   return useQuery({
     queryKey: warehouseKeys.stores(),
     queryFn: async () => {
       const res = await api.warehouse.storeLocations.list();
       return (res.data?.data ?? []) as StoreLocation[];
     },
-    enabled,
+    enabled: enabled && permitted,
   });
 }
 
@@ -58,25 +61,27 @@ export function useUpdateStoreLocation() {
 }
 
 export function useTransferWorkflowCapabilities(enabled = true) {
+  const permitted = useQueryPermitted(WAREHOUSE_TRANSFER_READ_PERMISSIONS);
   return useQuery({
     queryKey: warehouseKeys.transferCapabilities(),
     queryFn: async () => {
       const res = await api.warehouse.storeTransfers.workflowCapabilities();
       return (res.data?.data ?? null) as TransferWorkflowCapabilities | null;
     },
-    enabled,
+    enabled: enabled && permitted,
     staleTime: 30_000,
   });
 }
 
 export function useStoreTransfers(enabled = true) {
+  const permitted = useQueryPermitted(WAREHOUSE_TRANSFER_READ_PERMISSIONS);
   return useQuery({
     queryKey: warehouseKeys.transfers(),
     queryFn: async () => {
       const res = await api.warehouse.storeTransfers.list();
       return (res.data?.data ?? []) as StoreTransfer[];
     },
-    enabled,
+    enabled: enabled && permitted,
   });
 }
 

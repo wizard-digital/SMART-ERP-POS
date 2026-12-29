@@ -3,7 +3,6 @@
  * Server and client both use these helpers for consistent decisions.
  */
 
-import { legacyRoleGrantsPermission } from './legacyRoleFallback.js';
 import type { AuthorizationResult, AuthorizeInput, AuthorizationSubject } from './types.js';
 
 export function hasPermissionInSet(
@@ -14,28 +13,15 @@ export function hasPermissionInSet(
 }
 
 /**
- * Evaluate permission from an in-memory set, with optional legacy role fallback.
- * @param useLegacyFallback — true when subject has no RBAC role assignments
- *
- * Legacy ADMIN always allows (product absolute admin), even when a narrower
- * RBAC role like "Administrator" is also assigned.
+ * Evaluate permission from the keys ticked on the subject's assigned RBAC roles.
+ * Role names and the legacy users.role column never grant access.
  */
 export function evaluatePermission(
-  subject: AuthorizationSubject,
+  _subject: AuthorizationSubject,
   permissionKey: string,
-  permissions: ReadonlySet<string>,
-  options?: { useLegacyFallback?: boolean }
+  permissions: ReadonlySet<string>
 ): AuthorizationResult {
   if (hasPermissionInSet(permissions, permissionKey)) {
-    return { allowed: true, permission: permissionKey };
-  }
-
-  const legacyRole = subject.legacyRole?.toUpperCase();
-  if (legacyRole === 'ADMIN') {
-    return { allowed: true, permission: permissionKey };
-  }
-
-  if (options?.useLegacyFallback && legacyRoleGrantsPermission(subject.legacyRole, permissionKey)) {
     return { allowed: true, permission: permissionKey };
   }
 
@@ -60,10 +46,9 @@ export function authorizeFromContext(
   subject: AuthorizationSubject,
   input: AuthorizeInput,
   permissions: ReadonlySet<string>,
-  policyEvaluators: PolicyEvaluator[],
-  options?: { useLegacyFallback?: boolean }
+  policyEvaluators: PolicyEvaluator[]
 ): AuthorizationResult {
-  const permResult = evaluatePermission(subject, input.permission, permissions, options);
+  const permResult = evaluatePermission(subject, input.permission, permissions);
   if (!permResult.allowed) {
     return permResult;
   }

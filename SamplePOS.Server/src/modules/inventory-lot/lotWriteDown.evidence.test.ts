@@ -307,16 +307,16 @@ describe('PROOF lot write-down NRV', () => {
     );
     gate(
       'SERVICE_DB_ROLE_GATE',
-      svc.includes('SELECT role FROM users') &&
+      svc.includes('loadUserPermissionKeys(client, input.userId)') &&
         svc.includes('canPerformLotWriteDown') &&
         svc.includes('ERR_LOT_WRITE_DOWN_ADMIN_ONLY'),
-      'service re-checks users.role inside the posting transaction',
+      'service re-checks RBAC permissions inside the posting transaction',
     );
     gate(
       'SSOT_ADMIN_HELPERS',
       ssot.includes('ERR_LOT_WRITE_DOWN_ADMIN_ONLY') &&
         ssot.includes('canPerformLotWriteDown') &&
-        ssot.includes('isAbsoluteAdminRole'),
+        ssot.includes('hasAdminOverride'),
       'shared SSOT exports ADMIN-only helpers',
     );
   });

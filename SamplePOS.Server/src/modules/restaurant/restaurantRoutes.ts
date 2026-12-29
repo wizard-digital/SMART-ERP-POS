@@ -7,41 +7,12 @@ import { asyncHandler } from '../../middleware/errorHandler.js';
 import { restaurantService } from './restaurantService.js';
 import { systemSettingsService } from '../system-settings/systemSettingsService.js';
 import type { OwnershipActor } from '../../../../shared/utils/restaurantCheckOwnership.js';
-import { legacyRoleGrantsPermission } from '../../../../shared/authorization/legacyRoleFallback.js';
-
-/**
- * Ownership must match route gates: RBAC perms when present, unioned with
- * legacy users.role grants for floor override (ADMIN/MANAGER/CASHIER).
- *
- * Do NOT gate legacy merge on `permissions.size === 0` — if authContext is
- * missing/partial, a Super-Admin who still has users.role=STAFF (mis-seeded
- * admin@test.com) would be blocked from peer tables.
- */
+/** Ownership follows only the keys ticked on the caller's assigned roles. */
 function ownershipActorFromReq(req: Request): OwnershipActor {
-  const rbac = req.authContext?.permissions;
-  const permissions = new Set<string>(rbac ? [...rbac] : []);
-  const rbacRoleNames = new Set<string>();
-  if (req.authContext?.scopedPermissions) {
-    for (const entries of req.authContext.scopedPermissions.values()) {
-      for (const entry of entries) {
-        if (entry.roleName) rbacRoleNames.add(entry.roleName);
-      }
-    }
-  }
-  if (req.user?.role) {
-    for (const key of [
-      'restaurant.pay',
-      'restaurant.manage',
-      'restaurant.edit_others',
-    ] as const) {
-      if (legacyRoleGrantsPermission(req.user.role, key)) permissions.add(key);
-    }
-  }
   return {
     userId: req.user!.id,
     role: req.user!.role,
-    permissions,
-    rbacRoleNames,
+    permissions: new Set<string>(req.authContext?.permissions ?? []),
   };
 }
 

@@ -1,3 +1,4 @@
+import { Can } from '../../authorization/Can';
 import { useState, useEffect } from 'react';
 import Decimal from 'decimal.js';
 import { Eye, Download, ArrowUpDown } from 'lucide-react';
@@ -449,7 +450,7 @@ const GeneralLedgerPage = () => {
                 >
                   Clear Filters
                 </Button>
-                <Button
+                <Can permission="accounting.export"><Button
                   variant="outline"
                   onClick={exportToCSV}
                   disabled={loading || entries.length === 0}
@@ -457,7 +458,7 @@ const GeneralLedgerPage = () => {
                 >
                   <Download className="h-4 w-4 mr-2" />
                   Export CSV
-                </Button>
+                </Button></Can>
               </AdaptiveToolbar>
             </div>
           </CardContent>

@@ -1,3 +1,4 @@
+import { useHasPermission } from '../authorization/useAuthorization';
 import { useState, useEffect, useRef } from 'react';
 import Decimal from 'decimal.js';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -129,6 +130,7 @@ interface JournalEntryDetailLine {
 }
 
 export default function JournalEntriesPage() {
+    const canPost = useHasPermission('accounting.create');
     const queryClient = useQueryClient();
     const today = new Date();
     const [dateFrom, setDateFrom] = useState(format(new Date(today.getFullYear(), today.getMonth(), 1), 'yyyy-MM-dd'));
@@ -444,7 +446,7 @@ export default function JournalEntriesPage() {
             className="p-4 lg:p-6"
             title="Journal Entries"
             description="Post and reverse general-ledger journal entries"
-            primaryActions={
+            primaryActions={canPost && (
                 <button
                     type="button"
                     onClick={() => {
@@ -456,7 +458,7 @@ export default function JournalEntriesPage() {
                     <Plus className="h-4 w-4" />
                     <span>New Journal Entry</span>
                 </button>
-            }
+            )}
             toolbar={
                 <div className="bg-white rounded-lg shadow-sm border p-4" data-je-filters="true">
                     <AdaptiveToolbar
@@ -561,7 +563,7 @@ export default function JournalEntriesPage() {
                                                 >
                                                     View
                                                 </button>
-                                                {entry.status === 'POSTED' && !entry.reference?.startsWith('REV-') && (
+                                                {canPost && entry.status === 'POSTED' && !entry.reference?.startsWith('REV-') && (
                                                     <button
                                                         onClick={() => {
                                                             setShowReverseModal(entry.id);

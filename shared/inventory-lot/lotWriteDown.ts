@@ -8,7 +8,7 @@
  * Carrying cost (inventory_batches.cost_price) may fall; original_cost_price never does.
  */
 
-import { isAbsoluteAdminRole } from '../authorization/agedSaleReturnPolicy.js';
+import { ADMIN_OVERRIDE_PERMISSION, hasAdminOverride } from '../authorization/agedSaleReturnPolicy.js';
 import { classifyExpiryUrgency } from '../reports/expiringItemsSsot.js';
 import { DEFAULT_LOT_POLICY } from './lotPolicy.js';
 import { isLotEligibleForSale, normalizeLotDate } from './lotRules.js';
@@ -23,17 +23,17 @@ export const LOT_WRITE_DOWN_MIN_CARRYING = 0.01;
 export const LOT_WRITE_DOWN_MAX_DAYS = 60;
 
 /**
- * Clearance markdown is ADMIN-only (same absolute-admin convention as aged returns).
- * inventory.adjust / manager / cashier must never bypass — server looks up users.role.
+ * Clearance markdown requires the admin.update tick (same override as aged returns).
+ * inventory.adjust alone never grants it.
  */
 export const ERR_LOT_WRITE_DOWN_ADMIN_ONLY = 'ERR_LOT_WRITE_DOWN_ADMIN_ONLY';
 
-export function canPerformLotWriteDown(actorRole: string | null | undefined): boolean {
-  return isAbsoluteAdminRole(actorRole);
+export function canPerformLotWriteDown(actorPermissions: Iterable<string> | null | undefined): boolean {
+  return hasAdminOverride(actorPermissions);
 }
 
 export function lotWriteDownAdminDeniedMessage(): string {
-  return 'Clearance markdown (lot write-down) can only be performed by an ADMIN.';
+  return `Clearance markdown (lot write-down) requires the ${ADMIN_OVERRIDE_PERMISSION} permission.`;
 }
 
 export type LotWriteDownRejectReason =

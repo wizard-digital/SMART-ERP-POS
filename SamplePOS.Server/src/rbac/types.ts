@@ -23,7 +23,9 @@ export type PermissionModule =
   | 'kitchen'
   | 'ownership'
   | 'targets'
-  | 'sales_departments';
+  | 'sales_departments'
+  | 'invoices'
+  | 'pricing';
 
 export type PermissionAction =
   | 'read'

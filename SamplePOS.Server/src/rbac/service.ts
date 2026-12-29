@@ -280,6 +280,8 @@ export class RbacService {
         assignedBy: actorUserId,
         expiresAt: input.expiresAt || null,
       });
+      const { syncLegacyUserRole } = await import('../modules/users/userService.js');
+      await syncLegacyUserRole(client, input.userId);
 
       await this.repository.createAuditLog(client, {
         actorUserId,
@@ -338,6 +340,8 @@ export class RbacService {
       if (!removed) {
         throw new RbacError('User role assignment not found', 'USER_ROLE_NOT_FOUND', 404);
       }
+      const { syncLegacyUserRole } = await import('../modules/users/userService.js');
+      await syncLegacyUserRole(client, input.userId);
 
       await this.repository.createAuditLog(client, {
         actorUserId,

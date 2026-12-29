@@ -4,6 +4,8 @@
  * Lists all distribution invoices with status filters and clearing navigation.
  * Phase 4: AdaptivePage / Toolbar / DataGrid — same distributionApi commands.
  */
+import { Can } from '../../authorization/Can';
+import { useHasPermission } from '../../authorization/useAuthorization';
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
@@ -27,6 +29,7 @@ const STATUS_COLORS: Record<string, string> = {
 
 export default function DistInvoiceListPage() {
   const navigate = useNavigate();
+  const canClear = useHasPermission('accounting.post');
   const [page, setPage] = useState(1);
   const [status, setStatus] = useState<string>('ALL');
   const limit = 25;
@@ -134,13 +137,13 @@ export default function DistInvoiceListPage() {
         title="Distribution Invoices"
         description="Auto-generated from deliveries"
         primaryActions={
-          <button
+          <Can permission="accounting.post"><button
             type="button"
             onClick={() => navigate('/distribution/clearing')}
             className="inline-flex items-center gap-2 px-4 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700 text-sm font-medium min-h-[var(--layout-touch-target)]"
           >
             Process Clearing
-          </button>
+          </button></Can>
         }
         toolbar={
           <AdaptiveToolbar
@@ -178,9 +181,9 @@ export default function DistInvoiceListPage() {
               columns={columns}
               getRowId={(inv) => inv.id}
               emptyMessage="No invoices found"
-              onRowClick={(inv) =>
+              onRowClick={canClear ? (inv) =>
                 navigate(`/distribution/clearing?customerId=${inv.customerId}`)
-              }
+              : undefined}
             />
 
             {pagination.totalPages > 1 && (

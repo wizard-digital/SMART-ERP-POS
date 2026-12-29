@@ -12,9 +12,10 @@
  */
 
 import { LEGACY_MANAGER_MODULES } from './legacyRoleFallback.js';
+import { REPORT_VIEW_PERMISSIONS } from './reportPermissions.js';
 
 /** Modules granted to the system Manager role (full module prefix). */
-export const SYSTEM_MANAGER_MODULES = LEGACY_MANAGER_MODULES;
+export const SYSTEM_MANAGER_MODULES = [...LEGACY_MANAGER_MODULES, 'invoices', 'pricing'] as const;
 
 /** Modules granted in full to the system Accountant role. */
 export const SYSTEM_ACCOUNTANT_MODULES = [
@@ -60,6 +61,8 @@ export const SYSTEM_ACCOUNTANT_EXTRA_KEYS = [
   'settings.read',
   'quotations.read',
   'distribution.read',
+  'invoices.read',
+  'pricing.read',
   'restaurant.read',
   'restaurant.order',
   'restaurant.kitchen',
@@ -125,6 +128,14 @@ export function isSystemAccountantPermission(permission: CatalogPermission): boo
 
 export function isSystemCashierPermission(permission: CatalogPermission): boolean {
   return (SYSTEM_CASHIER_PERMISSION_KEYS as readonly string[]).includes(permission.key);
+}
+
+export function isSystemAuditorPermission(permission: CatalogPermission): boolean {
+  return (
+    permission.action === 'read' ||
+    permission.key === 'reports.export' ||
+    (REPORT_VIEW_PERMISSIONS as readonly string[]).includes(permission.key)
+  );
 }
 
 export function isSystemWaiterPermission(permission: CatalogPermission): boolean {

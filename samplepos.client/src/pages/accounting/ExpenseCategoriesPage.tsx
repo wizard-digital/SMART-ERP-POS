@@ -1,3 +1,4 @@
+import { Can } from '../../authorization/Can';
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Plus, Edit, Trash2, Settings, PowerOff, Power } from 'lucide-react';
@@ -249,13 +250,13 @@ export const ExpenseCategoriesPage: React.FC = () => {
           </div>
         </div>
 
-        <Button
+        <Can permission="expenses.create"><Button
           onClick={() => setIsCreateModalOpen(true)}
           className="flex items-center gap-2"
         >
           <Plus className="h-4 w-4" />
           New Category
-        </Button>
+        </Button></Can>
       </div>
 
       {/* Categories Grid */}
@@ -278,15 +279,15 @@ export const ExpenseCategoriesPage: React.FC = () => {
                       </Badge>
                     </div>
                     <div className="flex items-center gap-1">
-                      <Button
+                      <Can permission="expenses.update"><Button
                         variant="ghost"
                         size="sm"
                         onClick={() => setEditingCategory(category)}
                         title="Edit category"
                       >
                         <Edit className="h-4 w-4" />
-                      </Button>
-                      <Button
+                      </Button></Can>
+                      <Can permission="expenses.update"><Button
                         variant="ghost"
                         size="sm"
                         onClick={() => handleToggleActive(category)}
@@ -294,8 +295,8 @@ export const ExpenseCategoriesPage: React.FC = () => {
                         disabled={toggleActiveMutation.isPending}
                       >
                         <PowerOff className="h-4 w-4 text-yellow-600" />
-                      </Button>
-                      <Button
+                      </Button></Can>
+                      <Can permission="expenses.delete"><Button
                         variant="ghost"
                         size="sm"
                         onClick={() => handleDelete(category)}
@@ -303,7 +304,7 @@ export const ExpenseCategoriesPage: React.FC = () => {
                         title={category.expenseCount > 0 ? `Cannot delete — has ${category.expenseCount} expenses` : 'Delete category'}
                       >
                         <Trash2 className="h-4 w-4" />
-                      </Button>
+                      </Button></Can>
                     </div>
                   </div>
                 </CardHeader>
@@ -342,7 +343,7 @@ export const ExpenseCategoriesPage: React.FC = () => {
                           </Badge>
                         </div>
                         <div className="flex items-center gap-1">
-                          <Button
+                          <Can permission="expenses.update"><Button
                             variant="ghost"
                             size="sm"
                             onClick={() => handleToggleActive(category)}
@@ -350,8 +351,8 @@ export const ExpenseCategoriesPage: React.FC = () => {
                             disabled={toggleActiveMutation.isPending}
                           >
                             <Power className="h-4 w-4 text-green-600" />
-                          </Button>
-                          <Button
+                          </Button></Can>
+                          <Can permission="expenses.delete"><Button
                             variant="ghost"
                             size="sm"
                             onClick={() => handleDelete(category)}
@@ -359,7 +360,7 @@ export const ExpenseCategoriesPage: React.FC = () => {
                             title={category.expenseCount > 0 ? `Cannot delete — has ${category.expenseCount} expenses` : 'Delete category'}
                           >
                             <Trash2 className="h-4 w-4" />
-                          </Button>
+                          </Button></Can>
                         </div>
                       </div>
                     </CardHeader>

@@ -16,9 +16,8 @@ describe('sales targets self-approve policy', () => {
     expect(serviceSrc).toMatch(/createdBy === actor\.userId && !isTenantAdmin\(actor\)/);
   });
 
-  it('allows ADMIN / SUPER_ADMIN to self-approve', () => {
+  it('allows admin.update holders to self-approve', () => {
     expect(serviceSrc).toContain('function isTenantAdmin');
-    expect(serviceSrc).toContain("role === 'ADMIN'");
-    expect(serviceSrc).toContain("role === 'SUPER_ADMIN'");
+    expect(serviceSrc).toContain("hasPerm(actor, 'admin.update')");
   });
 });

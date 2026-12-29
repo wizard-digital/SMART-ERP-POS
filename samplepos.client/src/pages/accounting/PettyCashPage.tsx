@@ -2,6 +2,8 @@
  * Petty Cash workspace — Phase 1D (1012 dedicated float)
  */
 
+import { Can } from '../../authorization/Can';
+import { LIQUIDITY_WRITE_PERMISSIONS } from '@shared/authorization/accessGroups';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../../utils/api';
 import { Button } from '../../components/ui/button';
@@ -207,14 +209,14 @@ export default function PettyCashPage({ embedded = false }: { embedded?: boolean
           <Label>Memo</Label>
           <Input value={memo} onChange={(e) => setMemo(e.target.value)} placeholder="Optional" />
         </div>
-        <Button
+        <Can anyOf={[...LIQUIDITY_WRITE_PERMISSIONS]}><Button
           className="w-full"
           disabled={posting || enabled === false}
           onClick={() => void submit()}
         >
           {posting ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
           <span className={posting ? 'ml-2' : ''}>Post</span>
-        </Button>
+        </Button></Can>
       </div>
     </div>
   );

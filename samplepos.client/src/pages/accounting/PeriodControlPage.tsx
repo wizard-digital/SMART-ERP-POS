@@ -1,3 +1,4 @@
+import { Can } from '../../authorization/Can';
 import { useState } from 'react';
 import { usePeriodsByYear, useOpenPeriod, useClosePeriod, useCreateSpecialPeriod } from '../../hooks/useAccountingModules';
 import { Calendar, Lock, Unlock, Plus, X, ChevronLeft, ChevronRight } from 'lucide-react';
@@ -54,12 +55,12 @@ export default function PeriodControlPage() {
           <h1 className="text-2xl font-bold text-gray-900">Period Control</h1>
           <p className="text-sm text-gray-500 mt-1">Manage financial periods — open, close, and lock posting periods</p>
         </div>
-        <button
+        <Can permission="accounting.manage"><button
           onClick={() => setShowForm(true)}
           className="inline-flex items-center px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm"
         >
           <Plus className="h-4 w-4 mr-2" /> Special Period
-        </button>
+        </button></Can>
       </div>
 
       {/* Year Selector */}
@@ -151,22 +152,22 @@ export default function PeriodControlPage() {
               </div>
               <div className="flex gap-2">
                 {period.status?.toUpperCase() !== 'OPEN' && (
-                  <button
+                  <Can permission="accounting.manage"><button
                     onClick={() => openMutation.mutate(period.id)}
                     disabled={openMutation.isPending}
                     className="flex-1 inline-flex items-center justify-center px-3 py-1.5 text-xs bg-green-50 text-green-700 border border-green-200 rounded-lg hover:bg-green-100 disabled:opacity-50"
                   >
                     <Unlock className="h-3 w-3 mr-1" /> Open
-                  </button>
+                  </button></Can>
                 )}
                 {period.status?.toUpperCase() !== 'CLOSED' && (
-                  <button
+                  <Can permission="accounting.manage"><button
                     onClick={() => closeMutation.mutate(period.id)}
                     disabled={closeMutation.isPending}
                     className="flex-1 inline-flex items-center justify-center px-3 py-1.5 text-xs bg-red-50 text-red-700 border border-red-200 rounded-lg hover:bg-red-100 disabled:opacity-50"
                   >
                     <Lock className="h-3 w-3 mr-1" /> Close
-                  </button>
+                  </button></Can>
                 )}
               </div>
             </div>

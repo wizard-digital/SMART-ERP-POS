@@ -11,6 +11,7 @@
  */
 
 import { SYSTEM_WAITER_PERMISSION_KEYS } from '../../../shared/authorization/systemRoleGrants';
+import { isInactivePermission } from '../../../shared/authorization/inactivePermissions';
 
 export const WAITER_HOME_PATH = '/restaurant';
 
@@ -45,7 +46,7 @@ export function isRestaurantWaiterProfile(input: WaiterProfileInput): boolean {
   const perms = permissionSet(input.permissions);
   // Explicit WAITER legacy without a permission cache yet (login race)
   if (perms.size === 0) {
-    return role === 'WAITER' || role === 'STAFF';
+    return role === 'WAITER';
   }
 
   if (!perms.has('restaurant.order')) return false;
@@ -53,7 +54,7 @@ export function isRestaurantWaiterProfile(input: WaiterProfileInput): boolean {
   // Elevated RBAC ticks (kitchen, pay, manage, accounting, …) escape FOH lockdown.
   const defaults = new Set<string>(SYSTEM_WAITER_PERMISSION_KEYS);
   for (const key of perms) {
-    if (!defaults.has(key)) return false;
+    if (!defaults.has(key) && !isInactivePermission(key)) return false;
   }
 
   return true;
@@ -72,6 +73,7 @@ export function isWaiterAllowedPath(pathname: string): boolean {
   if (pathname === '/customers' || pathname.startsWith('/customers/')) return true;
   if (pathname === '/my/quick-login') return true;
   if (pathname === '/settings/security') return true;
+  if (pathname === '/settings/notifications') return true;
   if (pathname === '/login') return true;
   return false;
 }

@@ -1,3 +1,4 @@
+import { Can } from '../../authorization/Can';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import {
@@ -212,14 +213,14 @@ function MaterialityEditor({
                     className="mt-1 w-full rounded border px-2 py-1"
                 />
             </label>
-            <button
+            <Can permission="accounting.manage"><button
                 type="button"
                 onClick={() => saveMutation.mutate()}
                 disabled={saveMutation.isPending}
                 className="rounded bg-indigo-600 px-3 py-1 text-white hover:bg-indigo-700 disabled:opacity-60"
             >
                 {saveMutation.isPending ? 'Saving…' : 'Save materiality'}
-            </button>
+            </button></Can>
             {saveMutation.isError && (
                 <p className="text-red-600">Could not save — check permissions (accounting.manage).</p>
             )}
@@ -328,16 +329,16 @@ export function FinancialGovernancePanel({ asOfDate }: Props) {
                 </div>
                 <div className="flex flex-wrap gap-2">
                     {latestSnapshot && (
-                        <button
+                        <Can permission="accounting.export"><button
                             type="button"
                             onClick={() => void downloadEvidence(latestSnapshot.id)}
                             className="inline-flex items-center gap-2 rounded-md border border-indigo-200 bg-white px-3 py-2 text-sm font-medium text-indigo-700 hover:bg-indigo-50"
                         >
                             <Download className="h-4 w-4" />
                             Evidence pack
-                        </button>
+                        </button></Can>
                     )}
-                    <button
+                    <Can permission="accounting.reconcile"><button
                         type="button"
                         onClick={() => captureMutation.mutate()}
                         disabled={captureMutation.isPending}
@@ -349,7 +350,7 @@ export function FinancialGovernancePanel({ asOfDate }: Props) {
                             <Camera className="h-4 w-4" />
                         )}
                         Capture snapshot
-                    </button>
+                    </button></Can>
                 </div>
             </div>
 
@@ -417,13 +418,13 @@ export function FinancialGovernancePanel({ asOfDate }: Props) {
                                         <span className="font-medium uppercase">{a.domain}</span>: {a.message}
                                     </span>
                                     {canManage && (
-                                        <button
+                                        <Can permission="accounting.manage"><button
                                             type="button"
                                             onClick={() => ackMutation.mutate(a.id)}
                                             className="shrink-0 text-xs text-indigo-700 underline"
                                         >
                                             Ack
-                                        </button>
+                                        </button></Can>
                                     )}
                                 </li>
                             ))}

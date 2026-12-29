@@ -1,3 +1,6 @@
+import { EditScope } from '../../../authorization/EditScope';
+import { useHasPermission } from '../../../authorization/useAuthorization';
+import { Can } from '../../../authorization/Can';
 import { useState, useEffect, useRef } from 'react';
 import { api } from '../../../services/api';
 import { useSubmitOnEnter } from '../../../hooks/useSubmitOnEnter';
@@ -13,6 +16,7 @@ interface BrandingData {
 }
 
 export default function BrandingSettingsTab() {
+    const canEdit = useHasPermission('settings.update');
     const [branding, setBranding] = useState<BrandingData>({
         pwaName: '',
         pwaShortName: '',
@@ -46,6 +50,7 @@ export default function BrandingSettingsTab() {
     }
 
     async function handleSave() {
+        if (!canEdit) return;
         setSaving(true);
         setMessage(null);
         try {
@@ -67,7 +72,7 @@ export default function BrandingSettingsTab() {
 
     async function handleIconUpload(e: React.ChangeEvent<HTMLInputElement>) {
         const file = e.target.files?.[0];
-        if (!file) return;
+        if (!file || !canEdit) return;
 
         setUploading(true);
         setMessage(null);
@@ -94,7 +99,7 @@ export default function BrandingSettingsTab() {
         }
     }
 
-    useSubmitOnEnter(true, !saving, handleSave);
+    useSubmitOnEnter(canEdit, !saving, handleSave);
 
     if (loading) {
         return (
@@ -105,7 +110,7 @@ export default function BrandingSettingsTab() {
     }
 
     return (
-        <div className="space-y-8">
+        <EditScope editable={canEdit} className="space-y-8">
             {/* Header */}
             <div>
                 <h2 className="text-lg font-semibold text-gray-900">PWA Branding</h2>
@@ -252,7 +257,7 @@ export default function BrandingSettingsTab() {
                             className="hidden"
                             id="icon-upload"
                         />
-                        <button
+                        <Can permission="settings.update"><button
                             type="button"
                             onClick={() => fileInputRef.current?.click()}
                             disabled={uploading}
@@ -266,7 +271,7 @@ export default function BrandingSettingsTab() {
                             ) : (
                                 'Upload Icon'
                             )}
-                        </button>
+                        </button></Can>
                         <p className="text-xs text-gray-400 mt-2">
                             PNG or JPEG, recommended 512x512px. Max 2MB.
                         </p>
@@ -303,7 +308,7 @@ export default function BrandingSettingsTab() {
 
             {/* Save Button */}
             <div className="flex justify-end pt-4 border-t border-gray-200">
-                <button
+                <Can permission="settings.update"><button
                     type="button"
                     onClick={handleSave}
                     disabled={saving}
@@ -317,8 +322,8 @@ export default function BrandingSettingsTab() {
                     ) : (
                         'Save Branding'
                     )}
-                </button>
+                </button></Can>
             </div>
-        </div>
+        </EditScope>
     );
 }

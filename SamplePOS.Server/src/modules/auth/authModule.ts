@@ -133,7 +133,9 @@ const router = Router();
 
 // Public routes
 router.post('/login', login);
-router.post('/register', register);
+router.post('/register', (_req, res) => {
+  res.status(403).json({ success: false, error: 'Public registration is disabled.', code: 'REGISTRATION_DISABLED' });
+});
 
 // Protected routes
 router.get('/profile', authenticate, getProfile);

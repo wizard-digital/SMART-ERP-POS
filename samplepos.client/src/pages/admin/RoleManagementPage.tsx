@@ -18,11 +18,14 @@ import {
 import type { Role, Permission } from '../../types/rbac';
 import toast from 'react-hot-toast';
 import { useSubmitOnEnter } from '../../hooks/useSubmitOnEnter';
+import { useHasPermission } from '../../authorization/useAuthorization';
+import { isInactivePermission } from '@shared/authorization/inactivePermissions';
 
 // Module display order (enterprise: most critical first)
 const MODULE_ORDER: string[] = [
-  'system', 'admin', 'sales', 'pos', 'orders', 'restaurant', 'quotations', 'inventory', 'purchasing',
-  'accounting', 'expenses', 'banking', 'customers', 'suppliers', 'delivery', 'distribution',
+  'system', 'admin', 'sales', 'sales_departments', 'invoices', 'pos', 'orders', 'restaurant', 'kitchen', 'quotations',
+  'inventory', 'purchasing', 'pricing',
+  'accounting', 'ownership', 'expenses', 'banking', 'customers', 'suppliers', 'delivery', 'distribution',
   'corrections', 'reports', 'settings', 'crm', 'hr', 'targets',
 ];
 
@@ -30,7 +33,12 @@ const MODULE_ORDER: string[] = [
 const MODULE_DESCRIPTIONS: Record<string, string> = {
   system: 'User, role & audit management',
   admin: 'Administrative panel access',
-  sales: 'Sales transactions & invoicing',
+  sales: 'Sales transactions',
+  sales_departments: 'Sales departments & attribution',
+  invoices: 'Customer invoices',
+  kitchen: 'Kitchen production & store issues',
+  pricing: 'Price groups, rules & categories',
+  ownership: 'Ownership, shares & dividends',
   pos: 'Point of Sale terminal',
   orders: 'POS order queue (dispenser / cashier)',
   restaurant: 'Restaurant floor, KOT, bill & settle',
@@ -43,9 +51,9 @@ const MODULE_DESCRIPTIONS: Record<string, string> = {
   customers: 'Customer records & groups',
   suppliers: 'Supplier records',
   delivery: 'Delivery orders & routing',
-  distribution: 'Sales orders, deliveries & invoices',
+  distribution: 'Sales orders',
   corrections: 'Correction wizards (wrong product / supplier)',
-  reports: 'Business reports & analytics',
+  reports: 'Report categories & exports',
   settings: 'Application configuration',
   crm: 'Leads, opportunities & pipeline',
   hr: 'Employees, departments & payroll',
@@ -53,6 +61,9 @@ const MODULE_DESCRIPTIONS: Record<string, string> = {
 };
 
 export default function RoleManagementPage() {
+  const canCreateRole = useHasPermission('system.roles_create');
+  const canUpdateRole = useHasPermission('system.roles_update');
+  const canDeleteRole = useHasPermission('system.roles_delete');
   const [selectedRoleId, setSelectedRoleId] = useState<string | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
@@ -68,8 +79,14 @@ export default function RoleManagementPage() {
 
   // Queries
   const { data: roles, isLoading: rolesLoading } = useRoles();
-  const { data: roleDetails, isLoading: roleDetailsLoading } = useRole(selectedRoleId);
-  const { data: permissions, isLoading: permissionsLoading, error: permissionsError } = usePermissions();
+  const { data: roleDetails, isLoading: roleDetailsLoading, isError: roleDetailsFailed } = useRole(selectedRoleId);
+  const roleDetailsReady = !!roleDetails && roleDetails.id === selectedRoleId && Array.isArray(roleDetails.permissions);
+  const { data: catalog, isLoading: permissionsLoading, error: permissionsError } = usePermissions();
+  const permissions = useMemo(() => catalog?.filter((p) => !isInactivePermission(p.key)), [catalog]);
+  const selectedVisibleCount = useMemo(
+    () => (permissions ?? []).filter((p) => formPermissions.has(p.key)).length,
+    [permissions, formPermissions],
+  );
 
   // Mutations
   const createRole = useCreateRole();
@@ -101,6 +118,7 @@ export default function RoleManagementPage() {
   // Permission label helper
   const permissionLabel = useCallback((perm: Permission): string => {
     const parts = perm.key.split('.');
+    if (parts.length > 2) return parts.slice(1).join(': ').replace(/_/g, ' ');
     const actionPart = parts[1] || perm.action;
     // Compound keys with underscore: show "sub: action" format
     if (actionPart.includes('_')) {
@@ -193,17 +211,17 @@ export default function RoleManagementPage() {
 
   // Effect: populate permissions when roleDetails loads
   useEffect(() => {
-    if (roleDetails?.permissions && showEditModal && selectedRoleId) {
+    if (roleDetails?.permissions && showEditModal && selectedRoleId && roleDetails.id === selectedRoleId) {
       const permsSet = new Set(roleDetails.permissions);
       setFormPermissions(permsSet);
       setOriginalPermissions(new Set(permsSet));
     }
-  }, [roleDetails?.permissions, showEditModal, selectedRoleId]);
+  }, [roleDetails?.id, roleDetails?.permissions, showEditModal, selectedRoleId]);
 
   const handleUpdate = async () => {
-    if (!selectedRoleId) return;
+    if (!selectedRoleId || !roleDetailsReady) return;
 
-    if (formPermissions.size === 0) {
+    if (selectedVisibleCount === 0) {
       toast.error('At least one permission is required');
       return;
     }
@@ -227,7 +245,7 @@ export default function RoleManagementPage() {
   };
 
   const doUpdate = async () => {
-    if (!selectedRoleId) return;
+    if (!selectedRoleId || !roleDetailsReady) return;
 
     try {
       const input: { name?: string; description?: string; permissionKeys: string[] } = {
@@ -292,11 +310,14 @@ export default function RoleManagementPage() {
   // Select/deselect all permissions
   const selectAllPermissions = () => {
     if (!permissions) return;
-    setFormPermissions(new Set(permissions.map((p) => p.key)));
+    setFormPermissions((prev) => new Set([
+      ...[...prev].filter(isInactivePermission),
+      ...permissions.map((p) => p.key),
+    ]));
   };
 
   const deselectAllPermissions = () => {
-    setFormPermissions(new Set());
+    setFormPermissions((prev) => new Set([...prev].filter(isInactivePermission)));
   };
 
   const selectedRole = useMemo(() => {
@@ -327,7 +348,8 @@ export default function RoleManagementPage() {
   };
 
   useSubmitOnEnter(showCreateModal, !createRole.isPending, handleCreate);
-  useSubmitOnEnter(showEditModal, !updateRole.isPending, handleUpdate);
+  const readOnly = showEditModal && !canUpdateRole;
+  useSubmitOnEnter(showEditModal, !updateRole.isPending && !readOnly && roleDetailsReady && !showSystemRoleConfirm, handleUpdate);
   useSubmitOnEnter(showSystemRoleConfirm, !updateRole.isPending, doUpdate);
 
   if (rolesLoading || permissionsLoading) {
@@ -356,12 +378,14 @@ export default function RoleManagementPage() {
               Configure system roles and create custom roles with granular permissions
             </p>
           </div>
+          {canCreateRole && (
           <button
             onClick={handleOpenCreate}
             className="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 flex items-center gap-2"
           >
             <span>+</span> Create Custom Role
           </button>
+          )}
         </div>
 
         {/* System Roles Section */}
@@ -396,7 +420,7 @@ export default function RoleManagementPage() {
                     onClick={() => handleOpenEdit(role)}
                     className="text-sm text-blue-600 hover:text-blue-800 font-medium"
                   >
-                    Edit Permissions
+                    {canUpdateRole ? 'Edit Permissions' : 'View Permissions'}
                   </button>
                 </div>
               </div>
@@ -441,14 +465,16 @@ export default function RoleManagementPage() {
                       onClick={() => handleOpenEdit(role)}
                       className="text-sm text-blue-600 hover:text-blue-800 font-medium"
                     >
-                      Edit
+                      {canUpdateRole ? 'Edit' : 'View'}
                     </button>
+                    {canDeleteRole && (
                     <button
                       onClick={() => handleOpenDelete(role)}
                       className="text-sm text-red-600 hover:text-red-800"
                     >
                       Delete
                     </button>
+                    )}
                   </div>
                 </div>
               ))}
@@ -467,7 +493,9 @@ export default function RoleManagementPage() {
                 <h2 className="text-lg font-semibold text-gray-900">
                   {showCreateModal
                     ? 'Create Custom Role'
-                    : selectedRole?.isSystemRole
+                    : readOnly
+                      ? `Role Permissions: ${selectedRole?.name}`
+                      : selectedRole?.isSystemRole
                       ? `Edit Permissions: ${selectedRole.name}`
                       : `Edit Role: ${selectedRole?.name}`}
                 </h2>
@@ -494,7 +522,7 @@ export default function RoleManagementPage() {
                     type="text"
                     value={formName}
                     onChange={(e) => setFormName(e.target.value)}
-                    disabled={selectedRole?.isSystemRole}
+                    disabled={selectedRole?.isSystemRole || readOnly}
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100 disabled:cursor-not-allowed"
                     placeholder="e.g., Sales Manager"
                   />
@@ -510,7 +538,7 @@ export default function RoleManagementPage() {
                     type="text"
                     value={formDescription}
                     onChange={(e) => setFormDescription(e.target.value)}
-                    disabled={selectedRole?.isSystemRole}
+                    disabled={selectedRole?.isSystemRole || readOnly}
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100 disabled:cursor-not-allowed"
                     placeholder="Describe the role's purpose"
                   />
@@ -521,7 +549,7 @@ export default function RoleManagementPage() {
               <div>
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                   <label className="text-sm font-medium text-gray-700">
-                    Permissions ({formPermissions.size}/{permissions?.length || 0} selected)
+                    Permissions ({selectedVisibleCount}/{permissions?.length || 0} selected)
                     {hasPermissionChanges && showEditModal && (
                       <span className="ml-2 text-xs bg-amber-100 text-amber-700 px-2 py-0.5 rounded">
                         Unsaved changes
@@ -538,6 +566,7 @@ export default function RoleManagementPage() {
                       className="px-3 py-1.5 border border-gray-300 rounded text-sm focus:ring-2 focus:ring-blue-500 w-48"
                     />
                     {/* Bulk actions */}
+                    {!readOnly && (!showEditModal || roleDetailsReady) && (<>
                     <button
                       onClick={selectAllPermissions}
                       className="text-xs text-blue-600 hover:text-blue-800 whitespace-nowrap"
@@ -550,6 +579,7 @@ export default function RoleManagementPage() {
                     >
                       Clear All
                     </button>
+                    </>)}
                   </div>
                   {permissionsError && (
                     <span className="text-red-500 text-sm">Failed to load permissions</span>
@@ -558,7 +588,9 @@ export default function RoleManagementPage() {
 
                 {permissionsLoading ? (
                   <div className="text-center py-8 text-gray-500">Loading permissions catalog...</div>
-                ) : roleDetailsLoading && showEditModal ? (
+                ) : roleDetailsFailed && showEditModal && !roleDetailsReady ? (
+                  <div className="text-center py-8 text-red-600">Failed to load this role's permissions. Close and try again.</div>
+                ) : (roleDetailsLoading || !roleDetailsReady) && showEditModal ? (
                   <div className="text-center py-8 text-gray-500">Loading role permissions...</div>
                 ) : filteredModules.length === 0 ? (
                   <div className="text-center py-8 text-gray-500">
@@ -589,10 +621,11 @@ export default function RoleManagementPage() {
                                   if (el) el.indeterminate = selectedCount > 0 && !allSelected;
                                 }}
                                 onChange={() => toggleModule(module)}
+                                disabled={readOnly}
                                 className="rounded text-blue-600 focus:ring-blue-500"
                               />
                               <span className="font-medium text-gray-900 capitalize">
-                                {module}
+                                {module.replace(/_/g, ' ')}
                               </span>
                             </label>
                             <span className="text-xs text-gray-500">
@@ -614,6 +647,8 @@ export default function RoleManagementPage() {
                                   type="checkbox"
                                   checked={formPermissions.has(perm.key)}
                                   onChange={() => togglePermission(perm.key)}
+                                  disabled={readOnly}
+                                  data-permission-key={perm.key}
                                   className="rounded text-blue-600 focus:ring-blue-500"
                                 />
                                 <span className="text-gray-700" title={perm.description}>
@@ -649,6 +684,8 @@ export default function RoleManagementPage() {
                 <button
                   onClick={showCreateModal ? handleCreate : handleUpdate}
                   disabled={
+                    readOnly ||
+                    (showEditModal && !roleDetailsReady) ||
                     createRole.isPending ||
                     updateRole.isPending ||
                     (showEditModal && !hasPermissionChanges && selectedRole?.isSystemRole)

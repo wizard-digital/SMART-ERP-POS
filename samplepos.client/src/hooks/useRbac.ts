@@ -12,6 +12,7 @@ import type {
   RemoveUserRoleInput,
 } from '../types/rbac';
 import toast from 'react-hot-toast';
+import { notifyPermissionsChanged } from '../authorization/sessionPermissions';
 import { HandledApiError, getStructuredErrorMessage } from '../utils/errorHandler';
 
 function toastRbacError(error: unknown, fallback: string): void {
@@ -83,6 +84,7 @@ export function useUpdateRole() {
     onSuccess: (_, { roleId }) => {
       queryClient.invalidateQueries({ queryKey: rbacQueryKeys.roles });
       queryClient.invalidateQueries({ queryKey: rbacQueryKeys.role(roleId) });
+      notifyPermissionsChanged();
       toast.success('Role updated successfully');
     },
     onError: (error: unknown) => toastRbacError(error, 'Failed to update role'),
@@ -96,6 +98,7 @@ export function useDeleteRole() {
     mutationFn: (roleId: string) => rbacApi.deleteRole(roleId),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: rbacQueryKeys.roles });
+      notifyPermissionsChanged();
       toast.success('Role deleted successfully');
     },
     onError: (error: unknown) => toastRbacError(error, 'Failed to delete role'),
@@ -130,6 +133,7 @@ export function useAssignRole() {
     onSuccess: (_, { userId }) => {
       queryClient.invalidateQueries({ queryKey: rbacQueryKeys.userRoles(userId) });
       queryClient.invalidateQueries({ queryKey: rbacQueryKeys.userPermissions(userId) });
+      notifyPermissionsChanged();
       toast.success('Role assigned successfully');
     },
     onError: (error: unknown) => toastRbacError(error, 'Failed to assign role'),
@@ -144,6 +148,7 @@ export function useRemoveRole() {
     onSuccess: (_, { userId }) => {
       queryClient.invalidateQueries({ queryKey: rbacQueryKeys.userRoles(userId) });
       queryClient.invalidateQueries({ queryKey: rbacQueryKeys.userPermissions(userId) });
+      notifyPermissionsChanged();
       toast.success('Role removed successfully');
     },
     onError: (error: unknown) => toastRbacError(error, 'Failed to remove role'),

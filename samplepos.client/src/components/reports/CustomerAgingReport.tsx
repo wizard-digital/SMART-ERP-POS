@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import Decimal from 'decimal.js';
+import { Can } from '../../authorization/Can';
 import { formatCurrency } from '../../utils/currency';
 import { comprehensiveInvoiceService } from '../../services/comprehensive-accounting';
 import type { CustomerAgingReport as AgingReportType } from '../../types/comprehensive-accounting';
@@ -152,12 +153,14 @@ const CustomerAgingReport: React.FC<CustomerAgingReportProps> = ({ className = '
                         >
                             Refresh
                         </button>
+                        <Can permission="reports.export">
                         <button
                             onClick={exportToCsv}
                             className="px-3 py-2 text-sm bg-slate-800 text-white rounded hover:bg-slate-900"
                         >
                             Export CSV
                         </button>
+                        </Can>
                     </div>
                 </div>
             </div>

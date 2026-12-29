@@ -5,6 +5,7 @@
  * Source: cost_layers (subledger).  No GL, no pricing, no margins, no ABC.
  */
 
+import { Can } from '../../../authorization/Can';
 import { useEffect, useState } from 'react';
 import { Package, Download } from 'lucide-react';
 import { ReportBackLink } from '../../../components/reports/ReportBackLink';
@@ -70,6 +71,7 @@ export default function InventoryValuationReportPage() {
             onChange={setAsOfDate}
             placeholder="As of"
           />
+          <Can permission="reports.export">
           {data && (
             <button
               onClick={() => {
@@ -101,6 +103,7 @@ export default function InventoryValuationReportPage() {
               <Download className="w-4 h-4" /><span className="hidden sm:inline ml-1">Export PDF</span>
             </button>
           )}
+          </Can>
         </div>
 
         {loading && <p className="text-sm text-gray-500">Loading…</p>}

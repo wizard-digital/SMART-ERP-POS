@@ -1,3 +1,4 @@
+import { Can } from '../../../authorization/Can';
 import { useState, useEffect } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiResponse } from '../../../services/api';
@@ -197,7 +198,7 @@ export default function DataManagementTab() {
                     <FileArchive className="w-4 h-4" />
                     Backup
                 </button>
-                <button
+                <Can permission="admin.delete"><button
                     onClick={() => setActiveSection('reset')}
                     className={`px-4 py-2 rounded-lg flex items-center gap-2 ${activeSection === 'reset'
                         ? 'bg-red-100 text-red-700'
@@ -206,8 +207,8 @@ export default function DataManagementTab() {
                 >
                     <Trash2 className="w-4 h-4" />
                     Reset Data
-                </button>
-                <button
+                </button></Can>
+                <Can permission="admin.update"><button
                     onClick={() => setActiveSection('restore')}
                     className={`px-4 py-2 rounded-lg flex items-center gap-2 ${activeSection === 'restore'
                         ? 'bg-orange-100 text-orange-700'
@@ -216,7 +217,7 @@ export default function DataManagementTab() {
                 >
                     <Upload className="w-4 h-4" />
                     Restore
-                </button>
+                </button></Can>
             </div>
 
             {/* Section Content */}
@@ -529,7 +530,7 @@ function BackupSection({
     return (
         <div className="space-y-6">
             {/* Create Backup */}
-            <div className="bg-white rounded-lg border p-6">
+            <Can permission="admin.create"><div className="bg-white rounded-lg border p-6">
                 <h3 className="text-lg font-semibold text-gray-900 mb-4">Create New Backup</h3>
                 <div className="flex gap-4">
                     <input
@@ -560,7 +561,7 @@ function BackupSection({
                 <p className="mt-2 text-sm text-gray-500">
                     Backups include all database schema and data. They can be used to restore the system.
                 </p>
-            </div>
+            </div></Can>
 
             {/* Backup List */}
             <div className="bg-white rounded-lg border">
@@ -591,7 +592,7 @@ function BackupSection({
                                     </p>
                                 </div>
                                 <div className="flex gap-2">
-                                    {!backup.isVerified && (
+                                    <Can permission="admin.create">{!backup.isVerified && (
                                         <button
                                             onClick={() => handleVerify(backup.id)}
                                             className="p-2 text-blue-600 hover:bg-blue-50 rounded"
@@ -599,21 +600,21 @@ function BackupSection({
                                         >
                                             <Shield className="w-4 h-4" />
                                         </button>
-                                    )}
-                                    <button
+                                    )}</Can>
+                                    <Can permission="admin.create"><button
                                         onClick={() => handleDownload(backup.id, backup.fileName)}
                                         className="p-2 text-green-600 hover:bg-green-50 rounded"
                                         title="Download backup"
                                     >
                                         <Download className="w-4 h-4" />
-                                    </button>
-                                    <button
+                                    </button></Can>
+                                    <Can permission="admin.delete"><button
                                         onClick={() => handleDelete(backup.id)}
                                         className="p-2 text-red-600 hover:bg-red-50 rounded"
                                         title="Delete backup"
                                     >
                                         <Trash2 className="w-4 h-4" />
-                                    </button>
+                                    </button></Can>
                                 </div>
                             </div>
                         ))}

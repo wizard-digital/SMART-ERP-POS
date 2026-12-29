@@ -1,3 +1,4 @@
+import { Can } from '../../../authorization/Can';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ReportBackLink } from '../../../components/reports/ReportBackLink';
@@ -46,12 +47,12 @@ export default function StoreNetworkReportPage() {
             <p className="text-sm">
               Enable the warehouse network under Settings → System → Inventory, then return here.
             </p>
-            <Link
+            <Can permission="system.read"><Link
               to="/settings"
               className="inline-block mt-4 text-sm font-medium text-blue-600 hover:underline"
             >
               Open Settings
-            </Link>
+            </Link></Can>
           </div>
         )}
 

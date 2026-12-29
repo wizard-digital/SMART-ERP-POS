@@ -1,3 +1,4 @@
+import { Can } from '../../authorization/Can';
 import { Button } from "@/components/ui/button";
 import { DatePicker } from "@/components/ui/date-picker";
 import { useState } from "react";
@@ -295,9 +296,9 @@ export default function ManualGRModal({ open, onClose }: ManualGRModalProps) {
                 className="flex-1"
                 disabled={!supplierId}
               />
-              <Button type="button" variant="outline" onClick={() => setShowCreateProductModal(true)}>
+              <Can permission="inventory.create"><Button type="button" variant="outline" onClick={() => setShowCreateProductModal(true)}>
                 <Plus className="w-4 h-4 mr-2" /> New Product
-              </Button>
+              </Button></Can>
             </div>
             {!supplierId && (
               <p className="text-xs text-amber-700">

@@ -6,6 +6,7 @@
  * with SUM(cost_layers.remaining_quantity).  No pricing, no analytics.
  */
 
+import { Can } from '../../../authorization/Can';
 import { useEffect, useState } from 'react';
 import { Scale, CheckCircle2, AlertTriangle, Download } from 'lucide-react';
 import { ReportBackLink } from '../../../components/reports/ReportBackLink';
@@ -75,6 +76,7 @@ export default function InventoryReconciliationReportPage() {
             onChange={setAsOfDate}
             placeholder="As of"
           />
+          <Can permission="reports.export">
           {data && (
             <button
               onClick={() => {
@@ -105,6 +107,7 @@ export default function InventoryReconciliationReportPage() {
               <Download className="w-4 h-4" /><span className="hidden sm:inline ml-1">Export PDF</span>
             </button>
           )}
+          </Can>
         </div>
 
         {loading && <p className="text-sm text-gray-500">Loading…</p>}

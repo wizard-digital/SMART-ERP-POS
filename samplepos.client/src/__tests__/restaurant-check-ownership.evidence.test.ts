@@ -69,14 +69,14 @@ describe('restaurant check ownership (behavioral evidence)', () => {
         role: 'CASHIER',
         permissions: [],
       }),
-    ).toBe(true);
+    ).toBe(false);
     expect(
       canVoidKitchenSentRestaurantItems({
         userId: 'acc-legacy',
         role: 'ACCOUNTANT',
         permissions: [],
       }),
-    ).toBe(true);
+    ).toBe(false);
     expect(
       canVoidKitchenSentRestaurantItems({
         userId: 'staff-waiter',
@@ -95,30 +95,30 @@ describe('restaurant check ownership (behavioral evidence)', () => {
     expect(canMutateRestaurantCheck({ checkWaiterId: otherWaiterId, actor: manager })).toBe(true);
   });
 
-  it('EVIDENCE: Legacy CASHIER role edits peer checks without RBAC permission list', () => {
+  it('EVIDENCE: Legacy CASHIER role alone does not edit peer checks', () => {
     expect(
       canEditOtherWaitersChecks({
         userId: 'cash-legacy',
         role: 'CASHIER',
         permissions: [],
       }),
-    ).toBe(true);
+    ).toBe(false);
     expect(
       canMutateRestaurantCheck({
         checkWaiterId: otherWaiterId,
         actor: { userId: 'cash-legacy', role: 'CASHIER', permissions: [] },
       }),
-    ).toBe(true);
+    ).toBe(false);
   });
 
-  it('EVIDENCE: Super-Admin RBAC (admin.*) edits peers even if users.role is STAFF', () => {
+  it('EVIDENCE: admin.* keys do not grant editing peer checks', () => {
     expect(
       canEditOtherWaitersChecks({
         userId: 'misseeded-admin',
         role: 'STAFF',
         permissions: ['admin.read', 'admin.update', 'restaurant.order'],
       }),
-    ).toBe(true);
+    ).toBe(false);
     expect(
       canMutateRestaurantCheck({
         checkWaiterId: otherWaiterId,
@@ -128,7 +128,7 @@ describe('restaurant check ownership (behavioral evidence)', () => {
           permissions: ['admin.read'],
         },
       }),
-    ).toBe(true);
+    ).toBe(false);
   });
 
   it('EVIDENCE: Waiter owns own check and can claim unassigned', () => {

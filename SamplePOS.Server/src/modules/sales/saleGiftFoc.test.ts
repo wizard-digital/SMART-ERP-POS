@@ -158,7 +158,7 @@ describe('SAP FD / FOC gift sale SSOT', () => {
 
   it('only Administrator may issue a gift — not Manager or Cashier', () => {
     expect(canIssueGiftSale(['sales.gift', 'admin.update'])).toBe(true);
-    expect(canIssueGiftSale(['sales.gift'], 'ADMIN')).toBe(true);
+    expect(canIssueGiftSale(['sales.gift'], 'ADMIN')).toBe(false);
     expect(canIssueGiftSale(['sales.gift'])).toBe(false);
     expect(canIssueGiftSale(['sales.gift', 'sales.approve', 'sales.create'])).toBe(false);
     expect(canIssueGiftSale([], 'MANAGER')).toBe(false);

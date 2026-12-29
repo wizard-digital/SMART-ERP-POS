@@ -1,3 +1,5 @@
+import { useHasPermission } from '../authorization/useAuthorization';
+import { Can } from '../authorization/Can';
 import { useState, useRef, useEffect } from 'react';
 import { useTransactionGuard, ZINDEX } from '../hooks/useTransactionGuard';
 import type { GuardHandle } from '../hooks/useTransactionGuard';
@@ -106,6 +108,7 @@ const months = [
 ];
 
 export default function PeriodManagementPage() {
+    const canManagePeriods = useHasPermission('accounting.period_manage');
     const queryClient = useQueryClient();
     const currentYear = new Date().getFullYear();
     const [selectedYear, setSelectedYear] = useState(currentYear);
@@ -276,13 +279,13 @@ export default function PeriodManagementPage() {
                         <RefreshCw className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`} />
                         <span>Refresh</span>
                     </button>
-                    <button
+                    <Can permission="accounting.manage"><button
                         onClick={() => setShowSpecialForm(!showSpecialForm)}
                         className="mt-6 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 flex items-center space-x-2"
                     >
                         <Plus className="h-4 w-4" />
                         <span>Special Period</span>
-                    </button>
+                    </button></Can>
                 </div>
             </div>
 
@@ -366,7 +369,7 @@ export default function PeriodManagementPage() {
                                     </div>
 
                                     <div className="flex flex-wrap gap-2">
-                                        {period.status === 'OPEN' && (
+                                        {canManagePeriods && period.status === 'OPEN' && (
                                             <button
                                                 onClick={() => {
                                                     setShowCloseModal({ year: selectedYear, month });
@@ -378,7 +381,7 @@ export default function PeriodManagementPage() {
                                                 <span>Close</span>
                                             </button>
                                         )}
-                                        {period.status === 'CLOSED' && (
+                                        {canManagePeriods && period.status === 'CLOSED' && (
                                             <>
                                                 <button
                                                     onClick={() => {

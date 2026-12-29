@@ -2,6 +2,7 @@ import { Pool } from 'pg';
 import { getAllPermissions } from './permissions.js';
 import {
   isSystemAccountantPermission,
+  isSystemAuditorPermission,
   isSystemCashierPermission,
   isSystemManagerPermission,
   isSystemWaiterPermission,
@@ -258,7 +259,7 @@ export async function seedRbacTables(pool: Pool): Promise<void> {
     );
     const auditorRoleId = auditorResult.rows[0].id;
 
-    const auditorPermissions = permissions.filter(p => p.action === 'read');
+    const auditorPermissions = permissions.filter((p) => isSystemAuditorPermission(p));
     for (const permission of auditorPermissions) {
       await client.query(
         `INSERT INTO rbac_role_permissions (role_id, permission_key, granted_by)
@@ -304,7 +305,7 @@ export async function seedRbacTables(pool: Pool): Promise<void> {
           'inventory.transfer.approve',
           'inventory.transfer.dispatch',
         ].includes(p.key)) ||
-      ['purchasing.read', 'purchasing.post', 'suppliers.read', 'settings.read', 'reports.read'].includes(p.key)
+      ['purchasing.read', 'purchasing.post', 'suppliers.read', 'settings.read', 'reports.inventory_view', 'reports.purchasing_view'].includes(p.key)
     );
     for (const permission of warehousePerms) {
       await client.query(
@@ -334,7 +335,7 @@ export async function seedRbacTables(pool: Pool): Promise<void> {
       (p) =>
         !salesRepDeniedSalesKeys.has(p.key) &&
         (['sales', 'customers', 'crm', 'reports', 'quotations'].includes(p.module) ||
-          ['pos.read', 'pos.create', 'inventory.read', 'delivery.read', 'settings.read'].includes(
+          ['pos.read', 'pos.create', 'inventory.read', 'delivery.read', 'delivery.delete', 'settings.read'].includes(
             p.key,
           )),
     );
@@ -358,7 +359,7 @@ export async function seedRbacTables(pool: Pool): Promise<void> {
     const hrRoleId = hrResult.rows[0].id;
     const hrPerms = permissions.filter(p =>
       ['hr', 'reports'].includes(p.module) ||
-      ['settings.read', 'accounting.read'].includes(p.key)
+      ['settings.read', 'accounting.read', 'invoices.read', 'pricing.read'].includes(p.key)
     );
     for (const permission of hrPerms) {
       await client.query(

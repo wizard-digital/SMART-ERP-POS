@@ -2,6 +2,10 @@ import { useState, useEffect } from 'react';
 import { Plus, Search, Edit, Trash2, Key, RefreshCw, Shield } from 'lucide-react';
 import { api } from '../../../services/api';
 import { handleApiError } from '../../../utils/errorHandler';
+import { Can } from '../../../authorization/Can';
+import { useHasAnyPermission } from '../../../authorization/useAuthorization';
+import { ROLE_LIST_PERMISSIONS } from '@shared/authorization/accessGroups';
+import { notifyPermissionsChanged } from '../../../authorization/sessionPermissions';
 
 // Utility function to format dates without timezone conversion
 const formatDisplayDate = (dateString: string | null | undefined): string => {
@@ -22,6 +26,7 @@ interface User {
   role: 'ADMIN' | 'MANAGER' | 'CASHIER' | 'STAFF';
   rbacRoleId?: string;
   rbacRoleName?: string;
+  rbacRoleNames?: string[];
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
@@ -89,12 +94,16 @@ export default function UserManagementTab() {
   const [isRolesModalOpen, setIsRolesModalOpen] = useState(false);
   const [selectedUser, setSelectedUser] = useState<User | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const canListRoles = useHasAnyPermission([...ROLE_LIST_PERMISSIONS]);
 
   useEffect(() => {
     fetchUsers();
     fetchStats();
-    fetchRbacRoles();
   }, []);
+
+  useEffect(() => {
+    if (canListRoles) fetchRbacRoles();
+  }, [canListRoles]);
 
   const fetchUsers = async () => {
     try {
@@ -209,7 +218,11 @@ export default function UserManagementTab() {
       user.email?.toLowerCase().includes(searchQuery.toLowerCase()) ||
       user.fullName?.toLowerCase().includes(searchQuery.toLowerCase());
 
-    const matchesRole = roleFilter === 'ALL' || user.rbacRoleName === roleFilter || (!user.rbacRoleName && user.role === roleFilter);
+    const matchesRole =
+      roleFilter === 'ALL' ||
+      user.rbacRoleName === roleFilter ||
+      (user.rbacRoleNames ?? []).includes(roleFilter) ||
+      (!user.rbacRoleName && user.role === roleFilter);
     const matchesStatus =
       statusFilter === 'ALL' ||
       (statusFilter === 'ACTIVE' && user.isActive) ||
@@ -340,8 +353,11 @@ export default function UserManagementTab() {
                 aria-label="Filter by role"
               >
                 <option value="ALL">All Roles</option>
-                {rbacRoles.map((role) => (
-                  <option key={role.id} value={role.name}>{role.name}</option>
+                {(canListRoles
+                  ? rbacRoles.map((role) => role.name)
+                  : [...new Set(users.flatMap((u) => u.rbacRoleNames ?? []))].sort()
+                ).map((name) => (
+                  <option key={name} value={name}>{name}</option>
                 ))}
               </select>
 
@@ -370,6 +386,7 @@ export default function UserManagementTab() {
               </button>
 
               {/* Create User Button */}
+              <Can permission="system.users_create">
               <button
                 onClick={() => setIsCreateModalOpen(true)}
                 className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors flex items-center gap-2 whitespace-nowrap"
@@ -377,6 +394,7 @@ export default function UserManagementTab() {
                 <Plus size={18} />
                 Add User
               </button>
+              </Can>
             </div>
           </div>
         </div>
@@ -445,7 +463,9 @@ export default function UserManagementTab() {
                           user.rbacRoleName || user.role
                         )}`}
                       >
-                        {user.rbacRoleName || user.role}
+                        {user.rbacRoleNames?.length
+                          ? user.rbacRoleNames.join(', ')
+                          : user.rbacRoleName || 'No role assigned'}
                       </span>
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap">
@@ -461,46 +481,54 @@ export default function UserManagementTab() {
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
                       <div className="flex items-center justify-end gap-2">
-                        <button
-                          onClick={() => {
-                            setSelectedUser(user);
-                            setIsRolesModalOpen(true);
-                          }}
-                          className="text-purple-600 hover:text-purple-900 p-2 hover:bg-purple-50 rounded"
-                          title="Manage RBAC Roles"
-                        >
-                          <Shield size={16} />
-                        </button>
-                        <button
-                          onClick={() => {
-                            setSelectedUser(user);
-                            setIsEditModalOpen(true);
-                          }}
-                          className="text-blue-600 hover:text-blue-900 p-2 hover:bg-blue-50 rounded"
-                          title="Edit User"
-                        >
-                          <Edit size={16} />
-                        </button>
-                        <button
-                          onClick={() => {
-                            setSelectedUser(user);
-                            setIsPasswordModalOpen(true);
-                          }}
-                          className="text-yellow-600 hover:text-yellow-900 p-2 hover:bg-yellow-50 rounded"
-                          title="Change Password"
-                        >
-                          <Key size={16} />
-                        </button>
-                        <button
-                          onClick={() => {
-                            setSelectedUser(user);
-                            setIsDeleteDialogOpen(true);
-                          }}
-                          className="text-red-600 hover:text-red-900 p-2 hover:bg-red-50 rounded"
-                          title="Delete User"
-                        >
-                          <Trash2 size={16} />
-                        </button>
+                        <Can permission="system.users_update">
+                          <button
+                            onClick={() => {
+                              setSelectedUser(user);
+                              setIsRolesModalOpen(true);
+                            }}
+                            className="text-purple-600 hover:text-purple-900 p-2 hover:bg-purple-50 rounded"
+                            title="Manage RBAC Roles"
+                          >
+                            <Shield size={16} />
+                          </button>
+                        </Can>
+                        <Can permission="system.users_update">
+                          <button
+                            onClick={() => {
+                              setSelectedUser(user);
+                              setIsEditModalOpen(true);
+                            }}
+                            className="text-blue-600 hover:text-blue-900 p-2 hover:bg-blue-50 rounded"
+                            title="Edit User"
+                          >
+                            <Edit size={16} />
+                          </button>
+                        </Can>
+                        <Can permission="system.users_update">
+                          <button
+                            onClick={() => {
+                              setSelectedUser(user);
+                              setIsPasswordModalOpen(true);
+                            }}
+                            className="text-yellow-600 hover:text-yellow-900 p-2 hover:bg-yellow-50 rounded"
+                            title="Change Password"
+                          >
+                            <Key size={16} />
+                          </button>
+                        </Can>
+                        <Can permission="system.users_delete">
+                          <button
+                            onClick={() => {
+                              setSelectedUser(user);
+                              setIsDeleteDialogOpen(true);
+                            }}
+                            className="text-red-600 hover:text-red-900 p-2 hover:bg-red-50 rounded"
+                            title="Delete User"
+                          >
+                            <Trash2 size={16} />
+                          </button>
+                        </Can>
                       </div>
                     </td>
                   </tr>
@@ -557,6 +585,8 @@ export default function UserManagementTab() {
           onClose={() => {
             setIsRolesModalOpen(false);
             setSelectedUser(null);
+            void fetchUsers();
+            notifyPermissionsChanged();
           }}
         />
       )}
@@ -731,7 +761,8 @@ function EditUserModal({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    onUpdate(formData);
+    const { rbacRoleId, ...rest } = formData;
+    onUpdate(rbacRoleId && rbacRoleId !== user.rbacRoleId ? { ...rest, rbacRoleId } : rest);
   };
 
   return (
@@ -793,6 +824,11 @@ function EditUserModal({
                 </option>
               ))}
             </select>
+            {(user.rbacRoleNames?.length ?? 0) > 1 && (
+              <p className="mt-1 text-xs text-gray-500">
+                Assigned: {user.rbacRoleNames!.join(', ')}. Choosing a different role here replaces all of them.
+              </p>
+            )}
           </div>
 
           <div className="flex items-center">
@@ -970,7 +1006,7 @@ function DeleteUserDialog({
               <strong>Email:</strong> {user.email}
             </p>
             <p className="text-sm text-gray-600 mt-1">
-              <strong>Role:</strong> {user.role}
+              <strong>Role:</strong> {user.rbacRoleNames?.join(', ') || user.rbacRoleName || 'No role assigned'}
             </p>
             <p className="text-sm text-gray-600 mt-1">
               <strong>Current Status:</strong>{' '}

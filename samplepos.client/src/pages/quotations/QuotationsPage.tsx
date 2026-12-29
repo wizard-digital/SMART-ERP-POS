@@ -3,6 +3,7 @@
  * View and manage all quotations
  */
 
+import { Can } from '../../authorization/Can';
 import { useEffect, useState } from 'react';
 import Decimal from 'decimal.js';
 import { useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query';
@@ -22,7 +23,9 @@ export default function QuotationsPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { isAuthenticated } = useAuth();
-  const canReopenCancelled = useHasPermission('quotations.update');
+  const canDeleteQuote = useHasPermission('quotations.delete');
+  const canPurgeQuote = useHasPermission('admin.delete');
+  const canReopenCancelled = canDeleteQuote && canPurgeQuote;
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   // Default to showing active quotations (exclude CONVERTED and CANCELLED)
@@ -125,12 +128,12 @@ export default function QuotationsPage() {
             <h1 className="text-3xl font-bold text-gray-900">Quotations</h1>
             <p className="text-gray-600 mt-1">Manage customer quotations and convert to sales</p>
           </div>
-          <button
+          <Can permission="quotations.create"><button
             onClick={() => navigate('/quotations/new')}
             className="px-6 py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-semibold shadow-lg transition-all"
           >
             + New Quotation
-          </button>
+          </button></Can>
         </div>
 
         {/* Stats Cards */}
@@ -423,7 +426,7 @@ export default function QuotationsPage() {
                           View
                         </button>
                         {isQuoteConvertibleFrom(quote) && (
-                          <button
+                          <Can permission="pos.create"><button
                             onClick={(e) => {
                               e.stopPropagation();
                               // Store quote number and redirect to POS
@@ -434,7 +437,7 @@ export default function QuotationsPage() {
                             title="Load this quote in POS"
                           >
                             Open in POS
-                          </button>
+                          </button></Can>
                         )}
                         {normalizeStatus(quote.status) === 'CANCELLED' && canReopenCancelled && (
                           deleteConfirmId === quote.id ? (

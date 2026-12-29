@@ -6,6 +6,7 @@
  * Chrome inherits AdaptivePage / AdaptiveToolbar / AdaptiveFacetChips SSOT
  * (same contract as Goods Receipts / Movement History).
  */
+import { useHasPermission } from '../../authorization/useAuthorization';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useOutletContext } from 'react-router-dom';
 import { toast } from 'sonner';
@@ -118,6 +119,9 @@ export default function SupplierReturnsPage() {
 
   const { data, isLoading, isFetching, error, refetch } = useReturnGrns(listParams);
   const postRgrn = usePostReturnGrn();
+  const canPostReturn = useHasPermission('inventory.create');
+  const canRaiseCreditNote = useHasPermission('suppliers.create');
+  const canOpenCreditNotes = useHasPermission('accounting.read');
   const createCn = useCreateCreditNoteFromReturn();
 
   const { rows, pagination: listPagination } = useMemo(
@@ -304,7 +308,7 @@ export default function SupplierReturnsPage() {
                   const badge = actionBadge(row);
                   const canCreateCn = canCreateSupplierCreditNoteFromReturn(row);
                   const rowActions = [
-                    ...(row.status === 'DRAFT'
+                    ...(canPostReturn && row.status === 'DRAFT'
                       ? [
                           {
                             id: 'post',
@@ -321,7 +325,7 @@ export default function SupplierReturnsPage() {
                           },
                         ]
                       : []),
-                    ...(canCreateCn
+                    ...(canRaiseCreditNote && canCreateCn
                       ? [
                           {
                             id: 'scn',
@@ -350,7 +354,7 @@ export default function SupplierReturnsPage() {
                           },
                         ]
                       : []),
-                    ...(row.hasCreditNote
+                    ...(canOpenCreditNotes && row.hasCreditNote
                       ? [
                           {
                             id: 'open-cn',

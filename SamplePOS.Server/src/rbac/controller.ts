@@ -1,7 +1,7 @@
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { RbacService } from './service.js';
-import type { RbacAuditAction, EffectivePermission } from './types.js';
+import type { RbacAuditAction } from './types.js';
 import {
   CreateRoleSchema,
   UpdateRoleSchema,
@@ -11,8 +11,6 @@ import {
   UserIdParamSchema,
 } from './validation.js';
 import { UnauthorizedError, ValidationError } from '../middleware/errorHandler.js';
-import { getAllPermissions } from './permissions.js';
-import { legacyRoleGrantsPermission } from '@shared/authorization/legacyRoleFallback.js';
 
 const AuditLogsQuerySchema = z.object({
   actorUserId: z.string().uuid().optional(),
@@ -120,33 +118,7 @@ export class RbacController {
   async getMyPermissions(req: Request, res: Response): Promise<void> {
     const userId = requireAuth(req);
     const permissions = await this.service.getUserEffectivePermissions(userId);
-
-    // If user has RBAC roles assigned, return DB-based permissions
-    if (permissions.length > 0) {
-      res.json({ success: true, data: permissions });
-      return;
-    }
-
-    // Fallback: derive permissions from the user's legacy role column
-    // Uses shared legacyRoleFallback SSOT (same as AuthorizationService / middleware)
-    const legacyRole = req.user?.role;
-    if (!legacyRole) {
-      res.json({ success: true, data: [] });
-      return;
-    }
-
-    const allPerms = getAllPermissions();
-    const legacyPermissions: EffectivePermission[] = allPerms
-      .filter((p) => legacyRoleGrantsPermission(legacyRole, p.key))
-      .map((p) => ({
-        permissionKey: p.key,
-        roleId: '',
-        roleName: `Legacy:${legacyRole.toUpperCase()}`,
-        scopeType: null as EffectivePermission['scopeType'],
-        scopeId: null,
-      }));
-
-    res.json({ success: true, data: legacyPermissions });
+    res.json({ success: true, data: permissions });
   }
 
   async getMyRoles(req: Request, res: Response): Promise<void> {

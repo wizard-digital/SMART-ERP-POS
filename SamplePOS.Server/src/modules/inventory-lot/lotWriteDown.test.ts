@@ -33,12 +33,12 @@ function base(over: Partial<Parameters<typeof evaluateLotWriteDownGate>[0]> = {}
 
 describe('lot write-down eligibility SSOT', () => {
   it('clearance markdown is absolute ADMIN only — no manager/cashier bypass', () => {
-    expect(canPerformLotWriteDown('ADMIN')).toBe(true);
-    expect(canPerformLotWriteDown('admin')).toBe(true);
-    expect(canPerformLotWriteDown('SUPER_ADMIN')).toBe(true);
-    expect(canPerformLotWriteDown('MANAGER')).toBe(false);
-    expect(canPerformLotWriteDown('CASHIER')).toBe(false);
-    expect(canPerformLotWriteDown('STAFF')).toBe(false);
+    expect(canPerformLotWriteDown(['admin.update'])).toBe(true);
+    expect(canPerformLotWriteDown(new Set(['admin.update']))).toBe(true);
+    expect(canPerformLotWriteDown('ADMIN')).toBe(false);
+    expect(canPerformLotWriteDown(['inventory.adjust'])).toBe(false);
+    expect(canPerformLotWriteDown(['admin.read', 'pos.create'])).toBe(false);
+    expect(canPerformLotWriteDown([])).toBe(false);
     expect(canPerformLotWriteDown(null)).toBe(false);
   });
 

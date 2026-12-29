@@ -28,6 +28,18 @@ export const getAllUsers = asyncHandler(async (req: Request, res: Response) => {
 });
 
 /**
+ * GET /api/users/directory
+ * Minimal staff list for picking a person in other workflows.
+ */
+export const getUserDirectory = asyncHandler(async (req: Request, res: Response) => {
+  const pool = req.tenantPool || globalPool;
+  const { rows } = await pool.query(
+    `SELECT id, full_name AS "fullName", email, role, is_active AS "isActive" FROM users ORDER BY full_name, email`,
+  );
+  res.json({ success: true, data: rows });
+});
+
+/**
  * GET /api/users/:id
  */
 export const getUserById = asyncHandler(async (req: Request, res: Response) => {

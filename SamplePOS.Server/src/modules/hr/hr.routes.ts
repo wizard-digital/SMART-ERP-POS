@@ -46,7 +46,7 @@ router.get('/linkable-users', authenticate, requirePermission('hr.read'), hrCont
 router.post('/employees', authenticate, requirePermission('hr.create'), hrController.createEmployee);
 router.get('/employees/:id', authenticate, requirePermission('hr.read'), hrController.getEmployee);
 router.put('/employees/:id', authenticate, requirePermission('hr.update'), hrController.updateEmployee);
-router.post('/employees/:id/related-user', authenticate, requirePermission('hr.update'), hrController.createRelatedUser);
+router.post('/employees/:id/related-user', authenticate, requirePermission('hr.update'), requirePermission('system.users_create'), hrController.createRelatedUser);
 router.post('/employees/:id/end-employment', authenticate, requirePermission('hr.update'), hrController.endEmployment);
 router.get('/employees/:id/contracts', authenticate, requirePermission('hr.read'), hrController.listEmployeeContracts);
 router.post('/employees/:id/contracts', authenticate, requirePermission('hr.create'), hrController.createEmployeeContract);

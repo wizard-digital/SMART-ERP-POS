@@ -55,6 +55,7 @@ const renderMock = jest.fn(
 
 // Stub authenticate so we can flip auth on/off per test by mutating a flag.
 let authPasses = true;
+const fakeRbacPool = { query: async () => { throw new Error('no db'); }, connect: async () => { throw new Error('no db'); } };
 const authenticateStub = (req: Request, res: Response, next: NextFunction): void => {
   if (!authPasses) {
     res.status(401).json({ success: false, error: 'Unauthorized' });
@@ -65,6 +66,12 @@ const authenticateStub = (req: Request, res: Response, next: NextFunction): void
     id: 'user-1',
     role: 'ADMIN',
     email: 'tester@example.com',
+  };
+  req.tenantPool = fakeRbacPool as unknown as Request['tenantPool'];
+  req.authContext = {
+    userId: 'user-1',
+    permissions: new Set(['quotations.read', 'reports.financial_view']),
+    scopedPermissions: new Map(),
   };
   next();
 };

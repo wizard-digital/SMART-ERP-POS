@@ -19,7 +19,11 @@ import * as accountingRepository from '../../repositories/accountingRepository.j
 import { Money } from '../../utils/money.js';
 import { getSettings } from '../settings/invoiceSettingsService.js';
 import { asyncHandler } from '../../middleware/errorHandler.js';
-import { requirePermission } from '../../rbac/middleware.js';
+import { requireAnyPermission, requirePermission } from '../../rbac/middleware.js';
+import {
+  CHART_OF_ACCOUNTS_LOOKUP_PERMISSIONS,
+  CHART_OF_ACCOUNTS_READ_PERMISSIONS,
+} from '@shared/authorization/accessGroups.js';
 import { pool as globalPool } from '../../db/pool.js';
 import { getBusinessDate, formatDateBusiness } from '../../utils/dateRange.js';
 import {
@@ -106,7 +110,7 @@ router.use(authenticate);
  */
 router.get(
   '/chart-of-accounts',
-  requirePermission('accounting.read'),
+  requireAnyPermission([...CHART_OF_ACCOUNTS_LOOKUP_PERMISSIONS]),
   asyncHandler(async (req, res) => {
     const query = ChartOfAccountsQuerySchema.parse(req.query);
 
@@ -166,7 +170,7 @@ router.get(
  */
 router.get(
   '/chart-of-accounts/:id',
-  requirePermission('accounting.read'),
+  requireAnyPermission([...CHART_OF_ACCOUNTS_READ_PERMISSIONS]),
   asyncHandler(async (req, res) => {
     const { id } = AccountIdParamSchema.parse(req.params);
     const account = await accountingRepository.getAccountById(id, req.tenantPool || globalPool);
@@ -202,7 +206,7 @@ router.get(
 router.post(
   '/chart-of-accounts',
   authenticate,
-  requirePermission('accounting.create'),
+  requirePermission('accounting.chart_manage'),
   asyncHandler(async (req, res) => {
     const pool = req.tenantPool || globalPool;
     const {
@@ -288,7 +292,7 @@ const UpdateAccountSchema = z.object({
 
 router.put(
   '/chart-of-accounts/:id',
-  requirePermission('accounting.update'),
+  requirePermission('accounting.chart_manage'),
   asyncHandler(async (req, res) => {
     const pool = req.tenantPool || globalPool;
     const { id } = AccountIdParamSchema.parse(req.params);
@@ -339,7 +343,7 @@ router.put(
  */
 router.delete(
   '/chart-of-accounts/:id',
-  requirePermission('accounting.delete'),
+  requirePermission('accounting.chart_manage'),
   asyncHandler(async (req, res) => {
     const pool = req.tenantPool || globalPool;
     const { id } = AccountIdParamSchema.parse(req.params);

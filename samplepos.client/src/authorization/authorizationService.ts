@@ -1,6 +1,6 @@
 /**
  * Client-side authorization engine — mirrors server AuthorizationService (sync).
- * Uses permission set from AuthContext; legacy role fallback only when permissions are empty.
+ * Uses only the permission set from AuthContext. An empty set grants nothing.
  */
 
 import {
@@ -34,14 +34,7 @@ export class ClientAuthorizationService {
   }
 
   authorizeResult(input: AuthorizeInput): AuthorizationResult {
-    const useLegacyFallback = !this.state.hasRbacAssignments;
-    return authorizeFromContext(
-      this.subject,
-      input,
-      this.state.permissions,
-      this.policyEvaluators,
-      { useLegacyFallback }
-    );
+    return authorizeFromContext(this.subject, input, this.state.permissions, this.policyEvaluators);
   }
 
   authorize(input: AuthorizeInput): boolean {
@@ -58,10 +51,7 @@ export class ClientAuthorizationService {
 
   /** Direct evaluation without policy chain */
   evaluatePermission(permissionKey: string): AuthorizationResult {
-    const useLegacyFallback = !this.state.hasRbacAssignments;
-    return evaluatePermission(this.subject, permissionKey, this.state.permissions, {
-      useLegacyFallback,
-    });
+    return evaluatePermission(this.subject, permissionKey, this.state.permissions);
   }
 }
 

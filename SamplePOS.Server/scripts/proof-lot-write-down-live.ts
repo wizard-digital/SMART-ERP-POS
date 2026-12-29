@@ -175,7 +175,13 @@ async function main(): Promise<void> {
   const userRes = await pool.query<{ id: string; role: string | null }>(
     `SELECT id::text AS id, role::text AS role FROM users
      WHERE id::text <> '00000000-0000-0000-0000-000000000000'
-       AND UPPER(COALESCE(role::text, '')) IN ('ADMIN', 'SUPER_ADMIN')
+       AND EXISTS (
+         SELECT 1 FROM rbac_user_roles ur
+           JOIN rbac_roles r ON r.id = ur.role_id AND r.is_active
+           JOIN rbac_role_permissions rp ON rp.role_id = r.id
+          WHERE ur.user_id = users.id AND ur.is_active
+            AND (ur.expires_at IS NULL OR ur.expires_at > NOW())
+            AND rp.permission_key = 'admin.update')
      ORDER BY created_at NULLS LAST
      LIMIT 1`,
   );

@@ -81,6 +81,8 @@ describe('no retail POS flash when restaurant mode on', () => {
     expect(login).toContain('fetchRestaurantEnabled');
     expect(login).toContain('resolveHomeAfterAuth');
     expect(login).toContain('RestaurantModeBoot');
+    expect(login).toContain('useRestaurantModeForRouting(isAuthenticated)');
+    expect(login).toMatch(/queryFn: fetchRestaurantEnabled,\s*staleTime: 0,/);
 
     const quick = readRepo('samplepos.client/src/pages/pos/QuickLoginScreen.tsx');
     expect(quick).toContain('fetchRestaurantEnabled');

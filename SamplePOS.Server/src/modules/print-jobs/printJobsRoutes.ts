@@ -24,7 +24,7 @@ router.get(
     'restaurant.read',
     'restaurant.order',
     'restaurant.kitchen',
-    'pos.sale',
+    'pos.create',
     'sales.read',
   ]),
   asyncHandler(async (req: Request, res: Response) => {
@@ -41,7 +41,7 @@ router.get(
     'restaurant.read',
     'restaurant.order',
     'restaurant.kitchen',
-    'pos.sale',
+    'pos.create',
     'sales.read',
   ]),
   asyncHandler(async (req: Request, res: Response) => {
@@ -61,7 +61,7 @@ router.patch(
     'restaurant.read',
     'restaurant.order',
     'restaurant.kitchen',
-    'pos.sale',
+    'pos.create',
     'sales.read',
   ]),
   asyncHandler(async (req: Request, res: Response) => {
@@ -84,7 +84,7 @@ router.post(
     'restaurant.read',
     'restaurant.order',
     'restaurant.kitchen',
-    'pos.sale',
+    'pos.create',
     'sales.read',
   ]),
   asyncHandler(async (req: Request, res: Response) => {

@@ -4,6 +4,7 @@
  * Tabs: List | Create from Quotation | Detail View
  */
 
+import { Can } from '../../authorization/Can';
 import { useState, useMemo, useEffect, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
@@ -138,12 +139,12 @@ function DeliveryNotesList({
             </button>
           ))}
         </div>
-        <button
+        <Can permission="sales.create"><button
           onClick={() => onCreateNew()}
           className="px-6 py-3 bg-orange-600 hover:bg-orange-700 text-white rounded-lg font-semibold shadow-sm transition-colors"
         >
           + New Delivery Note
-        </button>
+        </button></Can>
       </div>
 
       {/* Loading / Error */}
@@ -941,7 +942,7 @@ function DeliveryNoteDetail({
           {/* DRAFT → Pick Confirm (step 1) */}
           {dn.status === 'DRAFT' && (
             <>
-              <button
+              <Can permission="sales.create"><button
                 onClick={() => {
                   if (confirm(`Confirm pick for ${dn.deliveryNoteNumber}? This locks the lines and validates stock.`)) {
                     pickMutation.mutate();
@@ -951,8 +952,8 @@ function DeliveryNoteDetail({
                 className="px-6 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-semibold disabled:opacity-50"
               >
                 {pickMutation.isPending ? 'Confirming...' : 'Confirm Pick'}
-              </button>
-              <button
+              </button></Can>
+              <Can permission="sales.create"><button
                 onClick={() => {
                   if (confirm(`Post Goods Issue for ${dn.deliveryNoteNumber}? This deducts stock and cannot be undone.`)) {
                     postMutation.mutate();
@@ -962,7 +963,8 @@ function DeliveryNoteDetail({
                 className="px-6 py-3 bg-green-600 text-white rounded-lg hover:bg-green-700 font-semibold disabled:opacity-50"
               >
                 {postMutation.isPending ? 'Posting...' : 'Post Goods Issue (PGI)'}
-              </button>
+              </button></Can>
+              <Can permission="delivery.delete">
               <button
                 onClick={() => {
                   if (confirm(`Delete draft ${dn.deliveryNoteNumber}?`)) {
@@ -974,12 +976,13 @@ function DeliveryNoteDetail({
               >
                 Delete Draft
               </button>
+              </Can>
             </>
           )}
 
           {/* PICKED → Post Goods Issue (step 2) */}
           {dn.status === 'PICKED' && (
-            <button
+            <Can permission="sales.create"><button
               onClick={() => {
                 if (confirm(`Post Goods Issue for ${dn.deliveryNoteNumber}? This deducts stock and cannot be undone.`)) {
                   postMutation.mutate();
@@ -989,12 +992,12 @@ function DeliveryNoteDetail({
               className="px-6 py-3 bg-green-600 text-white rounded-lg hover:bg-green-700 font-semibold disabled:opacity-50"
             >
               {postMutation.isPending ? 'Posting...' : 'Post Goods Issue (PGI)'}
-            </button>
+            </button></Can>
           )}
 
           {/* POSTED → Create Invoice (billing step) */}
           {dn.status === 'POSTED' && !dn.invoiceId && (
-            <button
+            <Can permission="sales.create"><button
               onClick={() => {
                 if (confirm(`Create invoice from ${dn.deliveryNoteNumber}?`)) {
                   invoiceMutation.mutate();
@@ -1004,7 +1007,7 @@ function DeliveryNoteDetail({
               className="px-6 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-semibold disabled:opacity-50"
             >
               {invoiceMutation.isPending ? 'Creating Invoice...' : 'Create Invoice (Billing)'}
-            </button>
+            </button></Can>
           )}
           {dn.status === 'POSTED' && dn.invoiceId && (
             <span className="px-4 py-3 bg-green-50 text-green-800 rounded-lg font-semibold border border-green-200">

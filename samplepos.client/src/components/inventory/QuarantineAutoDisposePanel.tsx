@@ -1,3 +1,6 @@
+import { Can } from '../../authorization/Can';
+import { useHasPermission } from '../../authorization/useAuthorization';
+
 interface QuarantineAutoDisposePanelProps {
   enabled: boolean;
   minAgeDays: number;
@@ -28,13 +31,14 @@ export function QuarantineAutoDisposePanel({
   previewQuantity = 0,
   previewValue = 0,
 }: QuarantineAutoDisposePanelProps) {
+  const canEditSettings = useHasPermission('admin.update');
   return (
     <div className="space-y-3" data-quarantine-auto-dispose-panel="true">
       <label className="flex items-center gap-2 text-sm">
         <input
           type="checkbox"
           checked={enabled}
-          disabled={isSaving}
+          disabled={isSaving || !canEditSettings}
           onChange={(e) => onChange({ quarantineAutoDisposeEnabled: e.target.checked })}
           className="h-4 w-4 text-blue-600 border-gray-300 rounded"
           data-quarantine-auto-dispose-enabled="true"
@@ -52,7 +56,7 @@ export function QuarantineAutoDisposePanel({
           min={0}
           max={3650}
           value={minAgeDays}
-          disabled={isSaving}
+          disabled={isSaving || !canEditSettings}
           onChange={(e) => {
             const n = Number(e.target.value);
             if (!Number.isFinite(n)) return;
@@ -83,7 +87,7 @@ export function QuarantineAutoDisposePanel({
         >
           Preview
         </button>
-        <button
+        <Can permission="inventory.adjust"><button
           type="button"
           onClick={onRun}
           disabled={isRunning}
@@ -91,7 +95,7 @@ export function QuarantineAutoDisposePanel({
           data-quarantine-auto-dispose-run="true"
         >
           {isRunning ? 'Disposing…' : 'Dispose aged now'}
-        </button>
+        </button></Can>
       </div>
     </div>
   );

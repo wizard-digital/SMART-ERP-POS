@@ -1,3 +1,4 @@
+import { Can } from '../../authorization/Can';
 import { useState, useEffect, Fragment, useRef, useMemo } from 'react';
 import Decimal from 'decimal.js';
 import { useModalAccessibility } from '../../hooks/useFocusTrap';
@@ -208,6 +209,11 @@ export default function CustomerDetailModal({
     const [adjustInvoiceOpen, setAdjustInvoiceOpen] = useState(false);
     const [adjustInvoice, setAdjustInvoice] = useState<{ id: string; invoiceNumber: string } | null>(null);
     const canAdjustInvoices = useHasAnyPermission(['customers.adjust']);
+    const canUpdateCustomer = useHasAnyPermission(['customers.update']);
+    const canRecordPayment = useHasAnyPermission(['sales.create']);
+    useEffect(() => {
+        if (tab === 'edit' && !canUpdateCustomer) setTab('overview');
+    }, [tab, canUpdateCustomer]);
 
     // Statement state
     const [stmtStart, setStmtStart] = useState<string>('');
@@ -556,7 +562,7 @@ export default function CustomerDetailModal({
                     {/* Tabs — sticky above scrollable body so statement never covers them */}
                     <div className="shrink-0 sticky top-0 z-20 border-b border-gray-200 px-4 sm:px-6 bg-white overflow-x-auto">
                         <nav className="-mb-px flex space-x-3 sm:space-x-6 min-w-max" role="tablist" aria-label="Customer sections">
-                            {(['overview', 'invoices', 'transactions', 'deposits', 'quotations', 'edit'] as Tab[]).map((t) => (
+                            {(['overview', 'invoices', 'transactions', 'deposits', 'quotations', 'edit'] as Tab[]).filter((t) => t !== 'edit' || canUpdateCustomer).map((t) => (
                                 <button
                                     key={t}
                                     type="button"
@@ -795,13 +801,13 @@ export default function CustomerDetailModal({
 
                                         {/* Quick Actions */}
                                         <div className="flex flex-wrap gap-3">
-                                            <button
+                                            <Can permission="customers.update"><button
                                                 onClick={() => setTab('edit')}
                                                 className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
                                             >
                                                 ✏️ Edit Customer
-                                            </button>
-                                            <button
+                                            </button></Can>
+                                            <Can permission="customers.update"><button
                                                 onClick={handleToggleActive}
                                                 className={`px-4 py-2 rounded-lg ${(customer as CustomerData).isActive
                                                     ? 'bg-yellow-100 text-yellow-800 hover:bg-yellow-200'
@@ -809,13 +815,13 @@ export default function CustomerDetailModal({
                                                     }`}
                                             >
                                                 {(customer as CustomerData).isActive ? '⏸️ Deactivate' : '▶️ Activate'}
-                                            </button>
-                                            <button
+                                            </button></Can>
+                                            <Can permission="customers.delete"><button
                                                 onClick={() => setDeleteConfirmOpen(true)}
                                                 className="px-4 py-2 bg-red-100 text-red-800 rounded-lg hover:bg-red-200"
                                             >
                                                 🗑️ Delete
-                                            </button>
+                                            </button></Can>
                                         </div>
                                     </div>
                                 )}
@@ -921,7 +927,7 @@ export default function CustomerDetailModal({
                                                                         )}
                                                                     </div>
                                                                 )}
-                                                                {status !== 'PAID' && outstanding > 0 && (
+                                                                {canRecordPayment && status !== 'PAID' && outstanding > 0 && (
                                                                     <button
                                                                         onClick={() => openReceivePayment({ ...inv, outstanding })}
                                                                         className="w-full py-1.5 text-xs bg-green-600 text-white rounded-lg hover:bg-green-700"
@@ -1001,7 +1007,7 @@ export default function CustomerDetailModal({
                                                                                             Adjust
                                                                                         </button>
                                                                                     )}
-                                                                                    {status !== 'PAID' && outstanding > 0 && (
+                                                                                    {canRecordPayment && status !== 'PAID' && outstanding > 0 && (
                                                                                         <button
                                                                                             onClick={(e) => {
                                                                                                 e.stopPropagation();
@@ -1341,6 +1347,7 @@ export default function CustomerDetailModal({
                                                 >
                                                     Reset
                                                 </button>
+                                                <Can anyOf={['customers.export', 'accounting.export']}>
                                                 <div className="flex gap-2 sm:ml-auto">
                                                     <button
                                                         onClick={() => {
@@ -1369,6 +1376,7 @@ export default function CustomerDetailModal({
                                                         Export PDF
                                                     </button>
                                                 </div>
+                                                </Can>
                                             </div>
                                         </div>
 
@@ -1556,7 +1564,7 @@ export default function CustomerDetailModal({
                                 )}
 
                                 {/* Edit Tab */}
-                                {tab === 'edit' && (
+                                {tab === 'edit' && canUpdateCustomer && (
                                     <form onSubmit={onEditSubmit} className="space-y-4 max-w-xl">
                                         <div>
                                             <label htmlFor="customerName" className="block text-sm font-medium text-gray-700 mb-1">Name *</label>

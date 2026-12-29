@@ -53,18 +53,19 @@ describe('shared authorization — permissionEvaluation', () => {
     expect(result.reason).toBe('PERMISSION_DENIED');
   });
 
-  it('ADMIN legacy role always allows even without useLegacyFallback', () => {
+  it('ADMIN legacy role grants nothing on its own', () => {
     const admin = { id: 'admin-1', legacyRole: 'ADMIN' };
     const partial = new Set(['settings.read']);
-    expect(evaluatePermission(admin, 'sales.void', partial).allowed).toBe(true);
-    expect(evaluatePermission(admin, 'accounting.post', new Set()).allowed).toBe(true);
+    expect(evaluatePermission(admin, 'settings.read', partial).allowed).toBe(true);
+    expect(evaluatePermission(admin, 'sales.void', partial).allowed).toBe(false);
+    expect(evaluatePermission(admin, 'accounting.post', new Set()).allowed).toBe(false);
   });
 
-  it('uses legacy fallback only when explicitly enabled', () => {
+  it('ignores the legacy fallback option', () => {
     const perms = new Set<string>();
     expect(
       evaluatePermission(subject, 'orders.read', perms, { useLegacyFallback: true }).allowed
-    ).toBe(true);
+    ).toBe(false);
     expect(
       evaluatePermission(subject, 'inventory.adjust', perms, { useLegacyFallback: true }).allowed
     ).toBe(false);

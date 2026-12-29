@@ -7,6 +7,8 @@ import { api } from '../utils/api';
 import type { CreateSupplierInput, UpdateSupplierInput } from '../types/inputs';
 import type { ServerListParams } from '../lib/serverListParams';
 import { toServerListQuery } from '../lib/serverListParams';
+import { useQueryPermitted } from '../authorization/sessionPermissions';
+import { SUPPLIER_LOOKUP_PERMISSIONS } from '@shared/authorization/accessGroups';
 
 /**
  * Query key factory for suppliers
@@ -25,7 +27,9 @@ export const supplierKeys = {
  * Fetch all suppliers with optional filters
  */
 export function useSuppliers(params?: ServerListParams) {
+  const permitted = useQueryPermitted(SUPPLIER_LOOKUP_PERMISSIONS);
   return useQuery({
+    enabled: permitted,
     queryKey: supplierKeys.list((params || {}) as Record<string, unknown>),
     queryFn: async () => {
       const response = await api.suppliers.list(toServerListQuery(params ?? {}));

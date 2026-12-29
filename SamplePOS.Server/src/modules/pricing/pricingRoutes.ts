@@ -6,7 +6,14 @@
 
 import { Router } from 'express';
 import { authenticate } from '../../middleware/auth.js';
-import { requirePermission } from '../../rbac/middleware.js';
+import { requirePermission, requireAnyPermission } from '../../rbac/middleware.js';
+import {
+  CATEGORY_CREATE_PERMISSIONS,
+  CATEGORY_LOOKUP_PERMISSIONS,
+  PRICE_CALCULATION_PERMISSIONS,
+  PRICE_GROUP_LOOKUP_PERMISSIONS,
+  PRICING_READ_PERMISSIONS,
+} from '@shared/authorization/accessGroups.js';
 import {
     getPrice,
     getBulkPrices,
@@ -27,33 +34,40 @@ import {
     deletePriceGroup,
 } from './pricingController.js';
 
+const requirePricingRead = requireAnyPermission([...PRICING_READ_PERMISSIONS]);
+const requirePricingManage = requirePermission('pricing.manage');
+const requirePriceCalculation = requireAnyPermission([...PRICE_CALCULATION_PERMISSIONS]);
+const requirePriceGroupLookup = requireAnyPermission([...PRICE_GROUP_LOOKUP_PERMISSIONS]);
+const requireCategoryLookup = requireAnyPermission([...CATEGORY_LOOKUP_PERMISSIONS]);
+const requireCategoryCreate = requireAnyPermission([...CATEGORY_CREATE_PERMISSIONS]);
+
 const router = Router();
 
 // ── Price Calculation ──
-router.get('/price', authenticate, requirePermission('settings.read'), getPrice);
-router.post('/price/bulk', authenticate, requirePermission('settings.read'), getBulkPrices);
+router.get('/price', authenticate, requirePriceCalculation, getPrice);
+router.post('/price/bulk', authenticate, requirePriceCalculation, getBulkPrices);
 
 // ── Customer Groups (read-only for dropdowns) ──
-router.get('/customer-groups', authenticate, requirePermission('settings.read'), listCustomerGroups);
+router.get('/customer-groups', authenticate, requirePricingRead, listCustomerGroups);
 
 // ── Product Categories ──
-router.get('/categories', authenticate, requirePermission('settings.read'), listCategories);
-router.get('/categories/:id', authenticate, requirePermission('settings.read'), getCategoryById);
-router.post('/categories', authenticate, requirePermission('settings.update'), createCategory);
-router.put('/categories/:id', authenticate, requirePermission('settings.update'), updateCategory);
-router.post('/categories/:id/merge', authenticate, requirePermission('settings.update'), mergeCategory);
+router.get('/categories', authenticate, requireCategoryLookup, listCategories);
+router.get('/categories/:id', authenticate, requireCategoryLookup, getCategoryById);
+router.post('/categories', authenticate, requireCategoryCreate, createCategory);
+router.put('/categories/:id', authenticate, requirePricingManage, updateCategory);
+router.post('/categories/:id/merge', authenticate, requirePricingManage, mergeCategory);
 
 // ── Price Rules ──
-router.get('/rules', authenticate, requirePermission('settings.read'), listPriceRules);
-router.get('/rules/:id', authenticate, requirePermission('settings.read'), getPriceRuleById);
-router.post('/rules', authenticate, requirePermission('settings.update'), createPriceRule);
-router.put('/rules/:id', authenticate, requirePermission('settings.update'), updatePriceRule);
-router.delete('/rules/:id', authenticate, requirePermission('settings.update'), deletePriceRule);
+router.get('/rules', authenticate, requirePricingRead, listPriceRules);
+router.get('/rules/:id', authenticate, requirePricingRead, getPriceRuleById);
+router.post('/rules', authenticate, requirePricingManage, createPriceRule);
+router.put('/rules/:id', authenticate, requirePricingManage, updatePriceRule);
+router.delete('/rules/:id', authenticate, requirePricingManage, deletePriceRule);
 
 // ── Price Groups ──
-router.get('/price-groups', authenticate, requirePermission('settings.read'), listPriceGroups);
-router.post('/price-groups', authenticate, requirePermission('settings.update'), createPriceGroup);
-router.put('/price-groups/:id', authenticate, requirePermission('settings.update'), updatePriceGroup);
-router.delete('/price-groups/:id', authenticate, requirePermission('settings.update'), deletePriceGroup);
+router.get('/price-groups', authenticate, requirePriceGroupLookup, listPriceGroups);
+router.post('/price-groups', authenticate, requirePricingManage, createPriceGroup);
+router.put('/price-groups/:id', authenticate, requirePricingManage, updatePriceGroup);
+router.delete('/price-groups/:id', authenticate, requirePricingManage, deletePriceGroup);
 
 export const pricingEngineRoutes = router;

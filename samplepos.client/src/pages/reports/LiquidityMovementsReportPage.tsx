@@ -3,6 +3,7 @@
  * Operator-facing UX: compact filters, column chooser, period summary.
  */
 
+import { Can } from '../../authorization/Can';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import Layout from '../../components/Layout';
@@ -314,12 +315,13 @@ export default function LiquidityMovementsReportPage() {
               where money moved.
             </p>
             <div className="mt-2 flex flex-wrap gap-3 text-sm">
-              <Link to="/accounting/banking" className="text-indigo-600 hover:text-indigo-800">
+              <Can permission="banking.read"><Link to="/accounting/banking" className="text-indigo-600 hover:text-indigo-800">
                 Banking &amp; Liquidity
-              </Link>
+              </Link></Can>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <Can permission="reports.export">
             <Button
               variant="outline"
               size="sm"
@@ -347,6 +349,7 @@ export default function LiquidityMovementsReportPage() {
               )}
               <span className="ml-2">Export PDF</span>
             </Button>
+            </Can>
             <Button variant="outline" size="sm" onClick={() => void run()} disabled={loading}>
               {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
               <span className="ml-2">Refresh</span>

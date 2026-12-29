@@ -4,6 +4,7 @@
  * Displays bank transactions with filtering, manual entry, and transfers.
  */
 
+import { Can } from '../../authorization/Can';
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { useTransactionGuard, ZINDEX } from '../../hooks/useTransactionGuard';
 import type { GuardHandle } from '../../hooks/useTransactionGuard';
@@ -402,14 +403,14 @@ export const BankTransactionsTab: React.FC = () => {
                     </CardDescription>
                 </div>
                 <div className="flex items-center gap-2">
-                    <Button variant="outline" onClick={handleOpenTransferModal}>
+                    <Can permission="banking.create"><Button variant="outline" onClick={handleOpenTransferModal}>
                         <ArrowLeftRight className="h-4 w-4 mr-2" />
                         Transfer
-                    </Button>
-                    <Button onClick={handleOpenTransactionModal}>
+                    </Button></Can>
+                    <Can permission="banking.create"><Button onClick={handleOpenTransactionModal}>
                         <Plus className="h-4 w-4 mr-2" />
                         Add Transaction
-                    </Button>
+                    </Button></Can>
                 </div>
             </CardHeader>
             <CardContent className="space-y-4">
@@ -511,14 +512,14 @@ export const BankTransactionsTab: React.FC = () => {
                                     </TableCell>
                                     <TableCell className="text-right">
                                         {!txn.isReconciled && (
-                                            <Button
+                                            <Can permission="banking.delete"><Button
                                                 variant="ghost"
                                                 size="sm"
                                                 onClick={() => handleOpenReverseModal(txn)}
                                                 title="Reverse transaction"
                                             >
                                                 <RotateCcw className="h-4 w-4" />
-                                            </Button>
+                                            </Button></Can>
                                         )}
                                     </TableCell>
                                 </TableRow>

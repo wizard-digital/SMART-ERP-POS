@@ -1,6 +1,6 @@
 # Authorization Phases — Proof Run
 
-**Generated:** 2026-07-30T08:53:36.363Z
+**Generated:** 2026-12-29T18:54:19.738Z
 
 ## Summary
 
@@ -9,7 +9,7 @@
 | Static checks passed | 25 / 31 |
 | Test suites executed | 6 |
 | Test suites passed | 6 |
-| Individual tests passed | 97 |
+| Individual tests passed | 110 |
 | Overall | **PASS** |
 
 ## Phase map
@@ -28,7 +28,7 @@
 - **PASS** Phase 0 — server AuthorizationService exists
 - **PASS** Phase 0 — client AuthorizationService exists
 - **PASS** Phase 0 — authenticate wires loadAuthorizationContext
-- **PASS** Phase 0 — RBAC middleware uses shared legacy fallback
+- **PASS** Phase 0 — RBAC middleware grants only ticked permissions
 - **PASS** Phase 1 — salesRepository.isManager removed
 - **PASS** Phase 1 — salesService uses assertUserPermission
 - **PASS** Phase 1 — discountService uses discountPolicy
@@ -48,7 +48,7 @@
 - **PASS** Phase 3 — sessionService loads RBAC permissions
 - **PASS** Phase 3 — deprecated authStore.ts deleted
 - **PASS** Phase 3 — no ADMIN/MANAGER/CASHIER business checks in migrated client pages
-- **PASS** Phase 0 tests — authorizationService + shared policies — 27 tests passed
+- **PASS** Phase 0 tests — authorizationService + shared policies — 40 tests passed
 - **PASS** Phase 2 tests — salesRoutes.rbacPolicy — 12 tests passed
 - **PASS** Phase 2 tests — salesRoutes.security — 48 tests passed
 - **PASS** Phase 2 tests — glReconciliationService.auth — 1 tests passed
@@ -57,7 +57,7 @@
 
 ## Test runs
 
-- **PASS** `Phase 0 tests — authorizationService + shared policies` — pattern: `authorization discountPolicy documentPolicy serviceAuth` (27 tests)
+- **PASS** `Phase 0 tests — authorizationService + shared policies` — pattern: `authorization discountPolicy documentPolicy serviceAuth` (40 tests)
 - **PASS** `Phase 2 tests — salesRoutes.rbacPolicy` — pattern: `salesRoutes.rbacPolicy` (12 tests)
 - **PASS** `Phase 2 tests — salesRoutes.security` — pattern: `salesRoutes.security` (48 tests)
 - **PASS** `Phase 2 tests — glReconciliationService.auth` — pattern: `glReconciliationService.auth` (1 tests)

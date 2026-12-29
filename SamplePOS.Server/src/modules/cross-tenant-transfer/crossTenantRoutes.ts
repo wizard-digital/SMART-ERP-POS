@@ -48,11 +48,11 @@ router.use(authenticate);
 const P = {
   PARTNERS_MANAGE: 'system.trading_partners',
   PARTNERS_READ: ['system.trading_partners', 'settings.read', ...WAREHOUSE_TRANSFER_DISPATCH_PERMISSIONS, 'inventory.transfer.import'],
-  // Same gate as the in-house Stock Transfer dispatch: inventory.transfer.dispatch or legacy inventory.approve.
+  // Same gate as the in-house Stock Transfer dispatch: inventory.transfer.dispatch.
   DISPATCH: [...WAREHOUSE_TRANSFER_DISPATCH_PERMISSIONS],
   DISPATCH_READ: ['inventory.read', ...WAREHOUSE_TRANSFER_DISPATCH_PERMISSIONS],
   IMPORT: 'inventory.transfer.import',
-  IMPORT_READ: ['inventory.read', 'purchasing.read', 'inventory.transfer.import', 'inventory.transfer.receive'],
+  IMPORT_READ: ['inventory.read', 'purchasing.read', 'inventory.transfer.import', 'inventory.transfer.receive', 'inventory.transfer.resolve_products', 'inventory.transfer.approve'],
   RESOLVE: 'inventory.transfer.resolve_products',
   VERIFY: ['inventory.transfer.receive', 'purchasing.update'],
   APPROVE: 'inventory.transfer.approve',

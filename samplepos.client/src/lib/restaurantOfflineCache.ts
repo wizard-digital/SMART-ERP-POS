@@ -284,35 +284,13 @@ export async function refreshRestaurantOfflineCache(api: {
   // Sales Department master + policy for offline finalize stamps.
   try {
     const { apiClient } = await import('../utils/api');
-    const { warmSalesDepartmentOfflineCache } = await import('./salesDepartmentOfflineCache');
-    await warmSalesDepartmentOfflineCache({
-      listDepartments: async () => {
-        const res = await apiClient.get('sales-departments', {
-          params: { activeOnly: false },
-          silentErrorToast: true,
-        } as never);
-        return (res.data?.data ?? []) as Array<{
-          id: string;
-          code: string;
-          name: string;
-          isActive: boolean;
-          archivedAt?: string | null;
-        }>;
-      },
-      getPolicy: async () => {
-        const res = await apiClient.get('sales-departments/policy', {
-          silentErrorToast: true,
-        } as never);
-        return (res.data?.data ?? {
-          stationMappingEnabled: false,
-          mandatoryAttribution: false,
-          fallbackDepartmentId: null,
-        }) as {
-          stationMappingEnabled: boolean;
-          mandatoryAttribution: boolean;
-          fallbackDepartmentId: string | null;
-        };
-      },
+    const { warmSalesDepartmentSnapshot } = await import('./salesDepartmentOfflineCache');
+    await warmSalesDepartmentSnapshot(async () => {
+      const res = await apiClient.get('sales-departments/offline-snapshot', {
+        silentErrorToast: true,
+        silentForbidden: true,
+      });
+      return res.data?.data;
     });
   } catch {
     // Non-fatal — offline stamp falls back to UNRESOLVED_OFFLINE.

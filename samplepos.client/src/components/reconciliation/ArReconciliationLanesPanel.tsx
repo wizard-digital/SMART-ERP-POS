@@ -1,3 +1,5 @@
+import { Can } from '../../authorization/Can';
+import { GL_REPAIR_PERMISSIONS } from '@shared/authorization/accessGroups';
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Database, History, FileWarning, RefreshCw, ShieldCheck } from 'lucide-react';
@@ -116,7 +118,7 @@ export function ArReconciliationLanesPanel({ asOfDate, onPeriodCloseStatus }: Pr
                     onToggleExpand={() => toggleLane('cache')}
                     entityColumnLabel="Customer"
                     action={
-                        <button
+                        <Can allOf={[...GL_REPAIR_PERMISSIONS]}><button
                             type="button"
                             onClick={() => refreshCacheMutation.mutate()}
                             disabled={refreshCacheMutation.isPending}
@@ -126,7 +128,7 @@ export function ArReconciliationLanesPanel({ asOfDate, onPeriodCloseStatus }: Pr
                                 className={`h-3.5 w-3.5 ${refreshCacheMutation.isPending ? 'animate-spin' : ''}`}
                             />
                             Refresh Cache
-                        </button>
+                        </button></Can>
                     }
                 />
             )}
@@ -149,12 +151,12 @@ export function ArReconciliationLanesPanel({ asOfDate, onPeriodCloseStatus }: Pr
                     onToggleExpand={() => toggleLane('writeoff')}
                     entityColumnLabel="Customer"
                     action={
-                        <a
+                        <Can permission="accounting.read"><a
                             href="/accounting/bad-debt"
                             className="px-3 py-1.5 text-sm bg-gray-100 hover:bg-gray-200 rounded font-medium"
                         >
                             Open write-off workqueue
-                        </a>
+                        </a></Can>
                     }
                 />
             )}

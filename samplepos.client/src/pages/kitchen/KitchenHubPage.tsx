@@ -4,11 +4,12 @@
  */
 
 import { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { PermittedLink as Link } from '../../authorization/PermittedLink';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Layout from '../../components/Layout';
 import { api } from '../../utils/api';
 import { useCanAccess } from '../../authorization/useAuthorization';
+import { KITCHEN_PRODUCTION_PERMISSIONS } from '@shared/authorization/accessGroups';
 import { toast } from 'react-hot-toast';
 import { toastApiError } from '../../utils/errorHandler';
 import { useMultistoreEnabled } from '../../hooks/useMultistore';
@@ -69,7 +70,7 @@ function money(n: number): string {
 
 export default function KitchenHubPage() {
   const queryClient = useQueryClient();
-  const canRead = useCanAccess(undefined, ['kitchen.production.read']);
+  const canRead = useCanAccess(undefined, [...KITCHEN_PRODUCTION_PERMISSIONS]);
   const canPost = useCanAccess(undefined, ['kitchen.production.post']);
   const { isMultistoreEnabled } = useMultistoreEnabled();
   const { data: requisitionEngineEnabled = false } = useRequisitionEngineEnabled();
@@ -134,9 +135,9 @@ export default function KitchenHubPage() {
   });
 
   const allProductsQuery = useQuery({
-    queryKey: ['products', 'kitchen-hub-covers'],
+    queryKey: ['kitchen-production', 'product-options'],
     queryFn: async () => {
-      const res = await api.products.list({ limit: 500 });
+      const res = await api.kitchenProduction.listProductOptions();
       const raw = res.data.data as unknown;
       return Array.isArray(raw) ? (raw as ProductOpt[]) : [];
     },

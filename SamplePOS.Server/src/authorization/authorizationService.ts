@@ -6,7 +6,6 @@ import {
   DEFAULT_POLICY_EVALUATORS,
   type PolicyEvaluator,
 } from '@shared/authorization/permissionEvaluation.js';
-import { legacyRoleGrantsPermission } from '@shared/authorization/legacyRoleFallback.js';
 import type {
   AuthorizationResult,
   AuthorizationSubject,
@@ -77,7 +76,7 @@ export class AuthorizationService {
   }
 
   /**
-   * Check a single permission. Legacy role fallback applies only when user has no RBAC assignments.
+   * Check a single permission against the keys ticked on the user's assigned roles.
    */
   async hasPermission(
     subject: AuthorizationSubject,
@@ -104,11 +103,6 @@ export class AuthorizationService {
       };
     }
 
-    // Absolute admin (users.role = ADMIN) — never block on partial RBAC role grants
-    if (subject.legacyRole?.toUpperCase() === 'ADMIN') {
-      return { allowed: true, permission: permissionKey };
-    }
-
     const rbacGranted = await this.rbacService.checkPermission(
       subject.id,
       permissionKey,
@@ -117,11 +111,6 @@ export class AuthorizationService {
     );
 
     if (rbacGranted) {
-      return { allowed: true, permission: permissionKey };
-    }
-
-    const useLegacy = !(await this.hasRbacAssignments(subject.id));
-    if (useLegacy && legacyRoleGrantsPermission(subject.legacyRole, permissionKey)) {
       return { allowed: true, permission: permissionKey };
     }
 
@@ -158,24 +147,14 @@ export class AuthorizationService {
     }
 
     const context = await this.buildContext(subject.id);
-    const useLegacy = !(await this.hasRbacAssignments(subject.id));
-
-    return authorizeFromContext(
-      subject,
-      input,
-      context.permissions,
-      this.policyEvaluators,
-      { useLegacyFallback: useLegacy }
-    );
+    return authorizeFromContext(subject, input, context.permissions, this.policyEvaluators);
   }
 
   /**
    * Policy-only evaluation when permission is already confirmed.
    */
   evaluatePolicy(subject: AuthorizationSubject, input: AuthorizeInput, permissions: ReadonlySet<string>): AuthorizationResult {
-    return authorizeFromContext(subject, input, permissions, this.policyEvaluators, {
-      useLegacyFallback: false,
-    });
+    return authorizeFromContext(subject, input, permissions, this.policyEvaluators);
   }
 
   getDeniedReason(result: AuthorizationResult): string {

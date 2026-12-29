@@ -1,3 +1,6 @@
+import { Can } from '../../authorization/Can';
+import { useHasPermission } from '../../authorization/useAuthorization';
+
 interface ExpiryAutomationPanelProps {
   enabled: boolean;
   onChange: (updates: { expiryAutomationEnabled?: boolean }) => void;
@@ -22,6 +25,7 @@ export function ExpiryAutomationPanel({
   previewQuantity = 0,
   quarantineMode = 'HARD',
 }: ExpiryAutomationPanelProps) {
+  const canEditSettings = useHasPermission('admin.update');
   const isSoft = quarantineMode === 'SOFT';
 
   return (
@@ -30,7 +34,7 @@ export function ExpiryAutomationPanel({
         <input
           type="checkbox"
           checked={enabled}
-          disabled={isSaving}
+          disabled={isSaving || !canEditSettings}
           onChange={(e) => onChange({ expiryAutomationEnabled: e.target.checked })}
           className="h-4 w-4 text-blue-600 border-gray-300 rounded"
         />
@@ -55,14 +59,14 @@ export function ExpiryAutomationPanel({
         >
           Preview
         </button>
-        <button
+        <Can permission="inventory.manage"><button
           type="button"
           onClick={onRun}
           disabled={isRunning}
           className="px-3 py-1.5 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50"
         >
           {isRunning ? 'Running…' : isSoft ? 'Quarantine expired now' : 'Move expired now'}
-        </button>
+        </button></Can>
       </div>
     </div>
   );

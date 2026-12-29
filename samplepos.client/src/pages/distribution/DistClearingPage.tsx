@@ -5,6 +5,7 @@
  * Posts through the same customer invoice AR SSOT as Customers → Receive Payment
  * (not a parallel cash ledger). Never auto-clears.
  */
+import { Can } from '../../authorization/Can';
 import { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
@@ -293,7 +294,7 @@ export default function DistClearingPage() {
                         {formatCurrency(tenderPreview.remainingDue)}
                       </span>
                     </div>
-                    <button
+                    <Can permission="accounting.post"><button
                       onClick={() => mutation.mutate()}
                       disabled={tenderPreview.totalApplied <= 0 || mutation.isPending}
                       className="w-full mt-3 px-4 py-2 bg-purple-600 text-white rounded-lg font-medium hover:bg-purple-700 disabled:opacity-40 text-sm"
@@ -303,7 +304,7 @@ export default function DistClearingPage() {
                         : tenderPreview.changeGiven > 0
                           ? `Take ${formatCurrency(tenderPreview.totalApplied)} · Change ${formatCurrency(tenderPreview.changeGiven)}`
                           : `Clear ${formatCurrency(tenderPreview.totalApplied)}`}
-                    </button>
+                    </button></Can>
                   </div>
                 </>
               ) : (

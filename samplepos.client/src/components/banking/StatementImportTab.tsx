@@ -4,6 +4,7 @@
  * Upload and process bank statements with CSV parsing and pattern matching.
  */
 
+import { Can } from '../../authorization/Can';
 import React, { useState, useRef, useCallback, useEffect } from 'react';
 import { Upload, FileText, Loader2, CheckCircle2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -355,9 +356,9 @@ export const StatementImportTab: React.FC = () => {
                         Upload a CSV file to import transactions
                     </CardDescription>
                 </div>
-                <Button variant="outline" onClick={() => setIsTemplateModalOpen(true)}>
+                <Can permission="banking.create"><Button variant="outline" onClick={() => setIsTemplateModalOpen(true)}>
                     Create Template
-                </Button>
+                </Button></Can>
             </CardHeader>
             <CardContent className="space-y-6">
                 {/* Upload Section */}

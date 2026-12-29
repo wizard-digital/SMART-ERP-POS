@@ -1,6 +1,6 @@
 {
   "feature": "LOT_WRITE_DOWN_ADMIN_ONLY",
-  "provenAt": "2026-09-11T21:30:21.988Z",
+  "provenAt": "2026-12-29T18:48:31.429Z",
   "contract": "Clearance markdown (lot write-down) is absolute ADMIN/SUPER_ADMIN only. inventory.adjust must never authorize. Route + service DB role + UI gate + live HTTP 403.",
   "errorCode": "ERR_LOT_WRITE_DOWN_ADMIN_ONLY",
   "gates": [
@@ -12,27 +12,27 @@
     {
       "id": "MSG",
       "ok": true,
-      "detail": "Clearance markdown (lot write-down) can only be performed by an ADMIN."
+      "detail": "Clearance markdown (lot write-down) requires the admin.update permission."
     },
     {
       "id": "ADMIN_OK",
       "ok": true,
-      "detail": "ADMIN"
+      "detail": "admin.update"
     },
     {
-      "id": "SUPER_ADMIN_OK",
+      "id": "LEGACY_NAME_DENY",
       "ok": true,
-      "detail": "SUPER_ADMIN"
+      "detail": "legacy role names denied"
     },
     {
       "id": "MANAGER_DENY",
       "ok": true,
-      "detail": "MANAGER denied"
+      "detail": "inventory.adjust denied"
     },
     {
       "id": "CASHIER_DENY",
       "ok": true,
-      "detail": "CASHIER/STAFF denied"
+      "detail": "cashier/empty denied"
     },
     {
       "id": "NULL_DENY",
@@ -47,12 +47,12 @@
     {
       "id": "ROUTE_ADMIN_MIDDLEWARE",
       "ok": true,
-      "detail": "HTTP middleware checks users.role + ADMIN SSOT"
+      "detail": "HTTP middleware checks RBAC permissions + SSOT"
     },
     {
       "id": "SERVICE_DB_ROLE",
       "ok": true,
-      "detail": "posting transaction re-checks DB role (JWT alone insufficient)"
+      "detail": "posting transaction re-checks RBAC permissions"
     },
     {
       "id": "UI_ADMIN_GATE",
@@ -67,7 +67,7 @@
     {
       "id": "LIVE_USES_ADMIN_USER",
       "ok": true,
-      "detail": "live proof posts only as ADMIN/SUPER_ADMIN"
+      "detail": "live proof posts as a holder of admin.update"
     },
     {
       "id": "LIVE_HTTP_CASHIER_403",

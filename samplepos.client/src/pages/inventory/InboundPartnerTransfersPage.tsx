@@ -507,6 +507,7 @@ function ImportDetail({ importId }: { importId: string }) {
   const canCreateProduct = useCanAccess([], ['inventory.create']);
   const canVerify = useCanAccess([], ['inventory.transfer.receive', 'purchasing.update']);
   const canApprove = useCanAccess([], ['inventory.transfer.approve']);
+  const canAcknowledge = useCanAccess([], ['inventory.transfer.receive', 'purchasing.update', 'inventory.transfer.import']);
 
   if (isLoading) return <p className="p-6 text-sm text-slate-500">Loading partner transfer…</p>;
   if (error || !doc) return <p className="p-6 text-sm text-rose-700">{error ? getErrorMessage(error) : 'Partner transfer not found'}</p>;
@@ -551,7 +552,7 @@ function ImportDetail({ importId }: { importId: string }) {
             <button type="button" onClick={() => setShowRecon((v) => !v)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-50" data-testid="inbound-toggle-recon">
               {showRecon ? 'Hide reconciliation' : 'Reconciliation'}
             </button>
-            {canAcknowledgeImport(doc.status) && (
+            {canAcknowledge && canAcknowledgeImport(doc.status) && (
               <button type="button" onClick={() => void run(() => ack.mutateAsync(doc.id), 'Acknowledgement downloaded — send it to the partner')} className="rounded-lg border border-violet-300 px-3 py-1.5 text-sm text-violet-900 hover:bg-violet-50" data-testid="inbound-download-ack">
                 Download acknowledgement
               </button>

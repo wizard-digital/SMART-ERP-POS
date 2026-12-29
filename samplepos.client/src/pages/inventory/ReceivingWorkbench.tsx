@@ -9,7 +9,7 @@
  * Adaptive SSOT: title + section tabs share one header row on wide screens
  * (no blank band beside “Receiving”); nested AdaptivePage uses hideTitle when embedded.
  */
-import { NavLink, Outlet, useLocation } from 'react-router-dom';
+import { NavLink, Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useMemo } from 'react';
 import { unwrapReturnGrnListPayload, useReturnGrns } from '../../hooks/useReturnGrn';
 import { usePartnerImports } from '../../hooks/useCrossTenantTransfer';
@@ -168,7 +168,7 @@ export default function ReceivingWorkbench() {
       </header>
 
       <div className="flex-1 min-h-0 bg-slate-50/40">
-        <Outlet context={outletCtx} />
+        {isInbound && !canSeeInbound ? <Navigate to={RECEIVING_RECEIPTS_ROUTE} replace /> : <Outlet context={outletCtx} />}
       </div>
     </div>
   );

@@ -8,16 +8,15 @@
  * - Service counters (Takeaway / Delivery / Quick): counter staff only — NOT floor waiters
  */
 
-import { isSystemAdminRbacRoleName } from '../authorization/rbacAdminRole.js';
-
 export const RESTAURANT_EDIT_OTHERS_PERMISSION = 'restaurant.edit_others';
 
 export type OwnershipActor = {
   userId: string;
+  /** Informational only — never grants access. */
   role?: string | null;
-  /** Permission keys the actor holds (RBAC + legacy expanded). */
+  /** Permission keys ticked on the actor's assigned RBAC roles. */
   permissions?: Iterable<string> | null;
-  /** Assigned RBAC role names (from auth context) — not legacy users.role. */
+  /** Informational only — never grants access. */
   rbacRoleNames?: Iterable<string> | null;
 };
 
@@ -31,33 +30,14 @@ function permissionSet(permissions?: Iterable<string> | null): Set<string> {
  * Industry: Toast "Edit Other Employees' Orders" + Change Server;
  * Aloha: Take ownership (often with manager approval).
  */
-function hasAdminRbacRole(actor: OwnershipActor): boolean {
-  if (!actor.rbacRoleNames) return false;
-  for (const name of actor.rbacRoleNames) {
-    if (isSystemAdminRbacRoleName(name)) return true;
-  }
-  return false;
-}
-
 export function canEditOtherWaitersChecks(actor: OwnershipActor): boolean {
-  const role = (actor.role || '').toUpperCase();
-  // Legacy users.role SSOT — cashiers settle every open check even when RBAC
-  // permissions were omitted on the actor (ownershipActor must still pass role).
-  if (role === 'ADMIN' || role === 'MANAGER' || role === 'CASHIER') return true;
-
-  if (hasAdminRbacRole(actor)) return true;
-
   const perms = permissionSet(actor.permissions);
-  if (perms.has('*')) return true;
-  // Super-Admin RBAC with a mis-seeded users.role (e.g. STAFF) still edits peers.
-  for (const key of perms) {
-    if (key.startsWith('admin.')) return true;
-  }
-  if (perms.has('restaurant.manage')) return true;
-  if (perms.has(RESTAURANT_EDIT_OTHERS_PERMISSION)) return true;
-  // Cashiers settle the floor — they must see every open check.
-  if (perms.has('restaurant.pay')) return true;
-  return false;
+  return (
+    perms.has('restaurant.manage') ||
+    perms.has(RESTAURANT_EDIT_OTHERS_PERMISSION) ||
+    // Cashiers settle the floor — they must see every open check.
+    perms.has('restaurant.pay')
+  );
 }
 
 /**
@@ -65,37 +45,18 @@ export function canEditOtherWaitersChecks(actor: OwnershipActor): boolean {
  * Waiters work dining tables only (they do not take TA/DL/QK orders).
  */
 export function canAccessRestaurantServiceLane(actor: OwnershipActor): boolean {
-  const role = (actor.role || '').toUpperCase();
-  if (role === 'ADMIN' || role === 'MANAGER' || role === 'CASHIER') return true;
-
   const perms = permissionSet(actor.permissions);
-  if (perms.has('*')) return true;
-  for (const key of perms) {
-    if (key.startsWith('admin.')) return true;
-  }
-  if (perms.has('restaurant.manage')) return true;
-  if (perms.has('restaurant.pay')) return true;
-  return false;
+  return perms.has('restaurant.manage') || perms.has('restaurant.pay');
 }
 
 export const RESTAURANT_SERVICE_LANE_RESTRICTED_MESSAGE =
   'Takeaway, Delivery, and Quick orders are for cashiers and managers only. Waiters use dining tables.';
 
 /**
- * Cancel entire check (void fired kitchen) — managers only.
- * Waiters and cashiers must not cancel checks (pay/settle only for cashiers).
+ * Cancel entire check (void fired kitchen) — requires restaurant.manage.
  */
 export function canCancelRestaurantCheck(actor: OwnershipActor): boolean {
-  const role = (actor.role || '').toUpperCase();
-  if (role === 'ADMIN' || role === 'MANAGER') return true;
-
-  const perms = permissionSet(actor.permissions);
-  if (perms.has('*')) return true;
-  for (const key of perms) {
-    if (key.startsWith('admin.')) return true;
-  }
-  if (perms.has('restaurant.manage')) return true;
-  return false;
+  return permissionSet(actor.permissions).has('restaurant.manage');
 }
 
 export const RESTAURANT_CANCEL_CHECK_RESTRICTED_MESSAGE =
@@ -106,19 +67,8 @@ export const RESTAURANT_CANCEL_CHECK_RESTRICTED_MESSAGE =
  * Waiters may only remove unsent lines on their own check (not a kitchen void).
  */
 export function canVoidKitchenSentRestaurantItems(actor: OwnershipActor): boolean {
-  const role = (actor.role || '').toUpperCase();
-  if (role === 'ADMIN' || role === 'MANAGER' || role === 'CASHIER' || role === 'ACCOUNTANT') {
-    return true;
-  }
-
   const perms = permissionSet(actor.permissions);
-  if (perms.has('*')) return true;
-  for (const key of perms) {
-    if (key.startsWith('admin.')) return true;
-  }
-  if (perms.has('restaurant.manage')) return true;
-  if (perms.has('restaurant.pay')) return true;
-  return false;
+  return perms.has('restaurant.manage') || perms.has('restaurant.pay');
 }
 
 export const RESTAURANT_VOID_SENT_RESTRICTED_MESSAGE =

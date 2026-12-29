@@ -3,6 +3,7 @@
  * Restaurant station / KOT printers live under Restaurant → Stations
  * (hidden when restaurant mode is off).
  */
+import { useHasPermission } from '../../../authorization/useAuthorization';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiResponse } from '../../../services/api';
@@ -56,7 +57,9 @@ export default function PrintingSettingsTab() {
     },
   });
 
+  const canEdit = useHasPermission('admin.update');
   const handleSave = (updates: Partial<ReceiptPrintingFields>) => {
+    if (!canEdit) return;
     setIsSaving(true);
     mutation.mutate(updates);
   };

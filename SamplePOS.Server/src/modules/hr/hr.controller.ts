@@ -54,6 +54,9 @@ const CreateRelatedUserSchema = z.object({
     password: z.string().min(8).max(128),
     role: z.enum(['ADMIN', 'MANAGER', 'CASHIER', 'STAFF']).optional(),
     rbacRoleId: z.string().uuid().optional(),
+}).refine((data) => Boolean(data.rbacRoleId || data.role), {
+    message: 'Select a role for this login',
+    path: ['rbacRoleId'],
 });
 
 const EndEmploymentSchema = z.object({

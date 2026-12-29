@@ -5,6 +5,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { apiClient } from '../../utils/api';
 import type { ApiResponse } from '../../utils/api';
+import { SALES_DEPARTMENT_LOOKUP_PERMISSIONS } from '@shared/authorization/accessGroups';
+import { useQueryPermitted } from '../../authorization/sessionPermissions';
 
 export interface SalesDepartmentOption {
   id: string;
@@ -33,8 +35,10 @@ export default function SalesDepartmentSelect({
   className = 'w-full border border-gray-300 rounded-lg px-3 py-2 text-sm',
   id,
 }: SalesDepartmentSelectProps) {
+  const permitted = useQueryPermitted(SALES_DEPARTMENT_LOOKUP_PERMISSIONS);
   const { data: departments = [], isLoading } = useQuery({
     queryKey: ['sales-departments', 'active'],
+    enabled: permitted,
     queryFn: async () => {
       const res = await apiClient.get<ApiResponse>('sales-departments', {
         params: { activeOnly: true },
@@ -48,11 +52,14 @@ export default function SalesDepartmentSelect({
     <select
       id={id}
       className={className}
-      disabled={disabled || isLoading}
+      disabled={disabled || isLoading || !permitted}
       value={value || ''}
       onChange={(e) => onChange(e.target.value ? e.target.value : null)}
     >
       {allowEmpty && <option value="">{emptyLabel}</option>}
+      {!permitted && value && !departments.some((d) => d.id === value) && (
+        <option value={value}>Assigned department</option>
+      )}
       {departments.map((d) => (
         <option key={d.id} value={d.id}>
           {d.code} — {d.name}

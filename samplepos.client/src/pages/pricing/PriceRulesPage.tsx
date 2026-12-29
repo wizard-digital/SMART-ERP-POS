@@ -3,6 +3,7 @@
  * Full CRUD for pricing engine rules with filtering, search, and validation
  */
 
+import { Can } from '../../authorization/Can';
 import { useState, useMemo, useCallback, useRef, useEffect } from 'react';
 import toast from 'react-hot-toast';
 import Layout from '../../components/Layout';
@@ -364,12 +365,14 @@ export default function PriceRulesPage() {
               Manage pricing rules for customer groups, categories, and products
             </p>
           </div>
+          <Can permission="pricing.manage">
           <button
             onClick={openCreate}
             className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
           >
             + New Rule
           </button>
+          </Can>
         </div>
 
         {/* Filters */}
@@ -477,6 +480,7 @@ export default function PriceRulesPage() {
                       </Badge>
                     </TableCell>
                     <TableCell className="text-right space-x-2">
+                      <Can permission="pricing.manage">
                       <button
                         onClick={() => handleToggleActive(rule)}
                         disabled={pendingToggleId === rule.id}
@@ -497,6 +501,7 @@ export default function PriceRulesPage() {
                       >
                         Delete
                       </button>
+                      </Can>
                     </TableCell>
                   </TableRow>
                 ))}

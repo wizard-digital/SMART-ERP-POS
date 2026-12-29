@@ -91,7 +91,8 @@ export default function LoginPage() {
   const { login, isAuthenticated, user } = useAuth();
   const { config } = useTenant();
   const queryClient = useQueryClient();
-  const { restaurantEnabled, isReady } = useRestaurantModeForRouting();
+  // The flag needs a session; fetching it before sign-in would cache a false value.
+  const { restaurantEnabled, isReady } = useRestaurantModeForRouting(isAuthenticated);
   const brandName = config.branding.companyName || config.name || 'SMART ERP';
   const navigate = useNavigate();
   const location = useLocation();
@@ -111,6 +112,7 @@ export default function LoginPage() {
     const enabled = await queryClient.fetchQuery({
       queryKey: restaurantEnabledQueryKey,
       queryFn: fetchRestaurantEnabled,
+      staleTime: 0,
     });
     return homeAfterLogin(role, intended, enabled);
   };

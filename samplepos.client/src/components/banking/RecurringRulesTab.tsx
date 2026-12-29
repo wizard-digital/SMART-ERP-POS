@@ -5,6 +5,7 @@
  * and alert generation for expected transactions.
  */
 
+import { Can } from '../../authorization/Can';
 import React, { useState } from 'react';
 import { Plus, Edit2, Trash2, Clock, Calendar, AlertTriangle, Check, X } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
@@ -163,14 +164,14 @@ export const RecurringRulesTab: React.FC = () => {
                     </p>
                 </div>
                 <div className="flex gap-2">
-                    <Button variant="outline" onClick={handleCheckOverdue} disabled={checkOverdueMutation.isPending}>
+                    <Can permission="banking.update"><Button variant="outline" onClick={handleCheckOverdue} disabled={checkOverdueMutation.isPending}>
                         <AlertTriangle className="h-4 w-4 mr-2" />
                         Check Overdue
-                    </Button>
-                    <Button onClick={() => setShowForm(true)}>
+                    </Button></Can>
+                    <Can permission="banking.create"><Button onClick={() => setShowForm(true)}>
                         <Plus className="h-4 w-4 mr-2" />
                         Add Rule
-                    </Button>
+                    </Button></Can>
                 </div>
             </div>
 
@@ -380,17 +381,17 @@ export const RecurringRulesTab: React.FC = () => {
                                             )}
                                         </TableCell>
                                         <TableCell className="text-right">
-                                            <Button variant="ghost" size="sm" onClick={() => startEdit(rule)}>
+                                            <Can permission="banking.update"><Button variant="ghost" size="sm" onClick={() => startEdit(rule)}>
                                                 <Edit2 className="h-4 w-4" />
-                                            </Button>
-                                            <Button
+                                            </Button></Can>
+                                            <Can permission="banking.delete"><Button
                                                 variant="ghost"
                                                 size="sm"
                                                 onClick={() => handleDelete(rule.id)}
                                                 disabled={deleteMutation.isPending}
                                             >
                                                 <Trash2 className="h-4 w-4 text-destructive" />
-                                            </Button>
+                                            </Button></Can>
                                         </TableCell>
                                     </TableRow>
                                 ))}

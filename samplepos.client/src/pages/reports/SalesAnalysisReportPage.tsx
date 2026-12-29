@@ -3,6 +3,7 @@
  * Business logic: dimension presets, share-of-total, ranking, margin health, Pareto insight.
  */
 
+import { Can } from '../../authorization/Can';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Layout from '../../components/Layout';
 import { api, apiClient } from '../../utils/api';
@@ -690,6 +691,7 @@ export default function SalesAnalysisReportPage() {
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
+            <Can permission="reports.export">
             <Button
               variant="outline"
               size="sm"
@@ -731,6 +733,7 @@ export default function SalesAnalysisReportPage() {
               )}
               <span className="ml-1.5">Print</span>
             </Button>
+            </Can>
             <Button variant="outline" size="sm" onClick={() => void load()} disabled={loading}>
               {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
               <span className="ml-1.5">Refresh</span>

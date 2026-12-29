@@ -4,11 +4,12 @@
  */
 
 import { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { PermittedLink as Link } from '../../authorization/PermittedLink';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Layout from '../../components/Layout';
 import { api } from '../../utils/api';
 import { useCanAccess } from '../../authorization/useAuthorization';
+import { KITCHEN_PRODUCTION_PERMISSIONS } from '@shared/authorization/accessGroups';
 import { toast } from 'react-hot-toast';
 import { toastApiError } from '../../utils/errorHandler';
 import { DatePicker } from '@/components/ui/date-picker';
@@ -49,7 +50,7 @@ function todayIso(): string {
 
 export default function KitchenBuffetSessionsPage() {
   const queryClient = useQueryClient();
-  const canRead = useCanAccess(undefined, ['kitchen.production.read']);
+  const canRead = useCanAccess(undefined, [...KITCHEN_PRODUCTION_PERMISSIONS]);
   const canCreate = useCanAccess(undefined, ['kitchen.production.create']);
   const canPost = useCanAccess(undefined, ['kitchen.production.post']);
 
@@ -84,9 +85,9 @@ export default function KitchenBuffetSessionsPage() {
   });
 
   const productsQuery = useQuery({
-    queryKey: ['products', 'buffet-workspace'],
+    queryKey: ['kitchen-production', 'product-options'],
     queryFn: async () => {
-      const res = await api.products.list({ limit: 500 });
+      const res = await api.kitchenProduction.listProductOptions();
       const raw = res.data.data as unknown;
       if (Array.isArray(raw)) return raw as ProductOpt[];
       return [];

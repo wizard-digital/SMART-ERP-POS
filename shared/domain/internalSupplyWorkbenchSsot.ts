@@ -22,15 +22,26 @@ export type InternalSupplyArea = 'requests' | 'fulfill' | 'issue';
 
 /** RBAC OR — transfer operators OR Store Issue operators can open the desk. */
 export const INTERNAL_SUPPLY_ACCESS_PERMISSIONS = [
-  'inventory.read',
   'inventory.transfer.request',
   'inventory.transfer.approve',
   'inventory.transfer.dispatch',
   'inventory.transfer.receive',
-  'inventory.approve',
+  'inventory.transfer.direct',
+  'inventory.transfer.override',
   'kitchen.production.read',
   'kitchen.production.create',
   'kitchen.production.post',
+  'kitchen.production.reverse',
+  'inventory.adjust',
+] as const;
+
+/** Issue section — operators and readers of the Store Issue engine. */
+export const INTERNAL_SUPPLY_ISSUE_PERMISSIONS = [
+  'inventory.read',
+  'kitchen.production.read',
+  'kitchen.production.create',
+  'kitchen.production.post',
+  'kitchen.production.reverse',
   'inventory.adjust',
 ] as const;
 

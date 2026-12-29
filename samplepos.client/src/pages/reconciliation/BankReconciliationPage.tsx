@@ -1,3 +1,4 @@
+import { Can } from '../../authorization/Can';
 import { useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -201,12 +202,12 @@ export default function BankReconciliationPage() {
                     )}
 
                     <div className="flex flex-wrap gap-3">
-                        <Link
+                        <Can permission="banking.read"><Link
                             to="/accounting/banking"
                             className="inline-flex items-center rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800"
                         >
                             Open banking workspace
-                        </Link>
+                        </Link></Can>
                         <button
                             type="button"
                             onClick={() => setTraceOpen(true)}
@@ -214,12 +215,12 @@ export default function BankReconciliationPage() {
                         >
                             View trace summary
                         </button>
-                        <Link
+                        <Can permission="accounting.read"><Link
                             to={`/accounting/general-ledger?account=1010`}
                             className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
                         >
                             View ledger (1010)
-                        </Link>
+                        </Link></Can>
                     </div>
                 </>
             )}

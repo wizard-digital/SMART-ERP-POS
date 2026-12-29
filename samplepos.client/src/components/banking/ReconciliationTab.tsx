@@ -6,6 +6,7 @@
  *   Difference = Statement ending − Cleared  → must be ~0 to post
  */
 
+import { Can } from '../../authorization/Can';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Decimal from 'decimal.js';
 import { CheckCircle2, Circle, Calculator } from 'lucide-react';
@@ -416,7 +417,7 @@ export const ReconciliationTab: React.FC = () => {
                                 <Button variant="outline" size="sm" onClick={handleSelectNone}>
                                     Select None
                                 </Button>
-                                <Button
+                                <Can permission="banking.reconcile"><Button
                                     variant="default"
                                     size="sm"
                                     onClick={handleReconcile}
@@ -429,7 +430,7 @@ export const ReconciliationTab: React.FC = () => {
                                     {reconcileMutation.isPending
                                         ? 'Reconciling...'
                                         : 'Reconcile Selected'}
-                                </Button>
+                                </Button></Can>
                             </div>
                             {reconcileDisabledReason && selectedTransactionIds.size > 0 && (
                                 <p className="text-sm text-amber-700 mt-2">{reconcileDisabledReason}</p>

@@ -3,7 +3,8 @@ import axios, { AxiosError } from 'axios';
 import { authenticate } from '../../middleware/auth.js';
 import logger from '../../utils/logger.js';
 import { asyncHandler } from '../../middleware/errorHandler.js';
-import { requirePermission } from '../../rbac/middleware.js';
+import { requirePermission, requireAnyPermission } from '../../rbac/middleware.js';
+import { INVOICE_READ_PERMISSIONS } from '@shared/authorization/accessGroups.js';
 
 const router = express.Router();
 
@@ -73,7 +74,7 @@ router.use(authenticate);
 // Get all customer invoices
 router.get(
   '/invoices',
-  requirePermission('accounting.read'),
+  requireAnyPermission([...INVOICE_READ_PERMISSIONS]),
   asyncHandler(async (req, res) => {
     await proxyToAccountingAPI(req, res, '/api/invoices');
   })
@@ -82,7 +83,7 @@ router.get(
 // Get invoice by ID
 router.get(
   '/invoices/:id',
-  requirePermission('accounting.read'),
+  requireAnyPermission([...INVOICE_READ_PERMISSIONS]),
   asyncHandler(async (req, res) => {
     await proxyToAccountingAPI(req, res, `/api/invoices/${req.params.id}`);
   })
@@ -118,7 +119,7 @@ router.patch(
 // Get customer aging report
 router.get(
   '/customer-aging',
-  requirePermission('accounting.read'),
+  requireAnyPermission([...INVOICE_READ_PERMISSIONS]),
   asyncHandler(async (req, res) => {
     await proxyToAccountingAPI(req, res, '/api/reports/customer-aging');
   })

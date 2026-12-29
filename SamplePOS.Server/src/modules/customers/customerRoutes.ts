@@ -4,20 +4,28 @@ import { Router } from 'express';
 import * as customerController from './customerController.js';
 import * as groupController from './customerGroupController.js';
 import { authenticate } from '../../middleware/auth.js';
-import { requirePermission } from '../../rbac/middleware.js';
+import { requirePermission, requireAnyPermission } from '../../rbac/middleware.js';
+import {
+  CUSTOMER_DETAIL_PERMISSIONS,
+  CUSTOMER_LOOKUP_PERMISSIONS,
+} from '@shared/authorization/accessGroups.js';
 
 const router = Router();
 
 // All customer routes require authentication
 router.use(authenticate);
 
+const requireCustomerLookup = requireAnyPermission([...CUSTOMER_LOOKUP_PERMISSIONS]);
+const requireCustomerDetail = requireAnyPermission([...CUSTOMER_DETAIL_PERMISSIONS]);
+const requireCustomerExport = requireAnyPermission(['customers.export', 'accounting.export']);
+
 // ── Customer Group routes (before /:id to avoid conflicts) ──
-router.get('/groups', groupController.listGroups);
+router.get('/groups', requireCustomerLookup, groupController.listGroups);
 router.post('/groups', requirePermission('customers.create'), groupController.createGroup);
-router.get('/groups/:id', groupController.getGroup);
+router.get('/groups/:id', requireCustomerLookup, groupController.getGroup);
 router.put('/groups/:id', requirePermission('customers.update'), groupController.updateGroup);
 router.delete('/groups/:id', requirePermission('customers.delete'), groupController.deleteGroup);
-router.get('/groups/:id/customers', groupController.getGroupCustomers);
+router.get('/groups/:id/customers', requireCustomerLookup, groupController.getGroupCustomers);
 router.post('/groups/:id/assign', requirePermission('customers.update'), groupController.assignCustomer);
 router.post('/groups/:id/unassign', requirePermission('customers.update'), groupController.unassignCustomer);
 router.post('/groups/:id/bulk-assign', requirePermission('customers.update'), groupController.bulkAssignCustomers);
@@ -58,21 +66,21 @@ router.post(
   requirePermission('accounting.opening_balance'),
   customerController.cancelCustomerOpeningBalance
 );
-router.get('/', customerController.getCustomers);
-router.get('/center-stats', customerController.getCustomerCenterStats);
-router.get('/search', customerController.searchCustomers);
-router.get('/by-number/:customerNumber', customerController.getCustomerByNumber);
-router.get('/:id', customerController.getCustomer);
+router.get('/', requireCustomerLookup, customerController.getCustomers);
+router.get('/center-stats', requireCustomerDetail, customerController.getCustomerCenterStats);
+router.get('/search', requireCustomerLookup, customerController.searchCustomers);
+router.get('/by-number/:customerNumber', requireCustomerLookup, customerController.getCustomerByNumber);
+router.get('/:id', requireCustomerLookup, customerController.getCustomer);
 
 // Customer transaction endpoints
-router.get('/:id/sales', customerController.getCustomerSales);
-router.get('/:id/transactions', customerController.getCustomerTransactions);
-router.get('/:id/summary', customerController.getCustomerSummary);
-router.get('/:id/smart-statement', customerController.getSmartCustomerStatement);
-router.get('/:id/statement', customerController.getCustomerStatement);
-router.get('/:id/statement/export.csv', customerController.exportCustomerStatementCsv);
+router.get('/:id/sales', requireCustomerDetail, customerController.getCustomerSales);
+router.get('/:id/transactions', requireCustomerDetail, customerController.getCustomerTransactions);
+router.get('/:id/summary', requireCustomerDetail, customerController.getCustomerSummary);
+router.get('/:id/smart-statement', requireCustomerDetail, customerController.getSmartCustomerStatement);
+router.get('/:id/statement', requireCustomerDetail, customerController.getCustomerStatement);
+router.get('/:id/statement/export.csv', requireCustomerExport, customerController.exportCustomerStatementCsv);
 // PDF export — redirect to centralized DocumentRenderer
-router.get('/:id/statement/export.pdf', (req, res) => {
+router.get('/:id/statement/export.pdf', requireCustomerExport, (req, res) => {
   const qs = new URLSearchParams();
   const start = (req.query.start as string | undefined) ?? (req.query.startDate as string | undefined);
   const end = (req.query.end as string | undefined) ?? (req.query.endDate as string | undefined);

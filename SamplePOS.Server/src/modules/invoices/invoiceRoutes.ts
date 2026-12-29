@@ -1,14 +1,17 @@
 import { Router } from 'express';
 import { authenticate } from '../../middleware/auth.js';
-import { requirePermission } from '../../rbac/middleware.js';
+import { requirePermission, requireAnyPermission } from '../../rbac/middleware.js';
+import { CUSTOMER_INVOICE_READ_PERMISSIONS } from '@shared/authorization/accessGroups.js';
 import { invoiceController } from './invoiceController.js';
 
 export const invoiceRoutes = Router();
 
+const requireInvoiceRead = requireAnyPermission([...CUSTOMER_INVOICE_READ_PERMISSIONS]);
+
 // List / Get
-invoiceRoutes.get('/', authenticate, invoiceController.listInvoices);
-invoiceRoutes.get('/:id', authenticate, invoiceController.getInvoice);
-invoiceRoutes.get('/:id/export.pdf', authenticate, (req, res) =>
+invoiceRoutes.get('/', authenticate, requireInvoiceRead, invoiceController.listInvoices);
+invoiceRoutes.get('/:id', authenticate, requireInvoiceRead, invoiceController.getInvoice);
+invoiceRoutes.get('/:id/export.pdf', authenticate, requireInvoiceRead, (req, res) =>
   res.redirect(307, `/api/documents/INVOICE/${req.params.id}`)
 );
 
@@ -23,4 +26,4 @@ invoiceRoutes.post(
   requirePermission('sales.create'),
   invoiceController.addPayment
 );
-invoiceRoutes.get('/:id/payments', authenticate, invoiceController.listPayments);
+invoiceRoutes.get('/:id/payments', authenticate, requireInvoiceRead, invoiceController.listPayments);

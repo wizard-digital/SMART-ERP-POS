@@ -1,3 +1,4 @@
+import { Can } from '../../authorization/Can';
 import { useState } from 'react';
 import { useJeApprovalRules, useCreateJeApprovalRule, usePendingApprovals, useApproveEntry, useRejectEntry } from '../../hooks/useAccountingModules';
 import { formatTimestampDate } from '../../utils/businessDate';
@@ -73,12 +74,12 @@ export default function JeApprovalPage() {
           <p className="text-sm text-gray-500 mt-1">Approval workflows for journal entries above thresholds</p>
         </div>
         {tab === 'rules' && (
-          <button
+          <Can permission="accounting.manage"><button
             onClick={() => setShowForm(true)}
             className="inline-flex items-center px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm"
           >
             <Plus className="h-4 w-4 mr-2" /> Add Rule
-          </button>
+          </button></Can>
         )}
       </div>
 
@@ -180,19 +181,19 @@ export default function JeApprovalPage() {
                   <td className="px-6 py-4 text-sm text-gray-500">{formatTimestampDate(entry.requestedAt)}</td>
                   <td className="px-6 py-4 text-right">
                     <div className="flex justify-end gap-2">
-                      <button
+                      <Can permission="accounting.manage"><button
                         onClick={() => approve.mutate({ entryId: entry.id })}
                         disabled={approve.isPending}
                         className="inline-flex items-center px-2 py-1 text-xs bg-green-50 text-green-700 border border-green-200 rounded hover:bg-green-100 disabled:opacity-50"
                       >
                         <CheckCircle className="h-3 w-3 mr-1" /> Approve
-                      </button>
-                      <button
+                      </button></Can>
+                      <Can permission="accounting.manage"><button
                         onClick={() => setRejectId(entry.id)}
                         className="inline-flex items-center px-2 py-1 text-xs bg-red-50 text-red-700 border border-red-200 rounded hover:bg-red-100"
                       >
                         <XCircle className="h-3 w-3 mr-1" /> Reject
-                      </button>
+                      </button></Can>
                     </div>
                   </td>
                 </tr>

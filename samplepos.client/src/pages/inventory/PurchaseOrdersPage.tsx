@@ -1,3 +1,4 @@
+import { Can } from '../../authorization/Can';
 import { useState, useMemo, useRef, useCallback, useEffect } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
@@ -755,7 +756,7 @@ function CreatePOModal({ onClose, onSuccess, initialReorderItems }: CreatePOModa
             <label className="block text-sm font-medium text-gray-700 mb-1">Supplier <span className="text-red-500">*</span></label>
             <div className="flex items-center gap-2">
               <SupplierSelector value={supplierId} onChange={setSupplierId} disabled={isSubmitting} className="flex-1" showLabel={false} />
-              <button
+              <Can permission="suppliers.create"><button
                 type="button"
                 onClick={() => setShowQuickSupplier(true)}
                 disabled={isSubmitting}
@@ -763,7 +764,7 @@ function CreatePOModal({ onClose, onSuccess, initialReorderItems }: CreatePOModa
                 title="Quick-create a new supplier"
               >
                 + New
-              </button>
+              </button></Can>
             </div>
             <p className="mt-1 text-xs text-gray-500">BR-PO-001: Supplier validation required</p>
           </div>
@@ -822,7 +823,7 @@ function CreatePOModal({ onClose, onSuccess, initialReorderItems }: CreatePOModa
                   : 'Select a supplier first, then search products…'
               }
             />
-            <button
+            <Can permission="inventory.create"><button
               type="button"
               onClick={() => setShowQuickProduct(true)}
               disabled={isSubmitting || !supplierId}
@@ -830,7 +831,7 @@ function CreatePOModal({ onClose, onSuccess, initialReorderItems }: CreatePOModa
               title="Quick-create a new product"
             >
               + New
-            </button>
+            </button></Can>
           </div>
 
           {/* Spreadsheet-style Line Items Table */}
@@ -1263,8 +1264,8 @@ function EditPOModal({ po, onClose, onSuccess }: EditPOModalProps) {
                   : 'Select a supplier first, then search products…'
               }
             />
-            <button type="button" onClick={() => setShowQuickProduct(true)} disabled={isSubmitting || !supplierId}
-              className="mb-px px-3 py-2 text-sm font-medium bg-green-600 text-white rounded-lg hover:bg-green-700 disabled:opacity-50 whitespace-nowrap">+ New</button>
+            <Can permission="inventory.create"><button type="button" onClick={() => setShowQuickProduct(true)} disabled={isSubmitting || !supplierId}
+              className="mb-px px-3 py-2 text-sm font-medium bg-green-600 text-white rounded-lg hover:bg-green-700 disabled:opacity-50 whitespace-nowrap">+ New</button></Can>
           </div>
 
           {lineItems.length > 0 ? (

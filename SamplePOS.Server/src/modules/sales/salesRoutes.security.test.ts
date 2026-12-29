@@ -59,7 +59,8 @@ import { sanitizeSaleFinancialFields } from '@shared/authorization/salesPolicy.j
 
 /** Test adapter: maps legacy role scenarios to permission policy */
 function sanitizeSaleForRole(data: Record<string, unknown>, role: string | undefined): Record<string, unknown> {
-  const permissions = role === 'CASHIER' ? ['sales.read'] : [];
+  const permissions =
+    role === 'ADMIN' || role === 'MANAGER' ? ['sales.read', 'sales.approve'] : role === 'CASHIER' ? ['sales.read'] : [];
   return sanitizeSaleFinancialFields(data, permissions, role);
 }
 

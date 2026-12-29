@@ -19,7 +19,7 @@ describe('Sales Departments settings UI visibility', () => {
     expect(settings).toContain('data-testid="settings-tab-sales-departments"');
     expect(settings).toContain('Sales Departments');
     expect(settings).toContain('SalesDepartmentsTab');
-    expect(settings).toMatch(/sales_departments\.read/);
+    expect(read('src/authorization/settingsAccess.ts')).toMatch(/sales_departments\.read/);
     expect(settings).not.toContain('settings-link-sales-departments');
   });
 

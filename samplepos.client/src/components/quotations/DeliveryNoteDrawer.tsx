@@ -3,6 +3,7 @@
  * Shows full DN info with lines, actions (post / invoice / PDF / delete).
  * Opens from the quotation timeline.
  */
+import { Can } from '../../authorization/Can';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'react-hot-toast';
 import { AxiosError } from 'axios';
@@ -90,7 +91,7 @@ export default function DeliveryNoteDrawer({ dnId, quotationId, quoteNumber, onC
 
             {dn.status === 'DRAFT' && (
                 <>
-                    <button
+                    <Can permission="sales.create"><button
                         onClick={() => {
                             if (confirm(`Post ${dn.deliveryNoteNumber}? This will deduct stock and cannot be undone.`)) {
                                 postMutation.mutate(dn.id);
@@ -100,7 +101,8 @@ export default function DeliveryNoteDrawer({ dnId, quotationId, quoteNumber, onC
                         className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 text-sm font-semibold disabled:opacity-50"
                     >
                         Post (Deduct Stock)
-                    </button>
+                    </button></Can>
+                    <Can permission="delivery.delete">
                     <button
                         onClick={() => {
                             if (confirm(`Delete draft ${dn.deliveryNoteNumber}?`)) {
@@ -112,11 +114,12 @@ export default function DeliveryNoteDrawer({ dnId, quotationId, quoteNumber, onC
                     >
                         Delete Draft
                     </button>
+                    </Can>
                 </>
             )}
 
             {dn.status === 'POSTED' && !dn.invoiceId && (
-                <button
+                <Can permission="sales.create"><button
                     onClick={() => {
                         if (confirm(`Create invoice from ${dn.deliveryNoteNumber}?`)) {
                             invoiceMutation.mutate(dn.id);
@@ -126,7 +129,7 @@ export default function DeliveryNoteDrawer({ dnId, quotationId, quoteNumber, onC
                     className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm font-semibold disabled:opacity-50"
                 >
                     Create Invoice
-                </button>
+                </button></Can>
             )}
 
             {dn.status === 'POSTED' && dn.invoiceId && (

@@ -1,3 +1,6 @@
+import { EditScope } from '../../../authorization/EditScope';
+import { useHasPermission } from '../../../authorization/useAuthorization';
+import { Can } from '../../../authorization/Can';
 import { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import * as Tabs from '@radix-ui/react-tabs';
@@ -150,6 +153,7 @@ interface SettingsComponentProps {
 }
 
 export default function SystemSettingsTab() {
+    const canEdit = useHasPermission('admin.update');
     const queryClient = useQueryClient();
     const [searchParams] = useSearchParams();
     const [activeTab, setActiveTab] = useState(
@@ -249,6 +253,7 @@ export default function SystemSettingsTab() {
     });
 
     const handleSave = (updates: Partial<SystemSettings>) => {
+        if (!canEdit) return;
         setIsSaving(true);
         mutation.mutate(updates);
     };
@@ -321,11 +326,11 @@ export default function SystemSettingsTab() {
                 </Tabs.List>
 
                 <Tabs.Content value="general" className="p-6">
-                    <GeneralSettings settings={settings} onSave={handleSave} isSaving={isSaving} />
+                    <EditScope editable={canEdit}><GeneralSettings settings={settings} onSave={handleSave} isSaving={isSaving} /></EditScope>
                 </Tabs.Content>
 
                 <Tabs.Content value="tax" className="p-6">
-                    <TaxSettings settings={settings} onSave={handleSave} isSaving={isSaving} />
+                    <EditScope editable={canEdit}><TaxSettings settings={settings} onSave={handleSave} isSaving={isSaving} /></EditScope>
                 </Tabs.Content>
 
                 <Tabs.Content value="printing" className="p-6">
@@ -333,11 +338,11 @@ export default function SystemSettingsTab() {
                 </Tabs.Content>
 
                 <Tabs.Content value="alerts" className="p-6">
-                    <AlertSettings settings={settings} onSave={handleSave} isSaving={isSaving} />
+                    <EditScope editable={canEdit}><AlertSettings settings={settings} onSave={handleSave} isSaving={isSaving} /></EditScope>
                 </Tabs.Content>
 
                 <Tabs.Content value="inventory" className="p-6">
-                    <InventorySettings settings={settings} onSave={handleSave} isSaving={isSaving} />
+                    <EditScope editable={canEdit}><InventorySettings settings={settings} onSave={handleSave} isSaving={isSaving} /></EditScope>
                 </Tabs.Content>
 
                 <Tabs.Content value="registers" className="p-6">
@@ -480,7 +485,7 @@ function GeneralSettings({
                 </div>
             </div>
 
-            <div className="flex justify-end">
+            <Can permission="admin.update"><div className="flex justify-end">
                 <button
                     type="submit"
                     disabled={isSaving}
@@ -488,7 +493,7 @@ function GeneralSettings({
                 >
                     {isSaving ? 'Saving...' : 'Save General Settings'}
                 </button>
-            </div>
+            </div></Can>
         </form>
     );
 }
@@ -740,7 +745,7 @@ function TaxSettings({
             )}
 
             {taxSaveError && <p className="text-sm text-red-600">{taxSaveError}</p>}
-            <div className="flex justify-end">
+            <Can permission="admin.update"><div className="flex justify-end">
                 <button
                     type="submit"
                     disabled={isSaving}
@@ -748,7 +753,7 @@ function TaxSettings({
                 >
                     {isSaving ? 'Saving...' : 'Save Tax Settings'}
                 </button>
-            </div>
+            </div></Can>
         </form>
 
         {/* Catalog SSOT — live flags still write the same system_settings columns (no duplicate engines). */}
@@ -821,7 +826,7 @@ function AlertSettings({
                 </div>
             </div>
 
-            <div className="flex justify-end">
+            <Can permission="admin.update"><div className="flex justify-end">
                 <button
                     type="submit"
                     disabled={isSaving}
@@ -829,7 +834,7 @@ function AlertSettings({
                 >
                     {isSaving ? 'Saving...' : 'Save Alert Settings'}
                 </button>
-            </div>
+            </div></Can>
         </form>
     );
 }
@@ -898,7 +903,7 @@ function POSSessionPolicyInline({
                 </ul>
             </div>
 
-            <div className="flex justify-end">
+            <Can permission="admin.update"><div className="flex justify-end">
                 <button
                     onClick={handleSave}
                     disabled={isSaving || policy === parsePosSessionPolicy(settings.posSessionPolicy)}
@@ -906,7 +911,7 @@ function POSSessionPolicyInline({
                 >
                     {isSaving ? 'Saving...' : 'Save Policy'}
                 </button>
-            </div>
+            </div></Can>
         </div>
     );
 }
@@ -974,7 +979,7 @@ function POSTransactionModeInline({
                 ))}
             </div>
 
-            <div className="flex justify-end">
+            <Can permission="admin.update"><div className="flex justify-end">
                 <button
                     onClick={handleSave}
                     disabled={isSaving || mode === currentMode}
@@ -982,7 +987,7 @@ function POSTransactionModeInline({
                 >
                     {isSaving ? 'Saving...' : 'Save Mode'}
                 </button>
-            </div>
+            </div></Can>
         </div>
     );
 }
@@ -1171,7 +1176,7 @@ function InventorySettings({
                 </label>
             </div>
 
-            <div className="flex justify-end">
+            <Can permission="admin.update"><div className="flex justify-end">
                 <button
                     type="submit"
                     disabled={isSaving}
@@ -1179,13 +1184,14 @@ function InventorySettings({
                 >
                     {isSaving ? 'Saving...' : 'Save Inventory Settings'}
                 </button>
-            </div>
+            </div></Can>
         </form>
     );
 }
 
 // Register Management Tab (includes Session Policy)
 function RegisterManagement({ settings, onSave, isSaving }: SettingsComponentProps) {
+    const canEditSettings = useHasPermission('admin.update');
     const { data: registers, isLoading } = useRegisters();
     const createRegister = useCreateRegister();
     const updateRegister = useUpdateRegister();
@@ -1252,13 +1258,13 @@ function RegisterManagement({ settings, onSave, isSaving }: SettingsComponentPro
                         {policyDef.registerSubtitle}
                     </p>
                 </div>
-                <button
+                <Can permission="pos.create"><button
                     type="button"
                     onClick={() => setShowCreateForm(true)}
                     className="px-4 py-2 bg-green-600 text-white rounded-md hover:bg-green-700 text-sm font-medium"
                 >
                     + Add Register
-                </button>
+                </button></Can>
             </div>
 
             {/* Create Form */}
@@ -1413,14 +1419,14 @@ function RegisterManagement({ settings, onSave, isSaving }: SettingsComponentPro
                                                 )}
                                             </td>
                                             <td className="px-6 py-3 text-right space-x-3">
-                                                <button
+                                                <Can permission="pos.create"><button
                                                     type="button"
                                                     onClick={() => startEditing(register)}
                                                     className="text-sm text-blue-600 hover:text-blue-800 font-medium"
                                                 >
                                                     Edit
-                                                </button>
-                                                <button
+                                                </button></Can>
+                                                <Can permission="pos.create"><button
                                                     type="button"
                                                     onClick={() => handleToggleActive(register)}
                                                     disabled={updateRegister.isPending}
@@ -1430,7 +1436,7 @@ function RegisterManagement({ settings, onSave, isSaving }: SettingsComponentPro
                                                         }`}
                                                 >
                                                     {register.isActive ? 'Deactivate' : 'Activate'}
-                                                </button>
+                                                </button></Can>
                                             </td>
                                         </>
                                     )}
@@ -1442,10 +1448,12 @@ function RegisterManagement({ settings, onSave, isSaving }: SettingsComponentPro
             )}
 
             {/* Session Policy */}
+            <EditScope editable={canEditSettings} className="mt-8 border-t border-gray-200 pt-8">
             <POSSessionPolicyInline settings={settings} onSave={onSave} isSaving={isSaving} />
 
             {/* POS Transaction Mode */}
             <POSTransactionModeInline settings={settings} onSave={onSave} isSaving={isSaving} />
+            </EditScope>
         </div>
     );
 }

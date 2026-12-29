@@ -265,6 +265,31 @@ export const kitchenProductionService = {
     return r.rows;
   },
 
+  /** Lean product picker for kitchen screens, including service and buffet cover items. */
+  async listProductOptions(pool: Pool) {
+    await assertEnabled(pool);
+    const cols = await pool.query<{ column_name: string }>(
+      `SELECT column_name FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'products'
+         AND column_name IN ('is_prepared_food', 'is_buffet_cover')`,
+    );
+    const present = new Set(cols.rows.map((c) => c.column_name));
+    const flag = (name: string) => (present.has(name) ? `COALESCE(p.${name}, FALSE)` : 'FALSE');
+    const r = await pool.query(
+      `SELECT
+         p.id,
+         p.name,
+         COALESCE(p.product_type, 'inventory') AS "productType",
+         ${flag('is_prepared_food')} AS "isPreparedFood",
+         ${flag('is_buffet_cover')} AS "isBuffetCover"
+       FROM products p
+       WHERE p.is_active = true
+       ORDER BY p.name ASC
+       LIMIT 500`,
+    );
+    return r.rows;
+  },
+
   async list(pool: Pool, opts?: { status?: string; limit?: number }) {
     await assertEnabled(pool);
     return kitchenProductionRepository.list(pool, opts);

@@ -8,6 +8,7 @@
  * All numbers derived from ledger/stock tables — never from UI grouping.
  */
 
+import { Can } from '../../authorization/Can';
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import {
     Download,
@@ -409,6 +410,7 @@ export default function CategoryIntelligencePage() {
                             Generate Report
                         </button>
 
+                        <Can permission="reports.export">
                         {hasData && (
                             <>
                                 <button
@@ -427,6 +429,7 @@ export default function CategoryIntelligencePage() {
                                 </button>
                             </>
                         )}
+                        </Can>
                     </div>
                 </div>
 

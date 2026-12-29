@@ -23,6 +23,7 @@ import {
 } from '../lib/offlineEventJournal';
 import type { TaxDefinitionLike } from '@shared/utils/taxCompute';
 import { persistLocalStorage, isQuotaExceededError } from '../lib/originStorageQuota';
+import { POS_CATALOG_PERMISSIONS } from '@shared/authorization/accessGroups';
 
 // ── Storage keys ──────────────────────────────────────────────
 const CATALOG_KEY = 'pos_product_catalog';
@@ -37,9 +38,6 @@ export const CATALOG_STALE_MS = 5 * 60 * 1000;
 
 /** Fired on window after syncProductCatalog() succeeds — POS search listens. */
 export const POS_CATALOG_SYNCED_EVENT = 'pos:catalog-synced';
-
-/** Permissions that may call GET /inventory/pos/catalog (must match server). */
-const POS_CATALOG_PERMISSIONS = ['pos.read', 'restaurant.read'] as const;
 
 let catalogSyncInFlight: Promise<CachedProduct[]> | null = null;
 let catalogFetchChanges: Set<string> | null = null;
@@ -727,37 +725,14 @@ async function syncProductCatalogOnce(): Promise<CachedProduct[]> {
 
         // Sales Department master for offline attribution stamps
         try {
-            const { warmSalesDepartmentOfflineCache } = await import(
+            const { warmSalesDepartmentSnapshot } = await import(
                 '../lib/salesDepartmentOfflineCache'
             );
-            await warmSalesDepartmentOfflineCache({
-                listDepartments: async () => {
-                    const dRes = await apiClient.get('/sales-departments', {
-                        params: { activeOnly: false },
-                        silentForbidden: true,
-                    } as never);
-                    return (dRes.data?.data ?? []) as Array<{
-                        id: string;
-                        code: string;
-                        name: string;
-                        isActive: boolean;
-                        archivedAt?: string | null;
-                    }>;
-                },
-                getPolicy: async () => {
-                    const pRes = await apiClient.get('/sales-departments/policy', {
-                        silentForbidden: true,
-                    } as never);
-                    return (pRes.data?.data ?? {
-                        stationMappingEnabled: false,
-                        mandatoryAttribution: false,
-                        fallbackDepartmentId: null,
-                    }) as {
-                        stationMappingEnabled: boolean;
-                        mandatoryAttribution: boolean;
-                        fallbackDepartmentId: string | null;
-                    };
-                },
+            await warmSalesDepartmentSnapshot(async () => {
+                const snap = await apiClient.get('/sales-departments/offline-snapshot', {
+                    silentForbidden: true,
+                });
+                return snap.data?.data;
             });
         } catch {
             // Non-fatal — stamp UNRESOLVED_OFFLINE when cache empty

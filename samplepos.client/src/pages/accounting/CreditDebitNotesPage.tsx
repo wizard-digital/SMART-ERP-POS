@@ -7,6 +7,7 @@
  *   @shared/zod/creditDebitNote
  */
 
+import { Can } from '../../authorization/Can';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useTransactionGuard, ZINDEX } from '../../hooks/useTransactionGuard';
@@ -196,7 +197,7 @@ function CustomerNotesTab() {
                         </Select>
                     }
                 >
-                    <Button
+                    <Can permission="customers.adjust"><Button
                         variant="outline"
                         size="sm"
                         onClick={() => setCreditPickerOpen(true)}
@@ -204,8 +205,8 @@ function CustomerNotesTab() {
                     >
                         <FileMinus className="h-4 w-4" />
                         Credit Note
-                    </Button>
-                    <Button
+                    </Button></Can>
+                    <Can permission="accounting.create"><Button
                         variant="outline"
                         size="sm"
                         onClick={() => setDebitOpen(true)}
@@ -213,7 +214,7 @@ function CustomerNotesTab() {
                     >
                         <FilePlus className="h-4 w-4" />
                         Debit Note
-                    </Button>
+                    </Button></Can>
                 </AdaptiveToolbar>
             </div>
 
@@ -476,7 +477,7 @@ function SupplierNotesTab() {
                         </Select>
                     }
                 >
-                    <Button
+                    <Can permission="accounting.create"><Button
                         variant="outline"
                         size="sm"
                         onClick={() => setCreateKind('SUPPLIER_CREDIT_NOTE')}
@@ -484,8 +485,8 @@ function SupplierNotesTab() {
                     >
                         <FileMinus className="h-4 w-4" />
                         Credit Note
-                    </Button>
-                    <Button
+                    </Button></Can>
+                    <Can permission="accounting.create"><Button
                         variant="outline"
                         size="sm"
                         onClick={() => setCreateKind('SUPPLIER_DEBIT_NOTE')}
@@ -493,7 +494,7 @@ function SupplierNotesTab() {
                     >
                         <FilePlus className="h-4 w-4" />
                         Debit Note
-                    </Button>
+                    </Button></Can>
                 </AdaptiveToolbar>
             </div>
 

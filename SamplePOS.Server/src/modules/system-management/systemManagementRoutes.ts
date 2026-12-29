@@ -2,7 +2,8 @@ import express, { Request, Response } from 'express';
 import { Pool } from 'pg';
 import { systemManagementService } from './systemManagementService.js';
 import { authenticate } from '../../middleware/auth.js';
-import { requirePermission } from '../../rbac/middleware.js';
+import { requireAnyPermission, requirePermission } from '../../rbac/middleware.js';
+import { DATA_MANAGEMENT_PERMISSIONS } from '@shared/authorization/accessGroups.js';
 import { pool as globalPool } from '../../db/pool.js';
 import logger from '../../utils/logger.js';
 import { createReadStream } from 'fs';
@@ -36,9 +37,13 @@ router.use((req, res, next) => {
     next();
 });
 
-// All system management routes require system permissions
+// Data management requires an admin permission. Other /api/system paths (GL repair) keep system.read.
 router.use(authenticate);
-router.use(requirePermission('system.read'));
+const requireDataManagement = requireAnyPermission([...DATA_MANAGEMENT_PERMISSIONS]);
+const requireSystemRead = requirePermission('system.read');
+router.use((req, res, next) =>
+  (/^\/gl(\/|$)/.test(req.path) ? requireSystemRead : requireDataManagement)(req, res, next)
+);
 
 // ============================================================================
 // BACKUP ENDPOINTS
@@ -52,7 +57,7 @@ router.use(requirePermission('system.read'));
  *   - reason: string (required) - Reason for creating backup
  *   - backupType: 'FULL' | 'MASTER_DATA_ONLY' (optional, default: FULL)
  */
-router.post('/backup', asyncHandler(async (req, res) => {
+router.post('/backup', requirePermission('admin.create'), asyncHandler(async (req, res) => {
     const pool = req.tenantPool || globalPool;
     const { reason, backupType = 'FULL' } = req.body;
 
@@ -153,7 +158,7 @@ router.get('/backups/:id', asyncHandler(async (req, res) => {
  * POST /api/system/backups/:id/verify
  * Verify backup integrity using checksum
  */
-router.post('/backups/:id/verify', asyncHandler(async (req, res) => {
+router.post('/backups/:id/verify', requirePermission('admin.create'), asyncHandler(async (req, res) => {
     const pool = req.tenantPool || globalPool;
     const { id } = req.params;
     const result = await systemManagementService.verifyBackupIntegrity(pool, id);
@@ -170,7 +175,7 @@ router.post('/backups/:id/verify', asyncHandler(async (req, res) => {
  * GET /api/system/backups/:id/download
  * Download backup file
  */
-router.get('/backups/:id/download', asyncHandler(async (req, res) => {
+router.get('/backups/:id/download', requirePermission('admin.create'), asyncHandler(async (req, res) => {
     const pool = req.tenantPool || globalPool;
     const { id } = req.params;
     const backup = await systemManagementService.getBackup(pool, id);
@@ -221,7 +226,7 @@ router.get('/backups/:id/download', asyncHandler(async (req, res) => {
  * Query:
  *   - deleteFile: boolean (optional) - Also delete the physical file
  */
-router.delete('/backups/:id', asyncHandler(async (req, res) => {
+router.delete('/backups/:id', requirePermission('admin.delete'), asyncHandler(async (req, res) => {
     const pool = req.tenantPool || globalPool;
     const { id } = req.params;
     const { deleteFile } = req.query;
@@ -248,7 +253,7 @@ router.delete('/backups/:id', asyncHandler(async (req, res) => {
  * Body:
  *   - keepCount: number (optional, default: 10)
  */
-router.post('/backups/cleanup', asyncHandler(async (req, res) => {
+router.post('/backups/cleanup', requirePermission('admin.delete'), asyncHandler(async (req, res) => {
     const pool = req.tenantPool || globalPool;
     const { keepCount = 10 } = req.body;
     const userId = req.user?.id || 'unknown';
@@ -284,7 +289,7 @@ router.post('/backups/cleanup', asyncHandler(async (req, res) => {
  *   - confirmText: string (required) - Must be exactly "RESET ALL TRANSACTIONS"
  *   - reason: string (required) - Reason for reset
  */
-router.post('/reset', asyncHandler(async (req, res) => {
+router.post('/reset', requirePermission('admin.delete'), asyncHandler(async (req, res) => {
     const pool = req.tenantPool || globalPool;
     const { confirmText, reason } = req.body;
 
@@ -346,7 +351,7 @@ router.post('/reset', asyncHandler(async (req, res) => {
  * GET /api/system/reset/preview
  * Preview what would be cleared in a reset (dry run)
  */
-router.get('/reset/preview', asyncHandler(async (req, res) => {
+router.get('/reset/preview', requirePermission('admin.delete'), asyncHandler(async (req, res) => {
     const pool = req.tenantPool || globalPool;
     const stats = await systemManagementService.getStatistics(pool);
 
@@ -390,7 +395,7 @@ router.get('/reset/preview', asyncHandler(async (req, res) => {
  * - Overwrites current database
  * - Requires backup integrity verification
  */
-router.post('/restore/:backupId', asyncHandler(async (req, res) => {
+router.post('/restore/:backupId', requirePermission('admin.update'), asyncHandler(async (req, res) => {
     const pool = req.tenantPool || globalPool;
     const { backupId } = req.params;
     const userId = req.user?.id || 'unknown';

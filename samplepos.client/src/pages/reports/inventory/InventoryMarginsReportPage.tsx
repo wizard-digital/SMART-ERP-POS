@@ -5,6 +5,7 @@
  * NOT part of valuation. NO GL. NO ABC. NO dead-stock flags.
  */
 
+import { Can } from '../../../authorization/Can';
 import { useEffect, useState } from 'react';
 import { TrendingUp, AlertTriangle, Download } from 'lucide-react';
 import { ReportBackLink } from '../../../components/reports/ReportBackLink';
@@ -80,6 +81,7 @@ export default function InventoryMarginsReportPage() {
             onChange={setAsOfDate}
             placeholder="As of"
           />
+          <Can permission="reports.export">
           {data && (
             <button
               onClick={() => {
@@ -111,6 +113,7 @@ export default function InventoryMarginsReportPage() {
               <Download className="w-4 h-4" /><span className="hidden sm:inline ml-1">Export PDF</span>
             </button>
           )}
+          </Can>
         </div>
 
         {loading && <p className="text-sm text-gray-500">Loading…</p>}

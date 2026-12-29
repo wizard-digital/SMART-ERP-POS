@@ -8,6 +8,8 @@
 import { useState } from 'react';
 import { useCurrentSession } from '../../hooks/useCashRegister';
 import { useAuth } from '../../hooks/useAuth';
+import { useHasAnyPermission } from '../../authorization/useAuthorization';
+import { CASH_REGISTER_OPERATE_PERMISSIONS } from '@shared/authorization/accessGroups';
 import { Button } from '../ui/button';
 import { Badge } from '../ui/badge';
 import { OpenRegisterDialog } from './OpenRegisterDialog';
@@ -44,6 +46,7 @@ export function RegisterStatusIndicator({
 }: RegisterStatusIndicatorProps) {
     const { data: session, posSessionPolicy, isLoading, error } = useCurrentSession();
     const { user } = useAuth();
+    const canOperate = useHasAnyPermission([...CASH_REGISTER_OPERATE_PERMISSIONS]);
     const policyDef = getPosSessionPolicyDefinition(parsePosSessionPolicy(posSessionPolicy));
     const isSessionOwner = !!session && session.userId === user?.id;
 
@@ -110,6 +113,7 @@ export function RegisterStatusIndicator({
                                 <div className="text-xs text-gray-500">
                                     Float: {formatCurrency(session.openingFloat)}
                                 </div>
+                                {canOperate && (
                                 <div className="flex gap-1 mt-2">
                                     <Button
                                         size="sm"
@@ -150,6 +154,7 @@ export function RegisterStatusIndicator({
                                         </Button>
                                     )}
                                 </div>
+                                )}
                             </div>
                         ) : (
                             <div className="space-y-2">
@@ -157,6 +162,7 @@ export function RegisterStatusIndicator({
                                 <p className="text-xs text-gray-500">
                                     {policyDef.cashierPromptBody}
                                 </p>
+                                {canOperate && (
                                 <Button
                                     size="sm"
                                     className="w-full bg-green-600 hover:bg-green-700"
@@ -168,6 +174,7 @@ export function RegisterStatusIndicator({
                                     <DollarSign className="h-4 w-4 mr-1" />
                                     {policyDef.cashierPromptAction}
                                 </Button>
+                                )}
                             </div>
                         )}
                     </PopoverContent>
@@ -216,6 +223,7 @@ export function RegisterStatusIndicator({
                                 {session.sessionNumber}
                             </span>
                         </div>
+                        {canOperate && (
                         <div className="flex gap-1">
                             <Button
                                 size="sm"
@@ -243,6 +251,7 @@ export function RegisterStatusIndicator({
                                 </Button>
                             )}
                         </div>
+                        )}
                     </>
                 ) : (
                     <>
@@ -250,6 +259,7 @@ export function RegisterStatusIndicator({
                             <AlertCircle className="h-3 w-3 mr-1" />
                             No Register Open
                         </Badge>
+                        {canOperate && (
                         <Button
                             size="sm"
                             className="bg-green-600 hover:bg-green-700"
@@ -258,6 +268,7 @@ export function RegisterStatusIndicator({
                             <DollarSign className="h-4 w-4 mr-1" />
                             {policyDef.cashierPromptAction}
                         </Button>
+                        )}
                     </>
                 )}
             </div>

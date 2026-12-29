@@ -23,10 +23,12 @@ describe('warehouseRbac', () => {
     expect(hasWarehouseTransferAccess(clerk)).toBe(true);
   });
 
-  it('allows manager legacy approve for network', () => {
-    const manager = new Set([TRANSFER_PERMISSION_KEYS.LEGACY_APPROVE]);
+  it('lets inventory.approve browse the network but not run transfers', () => {
+    const manager = new Set(['inventory.approve']);
     expect(hasWarehouseNetworkAccess(manager)).toBe(true);
-    expect(hasTransferApprovalAccess(manager)).toBe(true);
+    expect(hasWarehouseTransferAccess(manager)).toBe(false);
+    expect(hasStockRequestAccess(manager)).toBe(false);
+    expect(hasTransferApprovalAccess(manager)).toBe(false);
   });
 
   it('detects warehouse route paths', () => {

@@ -15,6 +15,9 @@ import {
   WAITER_HOME_PATH,
 } from './restaurantWaiterLockdown';
 import { shouldHideRetailPos } from './retailPosVisibility';
+import { canOpenNavPath } from '../authorization/navAccess';
+import { isInactivePermission } from '@shared/authorization/inactivePermissions';
+import { REPORT_HUB_PERMISSIONS } from '@shared/authorization/reportPermissions';
 
 export const CASHIER_HOME_PATH = '/pos';
 export const CASHIER_RESTAURANT_HOME_PATH = '/restaurant';
@@ -35,13 +38,20 @@ function permissionSet(permissions?: Iterable<string> | null): Set<string> {
 export function isCashierLockdownActive(input: {
   role?: string | null;
   permissions?: Iterable<string> | null;
+  restaurantEnabled?: boolean | null;
 }): boolean {
   if (!isCashierRole(input.role)) return false;
   const perms = permissionSet(input.permissions);
   if (perms.size === 0) return true; // login race — keep safe default
+  // Without access to the cashier home there is nothing to lock onto.
+  if (input.restaurantEnabled != null) {
+    if (!canOpenNavPath(perms, resolveCashierHomePath(input.restaurantEnabled))) return false;
+  } else if (!canOpenNavPath(perms, '/pos') && !canOpenNavPath(perms, '/restaurant')) {
+    return false;
+  }
   const defaults = new Set<string>(SYSTEM_CASHIER_PERMISSION_KEYS);
   for (const key of perms) {
-    if (!defaults.has(key)) return false;
+    if (!defaults.has(key) && !isInactivePermission(key)) return false;
   }
   return true;
 }
@@ -50,6 +60,17 @@ export function resolveCashierHomePath(restaurantEnabled?: boolean | null): stri
   return shouldHideRetailPos(restaurantEnabled)
     ? CASHIER_RESTAURANT_HOME_PATH
     : CASHIER_HOME_PATH;
+}
+
+/** Where Dashboard sends a locked-down cashier instead of showing itself, if anywhere. */
+export function cashierDashboardRedirect(input: {
+  role?: string | null;
+  permissions?: Iterable<string> | null;
+  restaurantEnabled?: boolean | null;
+}): string | null {
+  if (!isCashierLockdownActive(input)) return null;
+  const home = resolveCashierHomePath(input.restaurantEnabled);
+  return canOpenNavPath(input.permissions, home) ? home : null;
 }
 
 export type CashierPathOpts = {
@@ -96,6 +117,7 @@ export function isCashierAllowedPath(
   if (pathname === '/my/quick-login') return true;
   // Own password / 2FA. Not the rest of /settings.
   if (pathname === '/settings/security') return true;
+  if (pathname === '/settings/notifications') return true;
 
   // Align path allowlist with default Cashier grant set (ticks already in matrix).
   if (
@@ -105,14 +127,14 @@ export function isCashierAllowedPath(
     return true;
   }
   if (
-    (perms.has('reports.sales_view') || perms.has('reports.read')) &&
+    REPORT_HUB_PERMISSIONS.some((k) => perms.has(k)) &&
     (pathname === '/reports' || pathname.startsWith('/reports/'))
   ) {
     return true;
   }
   if (
     perms.has('delivery.read') &&
-    (pathname === '/delivery' || pathname.startsWith('/delivery/'))
+    (pathname === '/delivery' || pathname.startsWith('/delivery/') || pathname === '/delivery-notes')
   ) {
     return true;
   }
@@ -122,13 +144,6 @@ export function isCashierAllowedPath(
   ) {
     return true;
   }
-  if (
-    perms.has('settings.read') &&
-    (pathname === '/settings' || pathname.startsWith('/settings'))
-  ) {
-    return true;
-  }
-
   return false;
 }
 
@@ -151,11 +166,13 @@ export function resolvePostLoginPath(
       ? roleOrOpts
       : { role: roleOrOpts ?? undefined };
 
+  const intendedRoute = intendedPath?.split('?')[0];
   if (isCashierLockdownActive(opts)) {
     const home = resolveCashierHomePath(opts.restaurantEnabled);
     if (
       intendedPath &&
-      isCashierAllowedPath(intendedPath, {
+      intendedRoute &&
+      isCashierAllowedPath(intendedRoute, {
         restaurantEnabled: opts.restaurantEnabled,
         permissions: opts.permissions,
       })
@@ -170,11 +187,12 @@ export function resolvePostLoginPath(
     return intendedPath;
   }
   if (isCashierRole(opts.role)) {
-    return resolveCashierHomePath(opts.restaurantEnabled);
+    const home = resolveCashierHomePath(opts.restaurantEnabled);
+    return canOpenNavPath(opts.permissions, home) ? home : '/dashboard';
   }
 
   if (isRestaurantWaiterProfile(opts)) {
-    if (intendedPath && isWaiterAllowedPath(intendedPath)) {
+    if (intendedPath && intendedRoute && isWaiterAllowedPath(intendedRoute)) {
       return intendedPath;
     }
     return WAITER_HOME_PATH;
@@ -215,13 +233,13 @@ export function resolveCashierNavItems(
       ];
 
   const extras: CashierNavItem[] = [];
-  if (perms.has('restaurant.kitchen')) {
+  if (shouldHideRetailPos(restaurantEnabled) && perms.has('restaurant.kitchen')) {
     extras.push({ name: 'Kitchen Display', path: '/restaurant/kitchen', icon: '👨‍🍳' });
   }
   if (perms.has('expenses.read') || perms.has('expenses.create')) {
     extras.push({ name: 'Expenses', path: '/expenses', icon: '💵' });
   }
-  if (perms.has('reports.sales_view') || perms.has('reports.read')) {
+  if (REPORT_HUB_PERMISSIONS.some((k) => perms.has(k))) {
     extras.push({ name: 'Reports', path: '/reports', icon: '📈' });
   }
   if (perms.has('delivery.read')) {
@@ -229,9 +247,6 @@ export function resolveCashierNavItems(
   }
   if (perms.has('quotations.read') || perms.has('quotations.create')) {
     extras.push({ name: 'Quotations', path: '/quotations', icon: '📄' });
-  }
-  if (perms.has('settings.read')) {
-    extras.push({ name: 'Settings', path: '/settings', icon: '⚙️' });
   }
 
   const seen = new Set(base.map((i) => i.path));
@@ -244,6 +259,8 @@ export function resolveCashierNavItems(
 
   // Fail-closed: hide nav the plan does not entitle (same SSOT as full Layout).
   return base.filter((item) => {
+    if (!canOpenNavPath(perms, item.path)) return false;
+    if (!isCashierAllowedPath(item.path, { restaurantEnabled, permissions: perms })) return false;
     const feature = CASHIER_NAV_PLAN_FEATURE[item.path];
     if (!feature) return true;
     return planFeaturesAllowModule(planFeatures, feature);

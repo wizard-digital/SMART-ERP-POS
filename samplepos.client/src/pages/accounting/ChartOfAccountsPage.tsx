@@ -1,3 +1,4 @@
+import { useHasPermission } from '../../authorization/useAuthorization';
 import { useState, useEffect, useMemo } from 'react';
 import { Plus, Edit2, Trash2, Download } from 'lucide-react';
 import {
@@ -73,6 +74,8 @@ const ACCOUNT_TYPES = [
 const ITEMS_PER_PAGE = 50;
 
 const ChartOfAccountsPage = () => {
+  const canManageChart = useHasPermission('accounting.chart_manage');
+  const canExportChart = useHasPermission('accounting.export');
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
@@ -321,7 +324,7 @@ const ChartOfAccountsPage = () => {
                 </div>
               }
             >
-              <Dialog open={showCreateDialog} onOpenChange={setShowCreateDialog}>
+              {canManageChart && (<Dialog open={showCreateDialog} onOpenChange={setShowCreateDialog}>
                 <DialogTrigger asChild>
                   <Button
                     onClick={() => {
@@ -428,9 +431,9 @@ const ChartOfAccountsPage = () => {
                     </Button>
                   </DialogFooter>
                 </DialogContent>
-              </Dialog>
+              </Dialog>)}
 
-              <Button
+              {canExportChart && (<Button
                 variant="outline"
                 onClick={exportToCSV}
                 disabled={filteredAccounts.length === 0}
@@ -438,7 +441,7 @@ const ChartOfAccountsPage = () => {
               >
                 <Download className="h-4 w-4 mr-2" />
                 Export CSV
-              </Button>
+              </Button>)}
 
               <Button
                 variant="outline"
@@ -509,7 +512,7 @@ const ChartOfAccountsPage = () => {
                           </Badge>
                         </td>
                         <td className="py-3">
-                          <div className="flex items-center gap-2">
+                          {canManageChart && (<div className="flex items-center gap-2">
                             <Button
                               size="sm"
                               variant="outline"
@@ -525,7 +528,7 @@ const ChartOfAccountsPage = () => {
                             >
                               <Trash2 className="h-3 w-3" />
                             </Button>
-                          </div>
+                          </div>)}
                         </td>
                       </tr>
                     ))}

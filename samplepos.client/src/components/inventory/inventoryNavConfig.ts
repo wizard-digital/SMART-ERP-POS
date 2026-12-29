@@ -4,13 +4,15 @@
  */
 
 import {
+  hasAnyPermission,
   hasStockRequestAccess,
   hasTransferApprovalAccess,
   hasWarehouseNetworkAccess,
   WAREHOUSE_NETWORK_READ_PERMISSIONS,
+  WAREHOUSE_TRANSFER_CREATE_PERMISSIONS,
+  WAREHOUSE_TRANSFER_DISPATCH_PERMISSIONS,
+  WAREHOUSE_TRANSFER_FULFILL_PERMISSIONS,
 } from '@shared/utils/warehouseRbac';
-import { TRANSFER_PERMISSION_KEYS } from '@shared/types/transferWorkflow';
-import { legacyRoleGrantsPermission } from '@shared/authorization/legacyRoleFallback';
 import {
   INTERNAL_SUPPLY_ACCESS_PERMISSIONS,
   shouldAbsorbNavIdIntoInternalSupply,
@@ -29,6 +31,8 @@ export interface InventoryNavItem {
   matchPrefix?: string;
   /** When set, tab is hidden unless the user holds any of these RBAC keys. */
   requiredPermissions?: readonly string[];
+  /** Keys the user must also hold, on top of any one of requiredPermissions. */
+  alsoRequiredPermissions?: readonly string[];
   /** Kitchen/store-issue family — hidden unless restaurant_mode_enabled. */
   restaurantOnly?: boolean;
   /**
@@ -71,13 +75,14 @@ export const STORE_NETWORK_ROUTE_PREFIXES = [
 
 /** Core operational tabs — single-store and multistore. */
 export const INVENTORY_PRIMARY_NAV: InventoryNavItem[] = [
-  { id: 'dashboard', label: 'Dashboard', path: '/inventory', icon: '📊' },
-  { id: 'products', label: 'Products', path: '/inventory/products', icon: '🏷️' },
-  { id: 'stock', label: 'Stock', path: '/inventory/stock-levels', icon: '📦' },
+  { id: 'dashboard', label: 'Dashboard', path: '/inventory', icon: '📊', requiredPermissions: ['inventory.read'] },
+  { id: 'products', label: 'Products', path: '/inventory/products', icon: '🏷️', requiredPermissions: ['inventory.read'] },
+  { id: 'stock', label: 'Stock', path: '/inventory/stock-levels', icon: '📦', requiredPermissions: ['inventory.read'] },
   {
     id: 'goods-receipts',
     label: 'Goods Receipts',
     path: '/inventory/goods-receipts',
+    requiredPermissions: ['purchasing.read'],
     icon: '📥',
     description: 'Receive stock and attend supplier returns from one desk',
   },
@@ -85,6 +90,7 @@ export const INVENTORY_PRIMARY_NAV: InventoryNavItem[] = [
     id: 'purchase-orders',
     label: 'Purchase Orders',
     path: '/inventory/purchase-orders',
+    requiredPermissions: ['purchasing.read'],
     icon: '📝',
     requiredPlanFeature: 'purchase_orders',
   },
@@ -98,7 +104,7 @@ export const INVENTORY_PRIMARY_NAV: InventoryNavItem[] = [
     requiredPlanFeature: 'purchase_orders',
     requiredPermissions: ['purchasing.read', 'accounting.read', 'inventory.read'],
   },
-  { id: 'adjustments', label: 'Adjustments', path: '/inventory/adjustments', icon: '⚖️' },
+  { id: 'adjustments', label: 'Adjustments', path: '/inventory/adjustments', icon: '⚖️', requiredPermissions: ['inventory.adjust', 'inventory.approve'], alsoRequiredPermissions: ['inventory.read'] },
   {
     id: 'store-network',
     label: 'Store Network',
@@ -115,6 +121,7 @@ export const INVENTORY_MORE_NAV: InventoryNavItem[] = [
     id: 'uoms',
     label: 'Units of Measure',
     path: '/inventory/uoms',
+    requiredPermissions: ['inventory.read'],
     icon: '📐',
     group: 'master',
     description: 'Define BOX, PCS, and conversion factors for MUoM products',
@@ -123,6 +130,7 @@ export const INVENTORY_MORE_NAV: InventoryNavItem[] = [
     id: 'batches',
     label: 'Batch Management',
     path: '/inventory/batches',
+    requiredPermissions: ['inventory.read'],
     icon: '🧪',
     group: 'operations',
     description: 'Lot numbers, expiry dates, and FEFO batch traceability',
@@ -131,6 +139,7 @@ export const INVENTORY_MORE_NAV: InventoryNavItem[] = [
     id: 'quarantine',
     label: 'Quarantine',
     path: '/inventory/quarantine',
+    requiredPermissions: ['inventory.read'],
     icon: '🚧',
     group: 'operations',
     description:
@@ -154,6 +163,7 @@ export const INVENTORY_MORE_NAV: InventoryNavItem[] = [
       'kitchen.production.read',
       'kitchen.production.create',
       'kitchen.production.post',
+      'kitchen.production.reverse',
       'inventory.adjust',
     ],
   },
@@ -165,13 +175,14 @@ export const INVENTORY_MORE_NAV: InventoryNavItem[] = [
     group: 'operations',
     description:
       'Dispatch goods to another company (signed .sptx export); inbound partner packages live under Goods Receipts',
-    // Same gate as Stock Transfer dispatch (tenants whose RBAC catalog predates the transfer keys use legacy approve).
-    requiredPermissions: [TRANSFER_PERMISSION_KEYS.DISPATCH, TRANSFER_PERMISSION_KEYS.LEGACY_APPROVE],
+    // Same gate as Stock Transfer dispatch.
+    requiredPermissions: WAREHOUSE_TRANSFER_DISPATCH_PERMISSIONS,
   },
   {
     id: 'stock-movements',
     label: 'Movement History',
     path: '/inventory/stock-movements',
+    requiredPermissions: ['inventory.read'],
     icon: '📋',
     group: 'audit',
     description: 'Full stock ledger — sales, GRNs, adjustments, transfers',
@@ -180,6 +191,7 @@ export const INVENTORY_MORE_NAV: InventoryNavItem[] = [
     id: 'barcode-lookup',
     label: 'Barcode Lookup',
     path: '/inventory/barcode-lookup',
+    requiredPermissions: ['inventory.read'],
     icon: '📡',
     group: 'audit',
     description: 'Scan or search barcodes to find products quickly',
@@ -188,6 +200,7 @@ export const INVENTORY_MORE_NAV: InventoryNavItem[] = [
     id: 'reports',
     label: 'Inventory Reports',
     path: '/reports',
+    requiredPermissions: ['reports.inventory_view'],
     icon: '📊',
     group: 'audit',
     matchPrefix: '/reports',
@@ -210,19 +223,14 @@ export const STORE_NETWORK_NAV: InventoryNavItem[] = [
     label: 'Assortment',
     path: '/inventory/store-network/assortment',
     icon: '🧩',
-    requiredPermissions: ['inventory.manage', TRANSFER_PERMISSION_KEYS.LEGACY_APPROVE],
+    requiredPermissions: ['inventory.manage'],
   },
   {
     id: 'transfers',
     label: 'Transfers',
     path: '/inventory/store-transfers',
     icon: '🚚',
-    requiredPermissions: [
-      TRANSFER_PERMISSION_KEYS.REQUEST,
-      TRANSFER_PERMISSION_KEYS.DIRECT,
-      TRANSFER_PERMISSION_KEYS.OVERRIDE,
-      TRANSFER_PERMISSION_KEYS.LEGACY_APPROVE,
-    ],
+    requiredPermissions: WAREHOUSE_TRANSFER_CREATE_PERMISSIONS,
   },
   {
     id: 'internal-supply',
@@ -240,14 +248,14 @@ export const STORE_NETWORK_NAV: InventoryNavItem[] = [
     label: 'Stock Counts',
     path: '/inventory/stock-counts',
     icon: '🔢',
-    requiredPermissions: WAREHOUSE_NETWORK_READ_PERMISSIONS,
+    requiredPermissions: ['inventory.read'],
   },
   {
     id: 'quarantine',
     label: 'Quarantine',
     path: '/inventory/quarantine',
     icon: '🚧',
-    requiredPermissions: WAREHOUSE_NETWORK_READ_PERMISSIONS,
+    requiredPermissions: ['inventory.read'],
   },
   {
     id: 'transfer-approvals',
@@ -256,12 +264,7 @@ export const STORE_NETWORK_NAV: InventoryNavItem[] = [
     icon: '✅',
     /** When requisition engine on → Internal supply Fulfill; keep for non-requisition Multistore */
     hideWhenInternalSupplyWorkbench: true,
-    requiredPermissions: [
-      TRANSFER_PERMISSION_KEYS.APPROVE,
-      TRANSFER_PERMISSION_KEYS.DISPATCH,
-      TRANSFER_PERMISSION_KEYS.RECEIVE,
-      TRANSFER_PERMISSION_KEYS.LEGACY_APPROVE,
-    ],
+    requiredPermissions: WAREHOUSE_TRANSFER_FULFILL_PERMISSIONS,
   },
   {
     id: 'locations',
@@ -275,7 +278,7 @@ export const STORE_NETWORK_NAV: InventoryNavItem[] = [
     label: 'Settings',
     path: '/inventory/store-network/settings',
     icon: '⚙️',
-    requiredPermissions: ['settings.update', TRANSFER_PERMISSION_KEYS.LEGACY_APPROVE],
+    requiredPermissions: ['admin.update', 'inventory.manage'],
   },
 ];
 
@@ -345,25 +348,44 @@ export function groupInventoryMoreNav(tabs: InventoryNavItem[]): Array<{
     .filter((section) => section.items.length > 0);
 }
 
-function canSeeNavItem(
-  tab: InventoryNavItem,
-  permissions: Set<string>,
-  userRole?: string,
-): boolean {
-  if (!tab.requiredPermissions?.length) return true;
-  const useLegacy = permissions.size === 0;
-  return tab.requiredPermissions.some(
-    (key) => permissions.has(key) || (useLegacy && legacyRoleGrantsPermission(userRole, key)),
-  );
+function canSeeNavItem(tab: InventoryNavItem, permissions: Set<string>): boolean {
+  if (!tab.requiredPermissions?.length) return false;
+  if (tab.alsoRequiredPermissions?.some((key) => !permissions.has(key))) return false;
+  return tab.requiredPermissions.some((key) => permissions.has(key));
 }
 
-/** Filter nav items by RBAC permission keys (manager/admin legacy fallback). */
+/** Filter nav items by RBAC permission keys. */
 export function filterInventoryNavByPermissions(
   tabs: InventoryNavItem[],
   permissions: Set<string>,
-  userRole?: string,
 ): InventoryNavItem[] {
-  return tabs.filter((tab) => canSeeNavItem(tab, permissions, userRole));
+  return tabs.filter((tab) => canSeeNavItem(tab, permissions));
+}
+
+/** Point the Store Network tab at the first section the user may open. */
+export function resolveStoreNetworkEntry(
+  primary: InventoryNavItem[],
+  sections: InventoryNavItem[],
+  permissions: Set<string>,
+): InventoryNavItem[] {
+  const entry = filterInventoryNavByPermissions(sections, permissions).find((t) => t.id !== 'quarantine');
+  return primary.map((tab) =>
+    tab.id === 'store-network' && entry
+      ? { ...tab, path: entry.path, requiredPermissions: entry.requiredPermissions }
+      : tab,
+  );
+}
+
+export function isInventoryPrimaryNavActive(pathname: string, tab: InventoryNavItem): boolean {
+  if (tab.id === 'store-network') return isStoreNetworkSectionPath(pathname);
+  return isInventoryNavActive(pathname, tab.path);
+}
+
+/** Whether the user may open an inventory destination linked from inside Inventory. */
+export function canOpenInventoryPath(permissions: Set<string>, path: string): boolean {
+  if (path.startsWith('/inventory/internal-supply')) return hasAnyPermission(permissions, INTERNAL_SUPPLY_ACCESS_PERMISSIONS);
+  const tab = [...STORE_NETWORK_NAV, ...INVENTORY_PRIMARY_NAV, ...INVENTORY_MORE_NAV].find((t) => t.path === path);
+  return tab ? canSeeNavItem(tab, permissions) : false;
 }
 
 /** Hide multistore / restaurant / store-issue / requisition tabs when those flags are off. */

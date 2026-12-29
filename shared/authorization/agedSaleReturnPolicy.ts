@@ -2,7 +2,7 @@
  * Aged sale return policy — SSOT.
  *
  * Customer returns / exchanges on sales older than one month (30 calendar days)
- * may only be performed by absolute ADMIN (users.role = ADMIN).
+ * may only be performed by a user whose role has admin.update ticked.
  *
  * Enforced server-side in salesService.refundSale (and thus guided exchange).
  * UI mirrors the rule for clarity; server is authoritative.
@@ -13,10 +13,15 @@ export const AGED_SALE_RETURN_DAYS = 30;
 
 export const ERR_REFUND_AGED_ADMIN_ONLY = 'ERR_REFUND_AGED_ADMIN_ONLY';
 
-/** Absolute admin — same convention as RBAC middleware (users.role = ADMIN). */
-export function isAbsoluteAdminRole(role: string | null | undefined): boolean {
-  const r = (role || '').toUpperCase();
-  return r === 'ADMIN' || r === 'SUPER_ADMIN';
+/** RBAC tick that authorizes administrator-only overrides. */
+export const ADMIN_OVERRIDE_PERMISSION = 'admin.update';
+
+export function hasAdminOverride(permissions: Iterable<string> | null | undefined): boolean {
+  if (!permissions || typeof permissions === 'string') return false;
+  for (const key of permissions) {
+    if (key === ADMIN_OVERRIDE_PERMISSION) return true;
+  }
+  return false;
 }
 
 /**
@@ -48,7 +53,7 @@ export function isAgedSaleReturn(
 export function canProcessAgedSaleReturn(params: {
   saleDate: string;
   asOfDate: string;
-  actorRole: string | null | undefined;
+  actorPermissions: Iterable<string> | null | undefined;
   limitDays?: number;
 }): { allowed: boolean; ageDays: number; requiresAdmin: boolean } {
   const ageDays = calendarDaysBetween(params.saleDate, params.asOfDate);
@@ -58,7 +63,7 @@ export function canProcessAgedSaleReturn(params: {
     return { allowed: true, ageDays, requiresAdmin: false };
   }
   return {
-    allowed: isAbsoluteAdminRole(params.actorRole),
+    allowed: hasAdminOverride(params.actorPermissions),
     ageDays,
     requiresAdmin: true,
   };
@@ -67,6 +72,6 @@ export function canProcessAgedSaleReturn(params: {
 export function agedSaleReturnDeniedMessage(ageDays: number, limitDays = AGED_SALE_RETURN_DAYS): string {
   return (
     `This sale is ${ageDays} days old. Customer returns more than ${limitDays} days after the sale ` +
-    `can only be processed by an ADMIN.`
+    `require the ${ADMIN_OVERRIDE_PERMISSION} permission.`
   );
 }

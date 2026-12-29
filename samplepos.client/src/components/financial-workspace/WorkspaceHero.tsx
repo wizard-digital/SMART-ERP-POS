@@ -1,4 +1,6 @@
 import { useNavigate } from 'react-router-dom';
+import { useCanFollowLink } from '../../authorization/useCanFollowLink';
+import { useHasPermission } from '../../authorization/useAuthorization';
 import { ArrowRight, CheckCircle, Clock } from 'lucide-react';
 import type { WorkspaceHeroData } from '../../lib/financialWorkspace';
 import { estimateResolutionLabel } from '../../lib/financialWorkspace';
@@ -11,6 +13,8 @@ interface Props {
 
 export function WorkspaceHero({ hero, periodLabel, onScrollToQueue }: Props) {
     const navigate = useNavigate();
+    const canFollow = useCanFollowLink();
+    const canClosePeriod = useHasPermission('accounting.period_manage');
     const today = new Date().toLocaleDateString(undefined, {
         weekday: 'long',
         month: 'long',
@@ -20,10 +24,11 @@ export function WorkspaceHero({ hero, periodLabel, onScrollToQueue }: Props) {
 
     const handleContinue = () => {
         if (hero.nextAction) {
-            if (hero.nextAction.path.startsWith('/')) {
+            if (!hero.nextAction.path.startsWith('/')) return;
+            if (canFollow(hero.nextAction.path)) {
                 navigate(hero.nextAction.path);
+                return;
             }
-            return;
         }
         onScrollToQueue?.();
     };
@@ -85,7 +90,7 @@ export function WorkspaceHero({ hero, periodLabel, onScrollToQueue }: Props) {
                             <ArrowRight className="h-4 w-4" />
                         </button>
                     )}
-                    {hero.readyToClose && (
+                    {hero.readyToClose && canClosePeriod && (
                         <button
                             type="button"
                             onClick={() => navigate('/accounting/periods')}

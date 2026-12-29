@@ -7,6 +7,7 @@ import { Pool } from 'pg';
 import { z } from 'zod';
 import { authenticate } from '../../middleware/auth.js';
 import { requirePermission, requireAnyPermission } from '../../rbac/middleware.js';
+import { SUPPLIER_PAYMENT_READ_PERMISSIONS } from '@shared/authorization/accessGroups.js';
 import * as supplierPaymentService from './supplierPaymentService.js';
 import Decimal from 'decimal.js';
 import logger from '../../utils/logger.js';
@@ -141,6 +142,7 @@ export function createSupplierPaymentRoutes(pool: Pool): Router {
 
     // Apply authentication to all routes
     router.use(authenticate);
+  const requireSupplierPaymentRead = requireAnyPermission([...SUPPLIER_PAYMENT_READ_PERMISSIONS]);
 
     // Resolve tenant pool for multi-tenant support
     const p = (req: Request): Pool => (req as unknown as { tenantPool?: Pool }).tenantPool || pool;
@@ -152,6 +154,7 @@ export function createSupplierPaymentRoutes(pool: Pool): Router {
     // Get all supplier payments
     router.get(
         '/payments',
+        requireSupplierPaymentRead,
         asyncHandler(async (req, res) => {
             const query = PaymentsQuerySchema.parse(req.query);
 
@@ -175,6 +178,7 @@ export function createSupplierPaymentRoutes(pool: Pool): Router {
     // Get supplier payment by ID
     router.get(
         '/payments/:id',
+        requireSupplierPaymentRead,
         asyncHandler(async (req, res) => {
             const { id } = UuidParamSchema.parse(req.params);
             const payment = await supplierPaymentService.getSupplierPaymentById(p(req), id);
@@ -252,6 +256,7 @@ export function createSupplierPaymentRoutes(pool: Pool): Router {
     // Get payment allocations
     router.get(
         '/payments/:id/allocations',
+        requireSupplierPaymentRead,
         asyncHandler(async (req, res) => {
             const { id } = UuidParamSchema.parse(req.params);
             const allocations = await supplierPaymentService.getPaymentAllocations(p(req), id);
@@ -340,7 +345,7 @@ export function createSupplierPaymentRoutes(pool: Pool): Router {
     // ============================================================
 
     // Get supplier invoice summary stats (total, unpaid, outstanding)
-    router.get('/invoices/summary', async (_req: Request, res: Response) => {
+    router.get('/invoices/summary', requireSupplierPaymentRead, async (_req: Request, res: Response) => {
         try {
             const summary = await supplierPaymentService.getInvoiceSummary(
                 (_req as unknown as { tenantPool?: Pool }).tenantPool || pool
@@ -408,6 +413,7 @@ export function createSupplierPaymentRoutes(pool: Pool): Router {
     // Get supplier invoice with full details (line items + allocations)
     router.get(
         '/invoices/:id/details',
+        requireSupplierPaymentRead,
         asyncHandler(async (req, res) => {
             const { id } = UuidParamSchema.parse(req.params);
             const details = await supplierPaymentService.getSupplierInvoiceWithDetails(p(req), id);
@@ -421,6 +427,7 @@ export function createSupplierPaymentRoutes(pool: Pool): Router {
     // Legacy PDF path — redirect to documents SSOT (same pattern as customer /invoices/:id/export.pdf)
     router.get(
         '/invoices/:id/pdf',
+        requireSupplierPaymentRead,
         asyncHandler(async (req, res) => {
             res.redirect(307, `/api/documents/SUPPLIER_INVOICE/${req.params.id}`);
         }),
@@ -434,6 +441,7 @@ export function createSupplierPaymentRoutes(pool: Pool): Router {
     // Must be registered before /invoices/:id to avoid ambiguous match
     router.get(
         '/invoices/unpaid-all',
+        requireSupplierPaymentRead,
         asyncHandler(async (req, res) => {
             const query = z.object({
                 asOfDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
@@ -558,6 +566,7 @@ export function createSupplierPaymentRoutes(pool: Pool): Router {
     // Get supplier invoice by ID
     router.get(
         '/invoices/:id',
+        requireSupplierPaymentRead,
         asyncHandler(async (req, res) => {
             const { id } = UuidParamSchema.parse(req.params);
             const invoice = await supplierPaymentService.getSupplierInvoiceById(p(req), id);
@@ -675,6 +684,7 @@ export function createSupplierPaymentRoutes(pool: Pool): Router {
     // Get outstanding invoices for a supplier
     router.get(
         '/suppliers/:supplierId/outstanding-invoices',
+        requireSupplierPaymentRead,
         asyncHandler(async (req, res) => {
             const { supplierId } = SupplierIdParamSchema.parse(req.params);
             const invoices = await supplierPaymentService.getOutstandingInvoices(p(req), supplierId);
@@ -685,6 +695,7 @@ export function createSupplierPaymentRoutes(pool: Pool): Router {
     // Get ALL invoices for a supplier (with line item counts)
     router.get(
         '/suppliers/:supplierId/invoices',
+        requireSupplierPaymentRead,
         asyncHandler(async (req, res) => {
             const { supplierId } = SupplierIdParamSchema.parse(req.params);
             const invoices = await supplierPaymentService.getSupplierInvoicesBySupplier(

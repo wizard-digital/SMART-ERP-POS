@@ -7,7 +7,7 @@ import { useSessionKeepalive } from '../hooks/useSessionKeepalive';
 import { useGlobalSessionActivity } from '../hooks/useGlobalSessionActivity';
 import { setupAuthBroadcastListener, onAuthBroadcast, broadcastAuthEvent } from '../lib/authBroadcast';
 import { setupOfflineQueueAutoFlush } from '../lib/offlineRequestQueue';
-import { setupSessionResumeAuth } from '../lib/sessionResumeCoordinator';
+import { registerSessionResume, setupSessionResumeAuth } from '../lib/sessionResumeCoordinator';
 import { takeRememberedSubscriptionId, clearRememberedSubscriptionId } from '../lib/pushSubscription';
 // INVARIANT_SESSION_RESUME_INTEGRITY_v1 — proactive tab-resume auth + TOKEN_REFRESH peer sync
 import { isUserActiveOrGuarded, isTransactionGuardActive } from '../lib/sessionActivity';
@@ -35,6 +35,7 @@ import '../lib/offlineEventJournal';
 import type { AxiosError } from 'axios';
 import { HandledApiError, isHandledForbiddenError } from '../utils/errorHandler';
 import type { UserRole } from '../types';
+import { PERMISSIONS_CHANGED_EVENT, SessionPermissionsContext } from '../authorization/sessionPermissions';
 
 interface User {
   id: string;
@@ -68,18 +69,26 @@ interface AuthProviderProps {
 // Setup axios interceptors once on load
 setupAxiosInterceptors();
 
-type PermissionFetchResult = { keys: string[]; roleNames: string[] };
+type PermissionFetchResult = { ok: boolean; keys: string[]; roleNames: string[] };
+
+const PERMISSION_FETCH_FAILED: PermissionFetchResult = { ok: false, keys: [], roleNames: [] };
+const PERMISSION_REFRESH_INTERVAL_MS = 60_000;
+
+
+function sameList(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((v, i) => v === b[i]);
+}
 
 /**
  * Fetch permissions from /rbac/me/permissions using raw fetch (no axios dependency
  * risk during auth init). Returns permission keys + RBAC role names when present.
- * Empty keys means "unavailable / failed" — callers must not treat it as
- * "user has zero permissions" without consulting same-user cache policy.
+ * ok=false means the server could not be asked; ok=true with no keys means
+ * the user genuinely holds no permissions.
  */
 async function fetchPermissionPayload(): Promise<PermissionFetchResult> {
   try {
     const token = localStorage.getItem('auth_token');
-    if (!token) return { keys: [], roleNames: [] };
+    if (!token) return PERMISSION_FETCH_FAILED;
 
     const baseUrl = import.meta.env.VITE_API_BASE_URL || '/api';
     const res = await fetch(`${baseUrl}/rbac/me/permissions`, {
@@ -87,7 +96,7 @@ async function fetchPermissionPayload(): Promise<PermissionFetchResult> {
     });
     if (!res.ok) {
       console.warn(`[Auth] Permission fetch HTTP ${res.status} — keeping prior same-user cache if any`);
-      return { keys: [], roleNames: [] };
+      return PERMISSION_FETCH_FAILED;
     }
 
     const json = await res.json();
@@ -97,13 +106,13 @@ async function fetchPermissionPayload(): Promise<PermissionFetchResult> {
         if (p.roleName) roleNames.add(p.roleName);
         return p.permissionKey;
       });
-      return { keys, roleNames: [...roleNames] };
+      return { ok: true, keys, roleNames: [...roleNames] };
     }
     console.warn('[Auth] Permission fetch returned unexpected shape');
-    return { keys: [], roleNames: [] };
+    return PERMISSION_FETCH_FAILED;
   } catch (err) {
     console.warn('[Auth] Permission fetch failed (offline/network):', err instanceof Error ? err.message : err);
-    return { keys: [], roleNames: [] };
+    return PERMISSION_FETCH_FAILED;
   }
 }
 
@@ -264,7 +273,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
 
           // Then fetch fresh permissions from server (updates cache)
           const freshPerms = await fetchPermissionPayload();
-          if (freshPerms.keys.length > 0) {
+          if (freshPerms.ok) {
             setPermissionKeys(freshPerms.keys);
             setRbacRoleNames(freshPerms.roleNames);
             persistAuthStorage('rbac_permissions', JSON.stringify(freshPerms.keys));
@@ -378,12 +387,13 @@ export function AuthProvider({ children }: AuthProviderProps) {
       localStorage.removeItem('token_expiry');
       persistAuthStorage('auth_token', token);
     }
+    if (!sameUserCachedPerms) localStorage.removeItem('rbac_permissions');
     persistAuthStorage('user', JSON.stringify(userData));
 
     // ERP pattern: fetch permissions BEFORE marking authenticated
     // This prevents the race where routes render with empty permissions
     const perms = await fetchPermissionPayload();
-    if (perms.keys.length > 0) {
+    if (perms.ok) {
       setPermissionKeys(perms.keys);
       setRbacRoleNames(perms.roleNames);
       persistAuthStorage('rbac_permissions', JSON.stringify(perms.keys));
@@ -412,13 +422,40 @@ export function AuthProvider({ children }: AuthProviderProps) {
 
   /** Force re-fetch permissions from server */
   const refreshPermissions = useCallback(async () => {
+    const actor = localStorage.getItem('user');
     const perms = await fetchPermissionPayload();
-    if (perms.keys.length > 0) {
-      setPermissionKeys(perms.keys);
-      setRbacRoleNames(perms.roleNames);
-      persistAuthStorage('rbac_permissions', JSON.stringify(perms.keys));
+    if (!perms.ok || !actor || localStorage.getItem('user') !== actor) return;
+    setPermissionKeys((prev) => (sameList(prev, perms.keys) ? prev : perms.keys));
+    setRbacRoleNames((prev) => (sameList(prev, perms.roleNames) ? prev : perms.roleNames));
+    const serialized = JSON.stringify(perms.keys);
+    if (localStorage.getItem('rbac_permissions') !== serialized) {
+      persistAuthStorage('rbac_permissions', serialized);
     }
   }, []);
+
+  // Keep an open session in step with changes made in Role Management.
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    let last = Date.now();
+    const refresh = (force = false) => {
+      if (!navigator.onLine || document.visibilityState === 'hidden') return;
+      if (!force && Date.now() - last < PERMISSION_REFRESH_INTERVAL_MS / 2) return;
+      last = Date.now();
+      void refreshPermissions();
+    };
+    const onTick = () => refresh();
+    const onChanged = () => refresh(true);
+    const timer = window.setInterval(onTick, PERMISSION_REFRESH_INTERVAL_MS);
+    const unregisterResume = registerSessionResume(onTick, { phase: 'after', delayMs: 2000 });
+    window.addEventListener('online', onChanged);
+    window.addEventListener(PERMISSIONS_CHANGED_EVENT, onChanged);
+    return () => {
+      window.clearInterval(timer);
+      unregisterResume();
+      window.removeEventListener('online', onChanged);
+      window.removeEventListener(PERMISSIONS_CHANGED_EVENT, onChanged);
+    };
+  }, [isAuthenticated, refreshPermissions]);
 
   const logout = useCallback(() => {
     try {
@@ -574,7 +611,9 @@ export function AuthProvider({ children }: AuthProviderProps) {
 
   return (
     <AuthContext.Provider value={{ user, isAuthenticated, isLoading, permissions, rbacRoleNames, refreshPermissions, login, logout }}>
-      {children}
+      <SessionPermissionsContext.Provider value={permissions}>
+        {children}
+      </SessionPermissionsContext.Provider>
     </AuthContext.Provider>
   );
 }

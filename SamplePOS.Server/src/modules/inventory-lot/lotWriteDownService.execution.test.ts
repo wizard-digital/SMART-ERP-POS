@@ -118,8 +118,9 @@ function makePool(batch: ReturnType<typeof makeBatch>, actorRole = 'ADMIN') {
       if (s === 'BEGIN' || s === 'COMMIT' || s === 'ROLLBACK') {
         return { rows: [], rowCount: 0 };
       }
-      if (s.includes('SELECT role FROM users')) {
-        return { rows: [{ role: actorRole }], rowCount: 1 };
+      if (s.includes('FROM rbac_user_roles')) {
+        const key = actorRole === 'ADMIN' ? 'admin.update' : 'inventory.adjust';
+        return { rows: [{ permission_key: key }], rowCount: 1 };
       }
       if (s.includes('FOR UPDATE OF b')) {
         return { rows: [live], rowCount: 1 };

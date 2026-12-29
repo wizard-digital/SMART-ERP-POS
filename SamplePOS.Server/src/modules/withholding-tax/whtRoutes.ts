@@ -4,17 +4,20 @@
 
 import { Router } from 'express';
 import { authenticate } from '../../middleware/auth.js';
-import { requirePermission } from '../../rbac/middleware.js';
+import { requirePermission, requireAnyPermission } from '../../rbac/middleware.js';
+import { ACCOUNTING_READ_PERMISSIONS, WHT_LOOKUP_PERMISSIONS } from '@shared/authorization/accessGroups.js';
 import { asyncHandler, ValidationError } from '../../middleware/errorHandler.js';
 import * as whtService from './whtService.js';
 
 const router = Router();
+const requireWhtLookup = requireAnyPermission([...WHT_LOOKUP_PERMISSIONS]);
+const requireWhtRead = requireAnyPermission([...ACCOUNTING_READ_PERMISSIONS, 'reports.financial_view']);
 
 // =========================================
 // WHT TYPE CONFIGURATION
 // =========================================
 
-router.get('/types', authenticate, asyncHandler(async (req, res) => {
+router.get('/types', authenticate, requireWhtLookup, asyncHandler(async (req, res) => {
   const types = await whtService.getWhtTypes(req.tenantPool);
   res.json({ success: true, data: types });
 }));
@@ -33,7 +36,7 @@ router.put('/types/:id', authenticate, requirePermission('accounting.manage'), a
 // WHT CALCULATION & APPLICATION
 // =========================================
 
-router.post('/calculate', authenticate, asyncHandler(async (req, res) => {
+router.post('/calculate', authenticate, requireWhtLookup, asyncHandler(async (req, res) => {
   const { whtTypeId, baseAmount, side } = req.body;
   if (!whtTypeId || baseAmount === undefined) throw new ValidationError('whtTypeId and baseAmount required');
   if (side != null && side !== 'SUPPLIER' && side !== 'CUSTOMER') {
@@ -73,7 +76,7 @@ router.post('/recover', authenticate, requirePermission('accounting.manage'), as
 // WHT REPORTING
 // =========================================
 
-router.get('/balance', authenticate, asyncHandler(async (req, res) => {
+router.get('/balance', authenticate, requireWhtRead, asyncHandler(async (req, res) => {
   const balances = await whtService.getWhtBalances(req.tenantPool);
   // Keep legacy payable fields at top level for existing clients.
   res.json({
@@ -87,7 +90,7 @@ router.get('/balance', authenticate, asyncHandler(async (req, res) => {
   });
 }));
 
-router.get('/certificates', authenticate, asyncHandler(async (req, res) => {
+router.get('/certificates', authenticate, requireWhtRead, asyncHandler(async (req, res) => {
   const { startDate, endDate, supplierId, customerId } = req.query;
   const certificates = await whtService.listWhtCertificates(
     {
@@ -101,7 +104,7 @@ router.get('/certificates', authenticate, asyncHandler(async (req, res) => {
   res.json({ success: true, data: certificates });
 }));
 
-router.get('/entries', authenticate, asyncHandler(async (req, res) => {
+router.get('/entries', authenticate, requireWhtRead, asyncHandler(async (req, res) => {
   const { startDate, endDate } = req.query;
   if (!startDate || !endDate) throw new ValidationError('startDate and endDate required');
   const entries = await whtService.getWhtEntries(startDate as string, endDate as string, req.tenantPool);

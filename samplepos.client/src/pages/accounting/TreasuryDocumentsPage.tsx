@@ -3,6 +3,8 @@
  * Reverse is restricted server-side to accounting.manage.
  */
 
+import { Can } from '../../authorization/Can';
+import { LIQUIDITY_WRITE_PERMISSIONS } from '@shared/authorization/accessGroups';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../../utils/api';
 import { Button } from '../../components/ui/button';
@@ -278,7 +280,7 @@ export default function TreasuryDocumentsPage({ embedded = false }: { embedded?:
               </div>
 
               {canReverse(selected) && !showReverseForm && (
-                <Button
+                <Can anyOf={[...LIQUIDITY_WRITE_PERMISSIONS]}><Button
                   variant="outline"
                   size="sm"
                   className="text-amber-800 border-amber-300"
@@ -286,7 +288,7 @@ export default function TreasuryDocumentsPage({ embedded = false }: { embedded?:
                 >
                   <Undo2 className="h-4 w-4 mr-1.5" />
                   Reverse document
-                </Button>
+                </Button></Can>
               )}
 
               {showReverseForm && canReverse(selected) && (

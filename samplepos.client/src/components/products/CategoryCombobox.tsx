@@ -1,3 +1,5 @@
+import { useHasAnyPermission } from '../../authorization/useAuthorization';
+import { CATEGORY_CREATE_PERMISSIONS } from '@shared/authorization/accessGroups';
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { pricingApi } from '../../api/pricing';
@@ -50,7 +52,8 @@ export default function CategoryCombobox({ value, onChange, disabled = false }: 
   const categories = categoriesData?.data ?? [];
 
   const exactMatch = categories.find((c) => productCategoryNamesEqual(c.name, search));
-  const showCreateOption = shouldOfferCreateProductCategory({
+  const canCreateCategory = useHasAnyPermission([...CATEGORY_CREATE_PERMISSIONS]);
+  const showCreateOption = canCreateCategory && shouldOfferCreateProductCategory({
     search,
     isLoading,
     searchHitNames: categories.map((c) => c.name),

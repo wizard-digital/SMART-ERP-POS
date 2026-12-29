@@ -2,6 +2,8 @@
  * VAT Remittance worksheet — ADR-005 Phase 3C
  * Posts Treasury Document VAT_REMITTANCE (DR 2300 / CR liquidity).
  */
+import { useHasPermission } from '../../authorization/useAuthorization';
+import { Can } from '../../authorization/Can';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Landmark, Loader2, ShieldAlert } from 'lucide-react';
@@ -113,7 +115,8 @@ export default function VatRemittancePage() {
     }
   };
 
-  useSubmitOnEnter(true, canSubmit, () => void handleRemit());
+  const mayRemit = useHasPermission('accounting.manage');
+  useSubmitOnEnter(mayRemit, canSubmit, () => void handleRemit());
 
   return (
     <div className="space-y-6 p-6 max-w-3xl">
@@ -251,7 +254,7 @@ export default function VatRemittancePage() {
             disabled={!featureOn}
           />
         </div>
-        <Button type="button" onClick={() => void handleRemit()} disabled={!canSubmit}>
+        <Can permission="accounting.manage"><Button type="button" onClick={() => void handleRemit()} disabled={!canSubmit}>
           {remitMutation.isPending ? (
             <>
               <Loader2 className="h-4 w-4 mr-2 animate-spin" />
@@ -260,7 +263,7 @@ export default function VatRemittancePage() {
           ) : (
             'Post VAT remittance'
           )}
-        </Button>
+        </Button></Can>
       </div>
     </div>
   );

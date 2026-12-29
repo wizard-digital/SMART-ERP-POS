@@ -10,6 +10,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import Layout from '../../components/Layout';
+import { useHasPermission } from '../../authorization/useAuthorization';
 import distributionApi, {
   type SalesOrderLine,
   type Delivery,
@@ -34,6 +35,11 @@ const STATUS_COLORS: Record<string, string> = {
 };
 
 export default function DistSalesOrderDetailPage() {
+  const canUpdate = useHasPermission('distribution.update');
+  const canCreateDelivery = useHasPermission('delivery.create');
+  const canReadDelivery = useHasPermission('delivery.read');
+  const canReadInvoices = useHasPermission('accounting.read');
+  const canPostPayment = useHasPermission('accounting.post') && canReadInvoices;
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -52,7 +58,7 @@ export default function DistSalesOrderDetailPage() {
   const { data: deliveriesData } = useQuery({
     queryKey: ['dist-deliveries', id],
     queryFn: () => distributionApi.listDeliveries({ salesOrderId: id!, limit: 50 }),
-    enabled: !!id,
+    enabled: !!id && canReadDelivery,
   });
   const deliveries = deliveriesData?.data ?? [];
 
@@ -60,7 +66,7 @@ export default function DistSalesOrderDetailPage() {
   const { data: invoicesData } = useQuery({
     queryKey: ['dist-invoices', id],
     queryFn: () => distributionApi.listInvoices({ salesOrderId: id!, limit: 50 }),
-    enabled: !!id,
+    enabled: !!id && canReadInvoices,
   });
   const invoices = invoicesData?.data ?? [];
 
@@ -68,7 +74,7 @@ export default function DistSalesOrderDetailPage() {
   const { data: clearingData } = useQuery({
     queryKey: ['dist-clearing', order?.customerId],
     queryFn: () => distributionApi.getClearingScreen(order!.customerId),
-    enabled: !!order?.customerId && activeTab === 'payment',
+    enabled: canPostPayment && !!order?.customerId && activeTab === 'payment',
   });
 
   // ─── Delivery State ───────────────────────────
@@ -134,7 +140,7 @@ export default function DistSalesOrderDetailPage() {
       toast.success(`Delivery ${result.delivery.deliveryNumber} + Invoice ${result.invoice.invoiceNumber} created`);
       invalidateAll();
       setShowDelivery(false);
-      setActiveTab('deliveries');
+      if (canReadDelivery) setActiveTab('deliveries');
     },
     onError: (err: { response?: { data?: { error?: string } } }) => {
       toast.error(err.response?.data?.error ?? 'Failed to create delivery');
@@ -214,9 +220,9 @@ export default function DistSalesOrderDetailPage() {
 
   const tabs: { key: TabKey; label: string; badge?: number | string }[] = [
     { key: 'lines', label: 'Order Lines', badge: lines.length },
-    { key: 'deliveries', label: 'Deliveries', badge: deliveries.length },
-    { key: 'invoices', label: 'Invoices', badge: invoices.length },
-    { key: 'payment', label: 'Payment', badge: openInvoices.length > 0 ? `${openInvoices.length} due` : undefined },
+    ...(canReadDelivery ? [{ key: 'deliveries' as TabKey, label: 'Deliveries', badge: deliveries.length }] : []),
+    ...(canReadInvoices ? [{ key: 'invoices' as TabKey, label: 'Invoices', badge: invoices.length }] : []),
+    ...(canPostPayment ? [{ key: 'payment' as TabKey, label: 'Payment', badge: openInvoices.length > 0 ? `${openInvoices.length} due` : undefined }] : []),
   ];
 
   if (isLoading || !order) {
@@ -240,12 +246,12 @@ export default function DistSalesOrderDetailPage() {
             </h1>
           </div>
           <div className="flex flex-wrap gap-2">
-            {['OPEN', 'PARTIALLY_DELIVERED'].includes(order.status) && (
+            {canUpdate && ['OPEN', 'PARTIALLY_DELIVERED'].includes(order.status) && (
               <button onClick={() => navigate(`/distribution/sales-orders/${id}/edit`)} className="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-medium hover:bg-blue-700">
                 ✎ Edit Order
               </button>
             )}
-            {backorderLines.length > 0 && ['OPEN', 'PARTIALLY_DELIVERED'].includes(order.status) && (
+            {canUpdate && backorderLines.length > 0 && ['OPEN', 'PARTIALLY_DELIVERED'].includes(order.status) && (
               <button
                 type="button"
                 onClick={() => reconfirmMutation.mutate()}
@@ -255,7 +261,7 @@ export default function DistSalesOrderDetailPage() {
                 {reconfirmMutation.isPending ? 'Checking stock…' : '↻ Refresh confirmation'}
               </button>
             )}
-            {openLines.length > 0 && !showDelivery && (
+            {canCreateDelivery && openLines.length > 0 && !showDelivery && (
               <button onClick={initDelivery} className="px-4 py-2 bg-green-600 text-white rounded-lg text-sm font-medium hover:bg-green-700">
                 + Create Delivery
               </button>
@@ -504,7 +510,7 @@ export default function DistSalesOrderDetailPage() {
               <div className="bg-white border rounded-lg p-8 text-center text-gray-400">
                 <p className="text-lg mb-2">No deliveries yet</p>
                 <p className="text-sm mb-4">Create a delivery from the Order Lines tab to fulfill open quantities.</p>
-                {openLines.length > 0 && (
+                {canCreateDelivery && openLines.length > 0 && (
                   <button onClick={initDelivery} className="px-4 py-2 bg-green-600 text-white rounded-lg text-sm font-medium hover:bg-green-700">
                     + Create First Delivery
                   </button>
@@ -560,7 +566,7 @@ export default function DistSalesOrderDetailPage() {
                 </div>
               </>
             )}
-            {deliveries.length > 0 && openLines.length > 0 && (
+            {canCreateDelivery && deliveries.length > 0 && openLines.length > 0 && (
               <button onClick={initDelivery} className="px-4 py-2 bg-green-600 text-white rounded-lg text-sm font-medium hover:bg-green-700">
                 + Create Another Delivery
               </button>
@@ -626,7 +632,7 @@ export default function DistSalesOrderDetailPage() {
                             </span>
                           </td>
                           <td className="px-3 py-2 text-center">
-                            {inv.amountDue > 0 && (
+                            {canPostPayment && inv.amountDue > 0 && (
                               <button
                                 onClick={() => { setSelectedInvoiceId(inv.id); setActiveTab('payment'); }}
                                 className="text-xs font-medium text-blue-600 hover:underline"
@@ -658,7 +664,7 @@ export default function DistSalesOrderDetailPage() {
                         <span className="text-green-600">Paid: {formatCurrency(inv.amountPaid)}</span>
                         <span className="font-bold text-red-600">{inv.amountDue > 0 ? `Due: ${formatCurrency(inv.amountDue)}` : 'Paid'}</span>
                       </div>
-                      {inv.amountDue > 0 && (
+                      {canPostPayment && inv.amountDue > 0 && (
                         <button
                           onClick={() => { setSelectedInvoiceId(inv.id); setActiveTab('payment'); }}
                           className="mt-2 w-full text-center text-xs font-medium text-blue-600 border border-blue-200 rounded py-1 hover:bg-blue-50"
@@ -672,7 +678,7 @@ export default function DistSalesOrderDetailPage() {
               </>
             )}
 
-            {totalDue > 0 && (
+            {canPostPayment && totalDue > 0 && (
               <button
                 onClick={() => setActiveTab('payment')}
                 className="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-medium hover:bg-blue-700"
@@ -686,7 +692,7 @@ export default function DistSalesOrderDetailPage() {
         {/* ═══════════════════════════════════════ */}
         {/* PAYMENT TAB                            */}
         {/* ═══════════════════════════════════════ */}
-        {activeTab === 'payment' && (
+        {canPostPayment && activeTab === 'payment' && (
           <div className="space-y-4">
             {openInvoices.length === 0 ? (
               <div className="bg-green-50 border border-green-200 rounded-lg p-8 text-center">

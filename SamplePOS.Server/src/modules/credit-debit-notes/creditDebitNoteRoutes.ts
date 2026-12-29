@@ -6,7 +6,8 @@
 
 import { Router } from 'express';
 import { authenticate } from '../../middleware/auth.js';
-import { requirePermission } from '../../rbac/middleware.js';
+import { requirePermission, requireAnyPermission } from '../../rbac/middleware.js';
+import { CUSTOMER_INVOICE_READ_PERMISSIONS, SUPPLIER_PAYMENT_READ_PERMISSIONS } from '@shared/authorization/accessGroups.js';
 import { creditDebitNoteController, supplierCreditDebitNoteController } from './creditDebitNoteController.js';
 
 export const creditDebitNoteRoutes = Router();
@@ -19,6 +20,7 @@ export const creditDebitNoteRoutes = Router();
 creditDebitNoteRoutes.get(
     '/customer',
     authenticate,
+    requireAnyPermission([...CUSTOMER_INVOICE_READ_PERMISSIONS]),
     creditDebitNoteController.listNotes,
 );
 
@@ -26,6 +28,7 @@ creditDebitNoteRoutes.get(
 creditDebitNoteRoutes.get(
     '/customer/invoice/:id',
     authenticate,
+    requireAnyPermission([...CUSTOMER_INVOICE_READ_PERMISSIONS]),
     creditDebitNoteController.getNotesForInvoice,
 );
 
@@ -33,6 +36,7 @@ creditDebitNoteRoutes.get(
 creditDebitNoteRoutes.get(
     '/customer/:id',
     authenticate,
+    requireAnyPermission([...CUSTOMER_INVOICE_READ_PERMISSIONS]),
     creditDebitNoteController.getNoteById,
 );
 
@@ -76,6 +80,7 @@ creditDebitNoteRoutes.post(
 creditDebitNoteRoutes.get(
     '/supplier',
     authenticate,
+    requireAnyPermission([...SUPPLIER_PAYMENT_READ_PERMISSIONS]),
     supplierCreditDebitNoteController.listNotes,
 );
 
@@ -83,6 +88,7 @@ creditDebitNoteRoutes.get(
 creditDebitNoteRoutes.get(
     '/supplier/invoice/:id',
     authenticate,
+    requireAnyPermission([...SUPPLIER_PAYMENT_READ_PERMISSIONS]),
     supplierCreditDebitNoteController.getNotesForInvoice,
 );
 
@@ -90,6 +96,7 @@ creditDebitNoteRoutes.get(
 creditDebitNoteRoutes.get(
     '/supplier/:id',
     authenticate,
+    requireAnyPermission([...SUPPLIER_PAYMENT_READ_PERMISSIONS]),
     supplierCreditDebitNoteController.getNoteById,
 );
 

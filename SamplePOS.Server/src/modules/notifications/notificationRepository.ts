@@ -313,15 +313,12 @@ export async function listRecipientCandidateIds(
   permissionKey: string,
   storeLocationId: string | null,
 ): Promise<string[]> {
-  // Mirrors AuthorizationService: ADMIN always; RBAC permission + scope;
-  // legacy MANAGER/ADMIN fallback only when the user has no RBAC assignments.
+  // Recipients are users whose assigned roles tick the permission.
   const result = await db.query(
     `SELECT DISTINCT u.id
        FROM users u
       WHERE u.is_active = true
-        AND (
-          UPPER(u.role) = 'ADMIN'
-          OR EXISTS (
+        AND EXISTS (
             SELECT 1
               FROM rbac_user_roles ur
               INNER JOIN rbac_roles r
@@ -341,18 +338,7 @@ export async function listRecipientCandidateIds(
                    AND ur.scope_id = $2
                  )
                )
-          )
-          OR (
-            UPPER(u.role) = 'MANAGER'
-            AND NOT EXISTS (
-              SELECT 1
-                FROM rbac_user_roles ur0
-               WHERE ur0.user_id = u.id
-                 AND ur0.is_active = true
-                 AND (ur0.expires_at IS NULL OR ur0.expires_at > NOW())
-            )
-          )
-        )`,
+          )`,
     [permissionKey, storeLocationId],
   );
   return result.rows.map((row: { id: string }) => row.id);

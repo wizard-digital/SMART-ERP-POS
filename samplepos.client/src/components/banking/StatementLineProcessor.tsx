@@ -5,6 +5,8 @@
  * Shows pattern suggestions and allows learning new patterns.
  */
 
+import { Can } from '../../authorization/Can';
+import { useHasPermission } from '../../authorization/useAuthorization';
 import React, { useState } from 'react';
 import { Loader2, Sparkles, Plus, Check, X, BookOpen } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -36,6 +38,8 @@ export const StatementLineProcessor: React.FC<StatementLineProcessorProps> = ({
     const transactionType = parseFloat(String(line.amount)) >= 0 ? 'CREDIT' : 'DEBIT';
     const { data: matchingPatterns = [] } = useFindMatchingPatterns(line.description || '', transactionType);
     const learnPatternMutation = useLearnPattern();
+    const canLearnPattern = useHasPermission('banking.create');
+    const canRatePattern = useHasPermission('banking.update');
     const patternFeedbackMutation = usePatternFeedback();
 
     // Get the top matching pattern
@@ -48,7 +52,7 @@ export const StatementLineProcessor: React.FC<StatementLineProcessorProps> = ({
         if (!topPattern?.categoryId) return;
 
         // Provide positive feedback to the pattern
-        patternFeedbackMutation.mutate({ patternId: topPattern.id, wasCorrect: true });
+        if (canRatePattern) patternFeedbackMutation.mutate({ patternId: topPattern.id, wasCorrect: true });
 
         // Process with the suggested category
         onProcess('CREATE', topPattern.categoryId);
@@ -58,7 +62,7 @@ export const StatementLineProcessor: React.FC<StatementLineProcessorProps> = ({
         if (!topPattern) return;
 
         // Provide negative feedback
-        patternFeedbackMutation.mutate({ patternId: topPattern.id, wasCorrect: false });
+        if (canRatePattern) patternFeedbackMutation.mutate({ patternId: topPattern.id, wasCorrect: false });
 
         // Show category selector
         setSelectedCategory(null);
@@ -69,7 +73,7 @@ export const StatementLineProcessor: React.FC<StatementLineProcessorProps> = ({
         onProcess('CREATE', categoryId);
 
         // Offer to learn this as a pattern
-        setShowLearnPattern(true);
+        if (canLearnPattern) setShowLearnPattern(true);
     };
 
     const handleLearnPattern = async () => {
@@ -115,7 +119,7 @@ export const StatementLineProcessor: React.FC<StatementLineProcessorProps> = ({
                         {topPattern.categoryName}
                         <Check className="h-3 w-3 text-green-500" />
                     </Badge>
-                    <Button
+                    <Can permission="banking.update"><Button
                         variant="ghost"
                         size="sm"
                         className="h-6 w-6 p-0"
@@ -123,7 +127,7 @@ export const StatementLineProcessor: React.FC<StatementLineProcessorProps> = ({
                         title="Reject suggestion and choose manually"
                     >
                         <X className="h-3 w-3 text-muted-foreground" />
-                    </Button>
+                    </Button></Can>
                 </div>
             )}
 
@@ -149,7 +153,7 @@ export const StatementLineProcessor: React.FC<StatementLineProcessorProps> = ({
                                             size="sm"
                                             className="w-full justify-between"
                                             onClick={() => {
-                                                patternFeedbackMutation.mutate({ patternId: pattern.id, wasCorrect: true });
+                                                if (canRatePattern) patternFeedbackMutation.mutate({ patternId: pattern.id, wasCorrect: true });
                                                 onProcess('CREATE', pattern.categoryId);
                                             }}
                                         >

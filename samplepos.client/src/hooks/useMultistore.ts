@@ -52,7 +52,7 @@ export function useMultistoreEnabled() {
   const query = useQuery({
     queryKey: multistoreKeys.settings(),
     queryFn: async () => {
-      const res = await api.get<{ data?: SystemSettings }>('/system-settings');
+      const res = await api.get<{ data?: Pick<SystemSettings, 'isMultistoreEnabled'> }>('/system-settings/operational');
       const settings = res.data?.data;
       const enabled = settings?.isMultistoreEnabled === true;
       localStorage.setItem(MULTISTORE_ENABLED_KEY, String(enabled));

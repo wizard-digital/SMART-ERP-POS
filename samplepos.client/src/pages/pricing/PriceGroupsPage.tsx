@@ -2,6 +2,7 @@
  * Price Groups — manage pricing modes (Standard retail vs At Cost)
  */
 
+import { Can } from '../../authorization/Can';
 import { useState } from 'react';
 import toast from 'react-hot-toast';
 import Layout from '../../components/Layout';
@@ -156,6 +157,7 @@ export default function PriceGroupsPage() {
               Control whether customers sell at retail or at inventory cost. Assign on customers or via customer group defaults.
             </p>
           </div>
+          <Can permission="pricing.manage">
           <button
             type="button"
             onClick={() => { setEditGroup(null); setShowForm(true); }}
@@ -163,6 +165,7 @@ export default function PriceGroupsPage() {
           >
             + New Price Group
           </button>
+          </Can>
         </div>
 
         {isLoading && <p className="text-gray-500">Loading…</p>}
@@ -212,6 +215,7 @@ export default function PriceGroupsPage() {
                       )}
                     </td>
                     <td className="px-4 py-3 text-right space-x-2">
+                      <Can permission="pricing.manage">
                       <button
                         type="button"
                         onClick={() => { setEditGroup(g); setShowForm(true); }}
@@ -228,6 +232,7 @@ export default function PriceGroupsPage() {
                           Deactivate
                         </button>
                       )}
+                      </Can>
                     </td>
                   </tr>
                 ))}

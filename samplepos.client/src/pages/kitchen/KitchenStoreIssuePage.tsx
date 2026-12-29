@@ -2,6 +2,7 @@
  * Store Issue to Expense — list + create workspace (same pattern as store transfers).
  */
 
+import { Can } from '../../authorization/Can';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, Navigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -14,6 +15,8 @@ import { useMultistoreEnabled } from '../../hooks/useMultistore';
 import { useStoreLocations } from '../../hooks/useWarehouse';
 import { useRequisitionEngineEnabled } from '../../hooks/useRequisitionEngineEnabled';
 import {
+  INTERNAL_SUPPLY_ACCESS_PERMISSIONS,
+  INTERNAL_SUPPLY_ISSUE_PERMISSIONS,
   INTERNAL_SUPPLY_ISSUE_ROUTE,
   isInternalSupplyIssueSectionLive,
 } from '@shared/domain/internalSupplyWorkbenchSsot';
@@ -147,8 +150,10 @@ export default function KitchenStoreIssuePage({ embedded = false }: KitchenStore
 
   const wrap = (node: ReactNode) => (embedded ? <>{node}</> : <Layout>{node}</Layout>);
   const flagLoading = storeIssueFlagsLoading || multiLoading || reqLoading;
+  const canOpenInternalSupply = useCanAccess(undefined, [...INTERNAL_SUPPLY_ACCESS_PERMISSIONS]);
   const redirectToInternalSupplyIssue =
     !embedded &&
+    canOpenInternalSupply &&
     !flagLoading &&
     isInternalSupplyIssueSectionLive({
       isMultistoreEnabled,
@@ -156,17 +161,13 @@ export default function KitchenStoreIssuePage({ embedded = false }: KitchenStore
       restaurantEnabled,
       internalIssueEngineEnabled: internalIssueEnabled,
     });
-  const canRead = useCanAccess(undefined, [
-    'kitchen.production.read',
-    'inventory.read',
-    'inventory.adjust',
-  ]);
+  const canRead = useCanAccess(undefined, [...INTERNAL_SUPPLY_ISSUE_PERMISSIONS]);
   const { user } = useAuth();
   const canCreate = useCanAccess(undefined, ['kitchen.production.create', 'inventory.adjust']);
   const canPostPerm = useCanAccess(undefined, ['kitchen.production.post', 'inventory.adjust']);
   const canReversePerm = useCanAccess(undefined, ['kitchen.production.reverse']);
   const canOverrideFourEyes = useCanAccess(undefined, ['inventory.approve']);
-  const canViewAudit = useCanAccess(undefined, ['reports.inventory_view', 'reports.read']);
+  const canViewAudit = useCanAccess(undefined, ['reports.inventory_view']);
 
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
   const [workspaceMode, setWorkspaceMode] = useState<StoreIssueWorkspaceMode>('compose');
@@ -600,9 +601,9 @@ export default function KitchenStoreIssuePage({ embedded = false }: KitchenStore
           <p className="mt-2">
             Store Issue is off. Turn on <strong>Internal disbursement (Store Issue)</strong> in Settings → System → Tax → Modules &amp; engines (Restaurant mode is not required).
           </p>
-          <Link to="/settings?tab=system" className="mt-3 inline-block text-sm text-indigo-600 hover:text-indigo-800">
+          <Can permission="system.read"><Link to="/settings?tab=system" className="mt-3 inline-block text-sm text-indigo-600 hover:text-indigo-800">
             Open settings
-          </Link>
+          </Link></Can>
         </div>
       </div>,
     );

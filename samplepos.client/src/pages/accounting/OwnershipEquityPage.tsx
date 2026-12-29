@@ -40,7 +40,8 @@ function unwrap<T>(payload: { data?: unknown }): T {
 export default function OwnershipEquityPage() {
   const queryClient = useQueryClient();
   const canManage = useBackendPermission('ownership.manage');
-  const canIssue = useBackendPermission('ownership.issue');
+  const canPost = useBackendPermission('accounting.post');
+  const canIssue = useBackendPermission('ownership.issue') && canPost;
   const canTransfer = useBackendPermission('ownership.transfer');
   const canApprove = useBackendPermission('ownership.dividend_approve');
   const profile = useQuery({
@@ -159,7 +160,7 @@ export default function OwnershipEquityPage() {
           {tab === 'Issues' && <IssueForm canIssue={canIssue} />}
           {tab === 'Transfers' && <TransferForm canTransfer={canTransfer} />}
           {tab === 'Dividends' && <DividendPanel canManage={canManage} canApprove={canApprove} />}
-          {tab === 'Loans' && <LoanPanel canManage={canManage} />}
+          {tab === 'Loans' && <LoanPanel canManage={canManage && canPost} />}
         </>
       )}
     </div>
@@ -396,6 +397,7 @@ function TransferForm({ canTransfer }: { canTransfer: boolean }) {
 }
 
 function DividendPanel({ canManage, canApprove }: { canManage: boolean; canApprove: boolean }) {
+  const canPost = useBackendPermission('accounting.post');
   const queryClient = useQueryClient();
   const rows = useQuery({
     queryKey: ['ownership', 'dividends'],
@@ -453,10 +455,10 @@ function DividendPanel({ canManage, canApprove }: { canManage: boolean; canAppro
                   {canApprove && row.status === 'PROPOSED' && (
                     <button type="button" className="underline disabled:opacity-50" disabled={pendingId === row.id} onClick={() => runRow(row.id, () => api.ownership.approveDividend(row.id))}>Approve</button>
                   )}
-                  {canApprove && row.status === 'APPROVED' && (
+                  {canApprove && canPost && row.status === 'APPROVED' && (
                     <button type="button" className="underline disabled:opacity-50" disabled={pendingId === row.id} onClick={() => runRow(row.id, () => api.ownership.declareDividend(row.id, { declarationDate: new Date().toISOString().slice(0, 10), idempotencyKey: `div-dec-${row.id}` }))}>Declare</button>
                   )}
-                  {canApprove && row.status === 'DECLARED' && cash && (
+                  {canApprove && canPost && row.status === 'DECLARED' && cash && (
                     <button type="button" className="underline disabled:opacity-50" disabled={pendingId === row.id} onClick={() => runRow(row.id, () => api.ownership.payDividend(row.id, { paymentDate: new Date().toISOString().slice(0, 10), cashAccountCode: cash, idempotencyKey: `div-pay-${row.id}` }))}>Pay</button>
                   )}
                 </td>

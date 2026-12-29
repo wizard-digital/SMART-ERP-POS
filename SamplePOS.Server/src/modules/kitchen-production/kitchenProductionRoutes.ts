@@ -6,7 +6,8 @@
 import { Router, Request, Response } from 'express';
 import { z } from 'zod';
 import { authenticate } from '../../middleware/auth.js';
-import { requirePermission } from '../../rbac/middleware.js';
+import { requireAnyPermission, requirePermission } from '../../rbac/middleware.js';
+import { KITCHEN_PRODUCTION_PERMISSIONS } from '@shared/authorization/accessGroups.js';
 import { asyncHandler } from '../../middleware/errorHandler.js';
 import { kitchenProductionService } from './kitchenProductionService.js';
 import { buffetSessionService } from './buffetSessionService.js';
@@ -18,6 +19,7 @@ import { storeIssueRoutes } from './storeIssueRoutes.js';
 
 const router = Router();
 router.use(authenticate);
+const requireKitchenRead = requireAnyPermission([...KITCHEN_PRODUCTION_PERMISSIONS]);
 
 const LineSchema = z.object({
   productId: z.string().uuid(),
@@ -52,7 +54,7 @@ router.get(
 /** GET /api/kitchen-production/producible-products */
 router.get(
   '/producible-products',
-  requirePermission('kitchen.production.read'),
+  requireKitchenRead,
   asyncHandler(async (req: Request, res: Response) => {
     const preparedOnly =
       req.query.preparedOnly === 'false' || req.query.preparedOnly === '0'
@@ -69,10 +71,20 @@ router.get(
   }),
 );
 
+/** GET /api/kitchen-production/product-options */
+router.get(
+  '/product-options',
+  requireKitchenRead,
+  asyncHandler(async (req: Request, res: Response) => {
+    const data = await kitchenProductionService.listProductOptions(kitchenDb(req));
+    res.json({ success: true, data });
+  }),
+);
+
 /** GET /api/kitchen-production/batches */
 router.get(
   '/batches',
-  requirePermission('kitchen.production.read'),
+  requireKitchenRead,
   asyncHandler(async (req: Request, res: Response) => {
     const status = typeof req.query.status === 'string' ? req.query.status : undefined;
     const limit = req.query.limit ? Number(req.query.limit) : undefined;
@@ -84,7 +96,7 @@ router.get(
 /** GET /api/kitchen-production/batches/:id */
 router.get(
   '/batches/:id',
-  requirePermission('kitchen.production.read'),
+  requireKitchenRead,
   asyncHandler(async (req: Request, res: Response) => {
     const data = await kitchenProductionService.getById(kitchenDb(req), req.params.id);
     res.json({ success: true, data });
@@ -195,7 +207,7 @@ const BuffetDraftSchema = z.object({
 
 router.get(
   '/buffet-sessions',
-  requirePermission('kitchen.production.read'),
+  requireKitchenRead,
   asyncHandler(async (req: Request, res: Response) => {
     const status = typeof req.query.status === 'string' ? req.query.status : undefined;
     const serviceDate =
@@ -208,7 +220,7 @@ router.get(
 
 router.get(
   '/buffet-sessions/:id',
-  requirePermission('kitchen.production.read'),
+  requireKitchenRead,
   asyncHandler(async (req: Request, res: Response) => {
     const data = await buffetSessionService.getById(kitchenDb(req), req.params.id);
     res.json({ success: true, data });
@@ -296,7 +308,7 @@ const CloseWithLeftoversSchema = z.object({
 
 router.get(
   '/waste',
-  requirePermission('kitchen.production.read'),
+  requireKitchenRead,
   asyncHandler(async (req: Request, res: Response) => {
     const status = typeof req.query.status === 'string' ? req.query.status : undefined;
     const buffetSessionId =
@@ -309,7 +321,7 @@ router.get(
 
 router.get(
   '/waste/:id',
-  requirePermission('kitchen.production.read'),
+  requireKitchenRead,
   asyncHandler(async (req: Request, res: Response) => {
     const data = await kitchenWasteService.getById(kitchenDb(req), req.params.id);
     res.json({ success: true, data });
@@ -377,7 +389,7 @@ router.post(
 /** GET /api/kitchen-production/ops/board — day board + recommended next action */
 router.get(
   '/ops/board',
-  requirePermission('kitchen.production.read'),
+  requireKitchenRead,
   asyncHandler(async (req: Request, res: Response) => {
     const serviceDate =
       typeof req.query.serviceDate === 'string' ? req.query.serviceDate : undefined;

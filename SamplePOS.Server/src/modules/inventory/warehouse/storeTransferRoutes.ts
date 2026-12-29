@@ -16,7 +16,6 @@ import { buildTransferActor, resolveTransferPermissions } from './transferPermis
 
 import { TRANSFER_PERMISSION_KEYS } from '../../../../../shared/types/transferWorkflow.js';
 import {
-  WAREHOUSE_NETWORK_READ_PERMISSIONS,
   WAREHOUSE_TRANSFER_READ_PERMISSIONS,
 } from '../../../../../shared/utils/warehouseRbac.js';
 
@@ -129,7 +128,6 @@ const CREATE_PERMISSIONS = [
   TRANSFER_PERMISSION_KEYS.REQUEST,
   TRANSFER_PERMISSION_KEYS.DIRECT,
   TRANSFER_PERMISSION_KEYS.OVERRIDE,
-  TRANSFER_PERMISSION_KEYS.LEGACY_APPROVE,
 ];
 
 const TRANSFER_READ_PERMISSIONS = [...WAREHOUSE_TRANSFER_READ_PERMISSIONS];
@@ -453,8 +451,6 @@ storeTransferRoutes.post(
 
         TRANSFER_PERMISSION_KEYS.APPROVE,
 
-        TRANSFER_PERMISSION_KEYS.LEGACY_APPROVE,
-
     ]),
 
     asyncHandler(storeTransferController.approve),
@@ -470,8 +466,6 @@ storeTransferRoutes.post(
     requireAnyPermission([
 
         TRANSFER_PERMISSION_KEYS.APPROVE,
-
-        TRANSFER_PERMISSION_KEYS.LEGACY_APPROVE,
 
     ]),
 
@@ -489,8 +483,6 @@ storeTransferRoutes.post(
 
         TRANSFER_PERMISSION_KEYS.DISPATCH,
 
-        TRANSFER_PERMISSION_KEYS.LEGACY_APPROVE,
-
     ]),
 
     asyncHandler(storeTransferController.dispatch),
@@ -506,8 +498,6 @@ storeTransferRoutes.post(
     requireAnyPermission([
 
         TRANSFER_PERMISSION_KEYS.RECEIVE,
-
-        TRANSFER_PERMISSION_KEYS.LEGACY_APPROVE,
 
     ]),
 
@@ -525,8 +515,6 @@ storeTransferRoutes.post(
 
         TRANSFER_PERMISSION_KEYS.REQUEST,
 
-        TRANSFER_PERMISSION_KEYS.LEGACY_APPROVE,
-
     ]),
 
     asyncHandler(storeTransferController.cancel),
@@ -542,8 +530,6 @@ storeTransferRoutes.post(
     requireAnyPermission([
 
         TRANSFER_PERMISSION_KEYS.OVERRIDE,
-
-        TRANSFER_PERMISSION_KEYS.LEGACY_APPROVE,
 
     ]),
 

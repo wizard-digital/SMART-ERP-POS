@@ -5,6 +5,7 @@
  * NO money columns from cost layers. NO GL. NO selling price.
  */
 
+import { Can } from '../../../authorization/Can';
 import { useEffect, useMemo, useState } from 'react';
 import { Gauge, Activity, Zap, Turtle, Skull, Download } from 'lucide-react';
 import { ReportBackLink } from '../../../components/reports/ReportBackLink';
@@ -119,6 +120,7 @@ export default function InventoryAnalyticsReportPage() {
             <option value="B">Class B</option>
             <option value="C">Class C</option>
           </select>
+          <Can permission="reports.export">
           {data && (
             <button
               onClick={() => {
@@ -150,6 +152,7 @@ export default function InventoryAnalyticsReportPage() {
               <Download className="w-4 h-4" /><span className="hidden sm:inline ml-1">Export PDF</span>
             </button>
           )}
+          </Can>
         </div>
 
         {loading && <p className="text-sm text-gray-500">Loading…</p>}

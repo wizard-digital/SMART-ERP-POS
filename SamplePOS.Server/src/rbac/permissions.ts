@@ -98,7 +98,7 @@ export const PERMISSIONS: Record<string, Permission> = {
     'update',
     'Open and edit restaurant checks owned by another waiter',
   ),
-  RESTAURANT_MANAGE: p('restaurant.manage', 'restaurant', 'manage', 'Manage restaurant tables and module settings'),
+  RESTAURANT_MANAGE: p('restaurant.manage', 'restaurant', 'manage', 'Manage restaurant tables and module settings, and cancel checks'),
 
   PURCHASING_READ: p('purchasing.read', 'purchasing', 'read', 'View purchase orders'),
   PURCHASING_CREATE: p('purchasing.create', 'purchasing', 'create', 'Create purchase orders'),
@@ -173,7 +173,7 @@ export const PERMISSIONS: Record<string, Permission> = {
 
   ADMIN_READ: p('admin.read', 'admin', 'read', 'View admin panel'),
   ADMIN_CREATE: p('admin.create', 'admin', 'create', 'Create admin resources'),
-  ADMIN_UPDATE: p('admin.update', 'admin', 'update', 'Modify admin settings'),
+  ADMIN_UPDATE: p('admin.update', 'admin', 'update', 'Modify admin settings and perform administrator overrides (aged returns, clearance markdown, target self-approval)'),
   ADMIN_DELETE: p('admin.delete', 'admin', 'delete', 'Delete admin resources'),
 
   SYSTEM_READ: p('system.read', 'system', 'read', 'View system configuration'),
@@ -213,6 +213,11 @@ export const PERMISSIONS: Record<string, Permission> = {
     'Update delivery status and assign drivers'
   ),
   DELIVERY_DELETE: p('delivery.delete', 'delivery', 'delete', 'Delete delivery orders'),
+
+  INVOICES_READ: p('invoices.read', 'invoices', 'read', 'View customer invoices'),
+
+  PRICING_READ: p('pricing.read', 'pricing', 'read', 'View price groups, pricing rules, and categories'),
+  PRICING_MANAGE: p('pricing.manage', 'pricing', 'manage', 'Create and edit price groups, pricing rules, and categories'),
 
   // Settings Module
   SETTINGS_READ: p('settings.read', 'settings', 'read', 'View application settings'),

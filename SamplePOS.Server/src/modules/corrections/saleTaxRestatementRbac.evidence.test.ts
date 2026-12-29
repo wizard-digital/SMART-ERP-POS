@@ -153,12 +153,12 @@ describe('PROOF: Apply omitted VAT RBAC (sales.tax_restatement)', () => {
     );
   });
 
-  it('client legacy map includes tax_restatement → EDIT_SALES (manager fallback)', () => {
+  it('client hook uses only RBAC permissions', () => {
     const hook = readRepo('samplepos.client/src/hooks/useBackendPermission.ts');
     gate(
-      'CLIENT_LEGACY_MAP',
-      /['"]sales\.tax_restatement['"]\s*:\s*Permission\.EDIT_SALES/.test(hook),
-      'BACKEND_TO_LEGACY maps tax_restatement',
+      'CLIENT_RBAC_ONLY',
+      hook.includes('permissions.has(permissionKey)') && !hook.includes('BACKEND_TO_LEGACY'),
+      'useBackendPermission reads only the RBAC permission set',
     );
   });
 

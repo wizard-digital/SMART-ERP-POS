@@ -1,3 +1,5 @@
+import { useHasAnyPermission, useHasPermission } from '../../authorization/useAuthorization';
+import { CreateOnlyExpenses } from '../../components/expenses/CreateOnlyExpenses';
 import React, { useState, useEffect, useRef } from 'react';
 import { useTransactionGuard, ZINDEX } from '../../hooks/useTransactionGuard';
 import type { GuardHandle } from '../../hooks/useTransactionGuard';
@@ -27,7 +29,7 @@ import {
   AdaptiveToolbar,
 } from '../../components/adaptive';
 
-const ExpensesPage: React.FC = () => {
+const ExpensesWorkspace: React.FC = () => {
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [selectedExpense, setSelectedExpense] = useState<Expense | null>(null);
   const [rejectDialogOpen, setRejectDialogOpen] = useState(false);
@@ -97,8 +99,9 @@ const ExpensesPage: React.FC = () => {
   // Permission gating
   const canCreateExpense = useCanAccess([], ['expenses.create']);
   const canApproveExpense = useCanAccess([], ['expenses.approve']);
+  const canSettleExpense = useHasAnyPermission(['expenses.approve', 'accounting.post']);
   const canDeleteExpense = useCanAccess([], ['expenses.delete']);
-  const canViewExpenseReports = useCanAccess([], ['reports.read', 'reports.financial_view', 'expenses.read']);
+  const canViewExpenseReports = useCanAccess([], ['reports.financial_view', 'expenses.read']);
 
   // Action mutations
   const submitMutation = useSubmitExpense();
@@ -789,7 +792,7 @@ const ExpensesPage: React.FC = () => {
                   )}
 
                   {/* Mark as Paid - only for APPROVED */}
-                  {selectedExpense.status === 'APPROVED' && canApproveExpense && (
+                  {selectedExpense.status === 'APPROVED' && canSettleExpense && (
                     <Button
                       onClick={handleOpenPaymentDialog}
                       disabled={markPaidMutation.isPending}
@@ -801,7 +804,7 @@ const ExpensesPage: React.FC = () => {
                     </Button>
                   )}
 
-                  {(selectedExpense.status === 'APPROVED' || selectedExpense.status === 'PAID') && canApproveExpense && (
+                  {(selectedExpense.status === 'APPROVED' || selectedExpense.status === 'PAID') && canSettleExpense && (
                     <Button
                       variant="outline"
                       onClick={() => {
@@ -1067,6 +1070,13 @@ const ExpensesPage: React.FC = () => {
       </Dialog>
     </AdaptivePage>
   );
+};
+
+const ExpensesPage: React.FC = () => {
+  const canRead = useHasPermission('expenses.read');
+  const canCreate = useHasPermission('expenses.create');
+  if (!canRead && canCreate) return <CreateOnlyExpenses />;
+  return <ExpensesWorkspace />;
 };
 
 export default ExpensesPage;

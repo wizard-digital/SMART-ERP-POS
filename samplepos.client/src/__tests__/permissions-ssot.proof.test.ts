@@ -203,7 +203,7 @@ describe('PROOF: Cancel check is managers only', () => {
         role: 'ACCOUNTANT',
         permissions: [],
       }),
-    ).toBe(true);
+    ).toBe(false);
     const pos = readClient('pages/restaurant/RestaurantPosPage.tsx');
     expect(pos).toMatch(/canVoidKitchenSentRestaurantItems/);
     expect(pos).toMatch(/data-ticket-voids/);

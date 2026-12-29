@@ -6,6 +6,7 @@
 
  */
 
+import { Can } from '../../authorization/Can';
 import { useMemo, useState } from 'react';
 
 import { useNavigate } from 'react-router-dom';
@@ -347,7 +348,7 @@ export default function StoreManagementPage() {
 
             {stores.length === 0 && (
 
-              <Button
+              <Can permission="inventory.approve"><Button
 
                 type="button"
 
@@ -361,15 +362,15 @@ export default function StoreManagementPage() {
 
                 Initialize network
 
-              </Button>
+              </Button></Can>
 
             )}
 
-            <Button type="button" onClick={() => setShowCreate(true)}>
+            <Can permission="inventory.approve"><Button type="button" onClick={() => setShowCreate(true)}>
 
               + Add store
 
-            </Button>
+            </Button></Can>
 
           </div>
 

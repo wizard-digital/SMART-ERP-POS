@@ -219,8 +219,8 @@ describe('GURU — Sales Targets integrity + consistency', () => {
     );
     gate(
       'SOD_ADMIN_OK',
-      service.includes("role === 'ADMIN'") && service.includes("role === 'SUPER_ADMIN'"),
-      'ADMIN/SUPER_ADMIN may self-approve',
+      service.includes("hasPerm(actor, 'admin.update')"),
+      'admin.update holders may self-approve',
     );
     const createZod = zod.slice(
       zod.indexOf('export const CreateSalesTargetSchema'),

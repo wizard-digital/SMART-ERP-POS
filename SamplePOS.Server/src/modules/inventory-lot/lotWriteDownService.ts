@@ -71,15 +71,11 @@ export async function writeDownNearExpiryLot(
   const businessDate = getBusinessDate();
 
   const written = await UnitOfWork.run(pool, async (client) => {
-    // Authoritative ADMIN gate — DB role, not JWT claim or inventory.adjust.
-    const roleRes = await client.query<{ role: string | null }>(
-      `SELECT role FROM users WHERE id = $1`,
-      [input.userId],
-    );
-    const actorRole = roleRes.rows[0]?.role ?? null;
-    if (!canPerformLotWriteDown(actorRole)) {
+    const { loadUserPermissionKeys } = await import('../../authorization/serviceAuth.js');
+    const actorPermissions = await loadUserPermissionKeys(client, input.userId);
+    if (!canPerformLotWriteDown(actorPermissions)) {
       throw new BusinessError(lotWriteDownAdminDeniedMessage(), ERR_LOT_WRITE_DOWN_ADMIN_ONLY, {
-        actorRole,
+        requiredPermission: 'admin.update',
         requiresAdmin: true,
       });
     }

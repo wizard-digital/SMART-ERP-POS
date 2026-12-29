@@ -9,7 +9,7 @@ import { warehouseReportingService } from './warehouseReportingService.js';
 const router = Router();
 
 router.use(authenticate);
-router.use(requirePermission('inventory.read'));
+const requireNetworkReport = requirePermission('reports.inventory_view');
 
 const DaysQuerySchema = z.object({
     days: z.coerce.number().int().min(1).max(365).optional(),
@@ -17,6 +17,7 @@ const DaysQuerySchema = z.object({
 
 router.get(
     '/network',
+    requireNetworkReport,
     asyncHandler(async (req, res) => {
         const pool = req.tenantPool || globalPool;
         const { days = 7 } = DaysQuerySchema.parse(req.query);
@@ -27,6 +28,7 @@ router.get(
 
 router.get(
     '/network/summary',
+    requireNetworkReport,
     asyncHandler(async (req, res) => {
         const pool = req.tenantPool || globalPool;
         const { days = 7 } = DaysQuerySchema.parse(req.query);
@@ -37,6 +39,7 @@ router.get(
 
 router.get(
     '/network/stock-by-store',
+    requirePermission('inventory.read'),
     asyncHandler(async (req, res) => {
         const pool = req.tenantPool || globalPool;
         const data = await warehouseReportingService.getStockByStore(pool);
@@ -46,6 +49,7 @@ router.get(
 
 router.get(
     '/network/transfers',
+    requireNetworkReport,
     asyncHandler(async (req, res) => {
         const pool = req.tenantPool || globalPool;
         const { days = 7 } = DaysQuerySchema.parse(req.query);
@@ -59,6 +63,7 @@ router.get(
 
 router.get(
     '/network/expiry',
+    requireNetworkReport,
     asyncHandler(async (req, res) => {
         const pool = req.tenantPool || globalPool;
         const data = await warehouseReportingService.getExpiryExposure(pool);
@@ -68,6 +73,7 @@ router.get(
 
 router.get(
     '/network/quarantine',
+    requireNetworkReport,
     asyncHandler(async (req, res) => {
         const pool = req.tenantPool || globalPool;
         const data = await warehouseReportingService.getQuarantineStores(pool);

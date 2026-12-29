@@ -6,18 +6,20 @@
 
 import { Router } from 'express';
 import { authenticate } from '../../middleware/auth.js';
-import { requirePermission } from '../../rbac/middleware.js';
+import { requirePermission, requireAnyPermission } from '../../rbac/middleware.js';
+import { ACCOUNTING_READ_PERMISSIONS } from '@shared/authorization/accessGroups.js';
 import { asyncHandler, ValidationError } from '../../middleware/errorHandler.js';
 import * as dunningService from './dunningService.js';
 
 const router = Router();
+const requireAccountingRead = requireAnyPermission([...ACCOUNTING_READ_PERMISSIONS]);
 
 // =========================================
 // DUNNING LEVELS CONFIGURATION
 // =========================================
 
 // GET /api/dunning/levels — List levels
-router.get('/levels', authenticate, asyncHandler(async (req, res) => {
+router.get('/levels', authenticate, requireAccountingRead, asyncHandler(async (req, res) => {
   const levels = await dunningService.getDunningLevels(req.tenantPool);
   res.json({ success: true, data: levels });
 }));
@@ -62,7 +64,7 @@ router.post('/execute', authenticate, requirePermission('accounting.manage'), as
 // =========================================
 
 // GET /api/dunning/history/:customerId — Customer dunning history
-router.get('/history/:customerId', authenticate, asyncHandler(async (req, res) => {
+router.get('/history/:customerId', authenticate, requireAccountingRead, asyncHandler(async (req, res) => {
   const history = await dunningService.getCustomerDunningHistory(req.params.customerId, req.tenantPool);
   res.json({ success: true, data: history });
 }));

@@ -21,7 +21,6 @@ export interface FinancialControlAccess {
     canApproveSignoff: boolean;
     canCaptureSnapshot: boolean;
     canDownloadEvidence: boolean;
-    isAuditorView: boolean;
     isAdministrator: boolean;
 }
 
@@ -31,21 +30,22 @@ export interface FinancialControlAccess {
  */
 export function useFinancialControlAccess(): FinancialControlAccess {
     const canReconcile = useBackendPermission('accounting.reconcile');
-    const canRead = useBackendPermission('accounting.read');
     const canPeriodManage = useBackendPermission('accounting.period_manage');
     const canApprove = useBackendPermission('accounting.approve');
     const canManage = useBackendPermission('accounting.manage');
-    const canAuditRead = useBackendPermission('system.audit_read');
+    const canExport = useBackendPermission('accounting.export');
+    const actions = {
+        canRequestSignoff: canPeriodManage,
+        canApproveSignoff: canApprove,
+        canCaptureSnapshot: canReconcile,
+        canDownloadEvidence: canExport,
+    };
 
     const isAdministrator = canManage;
-    const isAuditorView =
-        canAuditRead && !canReconcile && !canPeriodManage && !canManage;
     const isFinanceManager = canPeriodManage || canApprove;
     const isAccountant = canReconcile && !isFinanceManager && !isAdministrator;
 
-    const hasAnyAccess = canReconcile || canRead || canAuditRead || isAdministrator;
-
-    if (!hasAnyAccess) {
+    if (!canReconcile) {
         return {
             showPeriodClose: false,
             showHealthCards: false,
@@ -56,31 +56,7 @@ export function useFinancialControlAccess(): FinancialControlAccess {
             showAuditWorkspace: false,
             showDiagnosticsLink: false,
             canClosePeriod: false,
-            canRequestSignoff: false,
-            canApproveSignoff: false,
-            canCaptureSnapshot: false,
-            canDownloadEvidence: false,
-            isAuditorView: false,
-            isAdministrator: false,
-        };
-    }
-
-    if (isAuditorView) {
-        return {
-            showPeriodClose: false,
-            showHealthCards: false,
-            showBlockingIssues: false,
-            showWarnings: false,
-            showTasks: false,
-            showRecentActivity: true,
-            showAuditWorkspace: true,
-            showDiagnosticsLink: false,
-            canClosePeriod: false,
-            canRequestSignoff: false,
-            canApproveSignoff: false,
-            canCaptureSnapshot: false,
-            canDownloadEvidence: true,
-            isAuditorView: true,
+            ...actions,
             isAdministrator: false,
         };
     }
@@ -96,11 +72,7 @@ export function useFinancialControlAccess(): FinancialControlAccess {
             showAuditWorkspace: true,
             showDiagnosticsLink: true,
             canClosePeriod: canPeriodManage,
-            canRequestSignoff: canPeriodManage,
-            canApproveSignoff: canApprove,
-            canCaptureSnapshot: true,
-            canDownloadEvidence: true,
-            isAuditorView: false,
+            ...actions,
             isAdministrator: true,
         };
     }
@@ -116,11 +88,7 @@ export function useFinancialControlAccess(): FinancialControlAccess {
             showAuditWorkspace: true,
             showDiagnosticsLink: false,
             canClosePeriod: canPeriodManage,
-            canRequestSignoff: canPeriodManage,
-            canApproveSignoff: canApprove,
-            canCaptureSnapshot: canPeriodManage,
-            canDownloadEvidence: true,
-            isAuditorView: false,
+            ...actions,
             isAdministrator: false,
         };
     }
@@ -133,14 +101,10 @@ export function useFinancialControlAccess(): FinancialControlAccess {
         showWarnings: isAccountant || canReconcile,
         showTasks: true,
         showRecentActivity: false,
-        showAuditWorkspace: canRead,
+        showAuditWorkspace: true,
         showDiagnosticsLink: false,
         canClosePeriod: canPeriodManage,
-        canRequestSignoff: false,
-        canApproveSignoff: false,
-        canCaptureSnapshot: false,
-        canDownloadEvidence: canRead,
-        isAuditorView: false,
+        ...actions,
         isAdministrator: false,
     };
 }

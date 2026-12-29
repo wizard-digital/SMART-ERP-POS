@@ -9,17 +9,20 @@ import { connectionManager } from '../../db/connectionManager.js';
 import { syncService } from './syncService.js';
 import { SyncBatchSchema } from '../../../../shared/zod/tenant.js';
 import { authenticate } from '../../middleware/auth.js';
+import { requirePermission } from '../../rbac/middleware.js';
 import { getTenantPool, verifyTenantAccess } from '../../middleware/tenantMiddleware.js';
 import logger from '../../utils/logger.js';
 import { asyncHandler } from '../../middleware/errorHandler.js';
 
 const router = Router();
+// Edge sync reads and writes tenant-wide operational and ledger data.
+const requireSyncAdmin = requirePermission('admin.update');
 
 // ============================================================
 // UPLOAD: Edge → Cloud (push local changes)
 // ============================================================
 
-router.post('/upload', authenticate, verifyTenantAccess, asyncHandler(async (req, res) => {
+router.post('/upload', authenticate, verifyTenantAccess, requireSyncAdmin, asyncHandler(async (req, res) => {
   const parsed = SyncBatchSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ success: false, error: parsed.error.errors[0].message });
@@ -57,7 +60,7 @@ router.post('/upload', authenticate, verifyTenantAccess, asyncHandler(async (req
 // DOWNLOAD: Cloud → Edge (pull updates)
 // ============================================================
 
-router.get('/download', authenticate, verifyTenantAccess, asyncHandler(async (req, res) => {
+router.get('/download', authenticate, verifyTenantAccess, requireSyncAdmin, asyncHandler(async (req, res) => {
   const tenantId = req.tenantId;
   if (!tenantId) {
     res.status(400).json({ success: false, error: 'Tenant context required for sync' });
@@ -81,7 +84,7 @@ router.get('/download', authenticate, verifyTenantAccess, asyncHandler(async (re
 // SYNC STATUS
 // ============================================================
 
-router.get('/status', authenticate, verifyTenantAccess, asyncHandler(async (req, res) => {
+router.get('/status', authenticate, verifyTenantAccess, requireSyncAdmin, asyncHandler(async (req, res) => {
   const tenantId = req.tenantId;
   if (!tenantId) {
     res.status(400).json({ success: false, error: 'Tenant context required' });
@@ -99,7 +102,7 @@ router.get('/status', authenticate, verifyTenantAccess, asyncHandler(async (req,
 // CONFLICTS
 // ============================================================
 
-router.get('/conflicts', authenticate, verifyTenantAccess, asyncHandler(async (req, res) => {
+router.get('/conflicts', authenticate, verifyTenantAccess, requireSyncAdmin, asyncHandler(async (req, res) => {
   const tenantId = req.tenantId;
   if (!tenantId) {
     res.status(400).json({ success: false, error: 'Tenant context required' });
@@ -114,7 +117,7 @@ router.get('/conflicts', authenticate, verifyTenantAccess, asyncHandler(async (r
 
 }));
 
-router.post('/conflicts/resolve', authenticate, verifyTenantAccess, asyncHandler(async (req, res) => {
+router.post('/conflicts/resolve', authenticate, verifyTenantAccess, requireSyncAdmin, asyncHandler(async (req, res) => {
   const tenantId = req.tenantId;
   if (!tenantId) {
     res.status(400).json({ success: false, error: 'Tenant context required' });

@@ -878,7 +878,7 @@ router.post(
  */
 router.get(
   '/reports/account-summaries',
-  requirePermission('banking.read'),
+  requirePermission('reports.banking_view'),
   asyncHandler(async (req, res) => {
     const summaries = await BankingService.getAccountSummaries(p(req));
     res.json({ success: true, data: summaries });
@@ -891,7 +891,7 @@ router.get(
  */
 router.get(
   '/reports/activity/:accountId',
-  requirePermission('banking.read'),
+  requirePermission('reports.banking_view'),
   asyncHandler(async (req, res) => {
     const periodStart = req.query.periodStart as string;
     const periodEnd = req.query.periodEnd as string;
@@ -919,7 +919,7 @@ router.get(
  */
 router.get(
   '/reports/cash-position',
-  requirePermission('banking.read'),
+  requirePermission('reports.banking_view'),
   asyncHandler(async (req, res) => {
     const asOfDate = req.query.asOfDate as string | undefined;
     const report = await BankingService.getCashPositionReport(asOfDate, p(req));

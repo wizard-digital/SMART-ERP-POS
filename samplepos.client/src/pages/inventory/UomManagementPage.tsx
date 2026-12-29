@@ -1,3 +1,4 @@
+import { Can } from '../../authorization/Can';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { normalizeUomOverride } from '@shared/utils/uom-pricing';
@@ -214,14 +215,14 @@ export default function UomManagementPage() {
                             <div className="text-xs text-gray-500">Type: {u.type}</div>
                           </div>
                           <div className="flex gap-2">
-                            <button
+                            <Can permission="inventory.update"><button
                               onClick={() => setEditingUom({ id: u.id, name: u.name, symbol: u.symbol || '', type: u.type as 'QUANTITY' | 'WEIGHT' | 'VOLUME' | 'LENGTH' | 'AREA' | 'TIME' })}
                               className="text-sm text-blue-600 hover:text-blue-800"
                               title="Edit UoM"
                             >
                               Edit
-                            </button>
-                            <button
+                            </button></Can>
+                            <Can permission="inventory.delete"><button
                               onClick={() => {
                                 setDeleteError(null);
                                 if (confirm(`Delete UoM "${u.name}"? This will remove all product mappings. (Cannot delete if used in historical transactions.)`)) {
@@ -233,7 +234,7 @@ export default function UomManagementPage() {
                               title="Delete UoM"
                             >
                               {deleteMutation.isPending ? 'Deleting…' : 'Delete'}
-                            </button>
+                            </button></Can>
                           </div>
                         </div>
                       )}
@@ -246,7 +247,7 @@ export default function UomManagementPage() {
               </>
             )}
 
-            <div className="mt-4 border-t pt-4">
+            <Can permission="inventory.create"><div className="mt-4 border-t pt-4">
               <div className="text-sm font-medium text-gray-900 mb-2">Add UoM</div>
               <div className="flex flex-col gap-2">
                 <input className="border rounded px-2 py-1" placeholder="Name (e.g., Carton)" value={newUom.name} onChange={e => setNewUom(s => ({ ...s, name: e.target.value }))} />
@@ -267,7 +268,7 @@ export default function UomManagementPage() {
                   {createMutation.isPending ? 'Adding…' : 'Add UoM'}
                 </button>
               </div>
-            </div>
+            </div></Can>
           </div>
 
           <div className="bg-white rounded-lg shadow-sm border p-4">
@@ -294,7 +295,7 @@ export default function UomManagementPage() {
               </ul>
             ) : null}
 
-            <div className="mt-4 border-t pt-4">
+            <Can permission="inventory.create"><div className="mt-4 border-t pt-4">
               <div className="text-sm font-medium text-gray-900 mb-2">Add mapping</div>
               <div className="grid grid-cols-2 gap-2">
                 <select className="border rounded px-2 py-1" aria-label="Select UoM" title="Select UoM" value={newProductUom.uomId} onChange={e => setNewProductUom(s => ({ ...s, uomId: e.target.value }))}>
@@ -320,7 +321,7 @@ export default function UomManagementPage() {
                   </button>
                 </div>
               </div>
-            </div>
+            </div></Can>
           </div>
         </div>
       </div>
