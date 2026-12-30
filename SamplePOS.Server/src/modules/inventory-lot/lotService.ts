@@ -494,6 +494,58 @@ export const lotService: ILotService = {
     return { lot, skipped: false };
   },
 
+  /**
+   * Add store stock without rewriting quantity already held by other stores.
+   * quantity is the amount to place on the target store.
+   */
+  async receiveStoreStockLot(
+    client: unknown,
+    input: LotReceiveInput & { existingLotId?: string | null },
+  ): Promise<InventoryLot> {
+    const db = client as DbClient;
+    const businessDate = getBusinessDate();
+    const policy = await fetchProductLotPolicy(db, input.productId);
+    const validation = validateReceiptLot(policy, input.quantity, input.attributes, businessDate);
+    if (!validation.valid) {
+      throw new ValidationError(validation.error ?? 'Invalid store stock receipt');
+    }
+
+    let lot: InventoryLot;
+    if (input.existingLotId) {
+      lot = await postgresLotRepository.increaseMasterQuantity(db, input.existingLotId, input.quantity);
+    } else {
+      lot = await postgresLotRepository.upsertMaster(db, {
+        productId: input.productId,
+        lotNumber: input.lotNumber,
+        attributes: input.attributes,
+        quantity: input.quantity,
+        remainingQuantity: input.quantity,
+        costPrice: input.costPrice,
+        status: 'ACTIVE',
+        sourceType: input.sourceType,
+        goodsReceiptId: input.goodsReceiptId ?? null,
+        goodsReceiptItemId: input.goodsReceiptItemId ?? null,
+        isBonus: input.isBonus,
+      });
+    }
+
+    if (await isMultistoreEnabled(db)) {
+      await postgresLotRepository.upsertProjection(db, {
+        inventoryBatchId: lot.id,
+        productId: input.productId,
+        lotNumber: input.lotNumber,
+        expiryDate: lot.attributes.expiryDate,
+        costPrice: lot.costPrice,
+        goodsReceiptId: input.goodsReceiptId,
+        isBonus: input.isBonus,
+        status: 'ACTIVE',
+      });
+      await allocateReceivedLotToStore(db, input, lot.id);
+    }
+
+    return lot;
+  },
+
   async correctLotAttributes(client: unknown, input: CorrectLotAttributesContext): Promise<InventoryLot> {
     const db = client as DbClient;
     const businessDate = getBusinessDate();
@@ -865,6 +917,14 @@ export async function receiveOpeningLot(
   input: LotOpeningReceiveInput,
 ): Promise<LotOpeningReceiveResult> {
   return lotService.receiveOpeningLot(client, input);
+}
+
+/** Store-targeted CSV import. Adds quantity on one store only. */
+export async function receiveStoreStockLot(
+  client: DbClient,
+  input: LotReceiveInput & { existingLotId?: string | null },
+): Promise<InventoryLot> {
+  return lotService.receiveStoreStockLot(client, input);
 }
 
 /** Ensure product_lots projection matches inventory_batches master (read-only expiry). */

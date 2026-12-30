@@ -21,6 +21,9 @@ import type {
   ImportJobStatus,
 } from '../api/import';
 import { formatTimestamp } from '../utils/businessDate';
+import { StoreLocationSelect } from '../components/inventory/StoreLocationSelect';
+import { useMultistoreEnabled } from '../hooks/useMultistore';
+import { useStoreLocations } from '../hooks/useWarehouse';
 import {
   Card,
   CardContent,
@@ -40,6 +43,7 @@ import {
 
 const ENTITY_LABELS: Record<ImportEntityType, string> = {
   PRODUCT: 'Opening Inventory',
+  STORE_STOCK: 'Store Stock',
   CUSTOMER: 'Customers',
   SUPPLIER: 'Suppliers',
 };
@@ -118,11 +122,26 @@ interface UploadSectionProps {
 function UploadSection({ onUploadSuccess }: UploadSectionProps) {
   const [entityType, setEntityType] = useState<ImportEntityType>('PRODUCT');
   const [strategy, setStrategy] = useState<DuplicateStrategy>('UPDATE');
+  const [storeId, setStoreId] = useState('');
   const [dragActive, setDragActive] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const { isMultistoreEnabled } = useMultistoreEnabled();
+  const { data: stores = [] } = useStoreLocations(isMultistoreEnabled);
+  const stockStores = stores.filter((store) => store.isActive && store.storeType !== 'TRANSIT');
+
+  useEffect(() => {
+    if (entityType !== 'STORE_STOCK' || storeId) return;
+    const selling = stockStores.find((store) => store.storeType === 'SELLING' || store.isPosSelling);
+    if (selling) setStoreId(selling.id);
+  }, [entityType, storeId, stockStores]);
 
   const upload = useMutation({
-    mutationFn: (file: File) => importApi.uploadCsv(file, entityType, strategy),
+    mutationFn: (file: File) => importApi.uploadCsv(
+      file,
+      entityType,
+      strategy,
+      entityType === 'STORE_STOCK' ? storeId || undefined : undefined,
+    ),
     onSuccess: (data) => {
       toast.success(`Import job ${data.jobNumber} queued`);
       onUploadSuccess(data.jobId);
@@ -140,6 +159,10 @@ function UploadSection({ onUploadSuccess }: UploadSectionProps) {
   const handleFile = useCallback(
     (file: File | undefined) => {
       if (!file) return;
+      if (entityType === 'STORE_STOCK' && isMultistoreEnabled && !storeId) {
+        toast.error('Choose the store that should receive this stock');
+        return;
+      }
       const ext = file.name.toLowerCase();
       if (!ext.endsWith('.csv') && !ext.endsWith('.xlsx') && !ext.endsWith('.xls')) {
         toast.error('Only .csv, .xlsx, and .xls files are accepted');
@@ -147,7 +170,7 @@ function UploadSection({ onUploadSuccess }: UploadSectionProps) {
       }
       upload.mutate(file);
     },
-    [upload],
+    [upload, entityType, isMultistoreEnabled, storeId],
   );
 
   const handleDrop = useCallback(
@@ -164,7 +187,7 @@ function UploadSection({ onUploadSuccess }: UploadSectionProps) {
       <CardHeader>
         <CardTitle>Upload CSV</CardTitle>
         <CardDescription>
-          Import opening inventory, customers, or suppliers from a CSV file
+          Import opening inventory, store stock, customers, or suppliers from a CSV file
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -182,6 +205,7 @@ function UploadSection({ onUploadSuccess }: UploadSectionProps) {
               <SelectTrigger><SelectValue placeholder="Entity" /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="PRODUCT">Opening Inventory</SelectItem>
+                <SelectItem value="STORE_STOCK">Store Stock</SelectItem>
                 <SelectItem value="CUSTOMER">Customers</SelectItem>
                 <SelectItem value="SUPPLIER">Suppliers</SelectItem>
               </SelectContent>
@@ -206,11 +230,26 @@ function UploadSection({ onUploadSuccess }: UploadSectionProps) {
           </div>
         </div>
 
+        {entityType === 'STORE_STOCK' && isMultistoreEnabled && (
+          <div className="mb-4">
+            <StoreLocationSelect
+              id="store-stock-destination"
+              label="Store"
+              stores={stockStores}
+              value={storeId}
+              onChange={setStoreId}
+            />
+            <p className="text-sm text-gray-500 mt-1">
+              Quantity and expiry are added to this store. Other stores keep their current stock.
+            </p>
+          </div>
+        )}
+
         {/* Template download */}
         <div className="mb-4">
           <p className="text-sm text-gray-500 mb-1">Download a CSV template:</p>
           <div className="flex gap-2">
-            {(['PRODUCT', 'CUSTOMER', 'SUPPLIER'] as ImportEntityType[]).map((et) => (
+            {(['PRODUCT', 'STORE_STOCK', 'CUSTOMER', 'SUPPLIER'] as ImportEntityType[]).map((et) => (
               <button
                 key={et}
                 className="text-sm text-blue-600 hover:text-blue-800 underline"
@@ -222,7 +261,9 @@ function UploadSection({ onUploadSuccess }: UploadSectionProps) {
                     a.href = url;
                     a.download = et === 'PRODUCT'
                       ? 'opening-inventory-template.csv'
-                      : `${et.toLowerCase()}-template.csv`;
+                      : et === 'STORE_STOCK'
+                        ? 'store-stock-template.csv'
+                        : `${et.toLowerCase()}-template.csv`;
                     document.body.appendChild(a);
                     a.click();
                     a.remove();
@@ -360,6 +401,7 @@ function JobsTable({ onViewErrors }: JobsTableProps) {
             <SelectContent>
               <SelectItem value="ALL">All Entities</SelectItem>
               <SelectItem value="PRODUCT">Products</SelectItem>
+              <SelectItem value="STORE_STOCK">Store Stock</SelectItem>
               <SelectItem value="CUSTOMER">Customers</SelectItem>
               <SelectItem value="SUPPLIER">Suppliers</SelectItem>
             </SelectContent>
@@ -714,7 +756,7 @@ export default function ImportPage() {
         <div>
           <h1 className="text-3xl font-bold text-gray-900">Data Import</h1>
           <p className="text-gray-600 mt-1">
-            Import opening inventory, customers, and suppliers from CSV files
+            Import opening inventory, store stock, customers, and suppliers from CSV files
           </p>
         </div>
 

@@ -256,6 +256,28 @@ export const postgresLotRepository: ILotRepository = {
     return rowToInventoryLot(result.rows[0]);
   },
 
+  async increaseMasterQuantity(
+    client: unknown,
+    batchId: string,
+    quantity: number,
+  ): Promise<InventoryLot> {
+    const db = client as DbClient;
+    const result = await db.query(
+      `UPDATE inventory_batches
+       SET quantity = quantity + $1,
+           remaining_quantity = remaining_quantity + $1,
+           status = 'ACTIVE',
+           updated_at = NOW()
+       WHERE id = $2
+       RETURNING *`,
+      [quantity, batchId],
+    );
+    if (result.rows.length === 0) {
+      throw new Error(`Lot master not found: ${batchId}`);
+    }
+    return rowToInventoryLot(result.rows[0]);
+  },
+
   async increaseMasterRemainingQuantity(
     client: unknown,
     batchId: string,

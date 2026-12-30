@@ -7,7 +7,7 @@ import { z } from 'zod';
 
 // ── Entity & Strategy enums ────────────────────────────────
 
-export const ImportEntityTypeEnum = z.enum(['PRODUCT', 'CUSTOMER', 'SUPPLIER']);
+export const ImportEntityTypeEnum = z.enum(['PRODUCT', 'STORE_STOCK', 'CUSTOMER', 'SUPPLIER']);
 export type ImportEntityType = z.infer<typeof ImportEntityTypeEnum>;
 
 export const DuplicateStrategyEnum = z.enum(['SKIP', 'UPDATE', 'FAIL']);
@@ -24,6 +24,7 @@ export type ImportErrorType = z.infer<typeof ImportErrorTypeEnum>;
 export const ImportUploadSchema = z.object({
   entityType: ImportEntityTypeEnum,
   duplicateStrategy: DuplicateStrategyEnum.default('SKIP'),
+  targetStoreLocationId: z.string().uuid().optional(),
 });
 
 export type ImportUploadInput = z.infer<typeof ImportUploadSchema>;
@@ -37,6 +38,7 @@ export interface ImportJob {
   fileName: string;
   fileSizeBytes: number;
   duplicateStrategy: DuplicateStrategy;
+  targetStoreLocationId: string | null;
   status: ImportJobStatus;
   rowsTotal: number;
   rowsProcessed: number;
@@ -173,7 +175,9 @@ export const SUPPLIER_CSV_FIELD_MAP: Record<string, string> = {
  */
 export function getFieldMapForEntity(entityType: ImportEntityType): Record<string, string> {
   switch (entityType) {
-    case 'PRODUCT': return PRODUCT_CSV_FIELD_MAP;
+    case 'PRODUCT':
+    case 'STORE_STOCK':
+      return PRODUCT_CSV_FIELD_MAP;
     case 'CUSTOMER': return CUSTOMER_CSV_FIELD_MAP;
     case 'SUPPLIER': return SUPPLIER_CSV_FIELD_MAP;
   }
@@ -207,7 +211,9 @@ export const SUPPLIER_TEMPLATE_HEADERS = [
  */
 export function getTemplateHeaders(entityType: ImportEntityType): readonly string[] {
   switch (entityType) {
-    case 'PRODUCT': return PRODUCT_TEMPLATE_HEADERS;
+    case 'PRODUCT':
+    case 'STORE_STOCK':
+      return PRODUCT_TEMPLATE_HEADERS;
     case 'CUSTOMER': return CUSTOMER_TEMPLATE_HEADERS;
     case 'SUPPLIER': return SUPPLIER_TEMPLATE_HEADERS;
   }

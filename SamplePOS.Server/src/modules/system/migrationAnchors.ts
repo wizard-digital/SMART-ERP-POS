@@ -123,6 +123,9 @@ export const MIGRATION_COLUMN_ANCHORS: Readonly<
     '640_store_issue_uom.sql': {
         store_issue_lines: ['uom_id', 'uom_name', 'conversion_factor'],
     },
+    '673_store_stock_import.sql': {
+        import_jobs: ['target_store_location_id'],
+    },
     '641_store_issue_reversal.sql': {
         store_issue_documents: ['reversed_by', 'reversed_at', 'reversal_journal_id'],
     },

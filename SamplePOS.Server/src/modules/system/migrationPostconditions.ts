@@ -45,6 +45,7 @@ export const MIGRATION_POSTCONDITION_FILES = [
     '651_business_pack.sql',
     '652_store_transfer_line_uom.sql',
     '653_store_transfer_uom_label_integrity.sql',
+    '673_store_stock_import.sql',
 ] as const;
 
 export type MigrationPostconditionFile = (typeof MIGRATION_POSTCONDITION_FILES)[number];
@@ -677,6 +678,27 @@ export async function verifyMigrationPostcondition(
                     WHERE table_schema = 'public'
                       AND table_name = 'store_transfer_lines'
                       AND column_name = 'conversion_factor'
+                ) AS ok`,
+            );
+            return rows[0]?.ok === true;
+        }
+        case '673_store_stock_import.sql': {
+            const { rows } = await pool.query<{ ok: boolean }>(
+                `SELECT (
+                    EXISTS (
+                      SELECT 1 FROM information_schema.columns
+                      WHERE table_schema = 'public'
+                        AND table_name = 'import_jobs'
+                        AND column_name = 'target_store_location_id'
+                    )
+                    AND EXISTS (
+                      SELECT 1 FROM pg_constraint
+                      WHERE conname = 'import_jobs_entity_type_check'
+                        AND pg_get_constraintdef(oid) LIKE '%STORE_STOCK%'
+                    )
+                    AND EXISTS (
+                      SELECT 1 FROM schema_version WHERE version = 673
+                    )
                 ) AS ok`,
             );
             return rows[0]?.ok === true;

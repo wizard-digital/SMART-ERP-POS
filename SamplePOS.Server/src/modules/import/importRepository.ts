@@ -29,6 +29,7 @@ function normalizeJobRow(row: Record<string, unknown>): ImportJob {
     fileName: row.file_name as string,
     fileSizeBytes: Number(row.file_size_bytes),
     duplicateStrategy: row.duplicate_strategy as DuplicateStrategy,
+    targetStoreLocationId: (row.target_store_location_id as string) || null,
     status: row.status as string as ImportJob['status'],
     rowsTotal: Number(row.rows_total),
     rowsProcessed: Number(row.rows_processed),
@@ -80,6 +81,7 @@ export async function createImportJob(
     fileSizeBytes: number;
     duplicateStrategy: DuplicateStrategy;
     userId: string;
+    targetStoreLocationId?: string | null;
   },
   dbPool?: pg.Pool | pg.PoolClient
 ): Promise<ImportJob> {
@@ -87,8 +89,8 @@ export async function createImportJob(
   const result = await pool.query(
     `INSERT INTO import_jobs (
       job_number, entity_type, file_name, file_path,
-      file_size_bytes, duplicate_strategy, status, user_id
-    ) VALUES ($1, $2, $3, $4, $5, $6, 'PENDING', $7)
+      file_size_bytes, duplicate_strategy, status, user_id, target_store_location_id
+    ) VALUES ($1, $2, $3, $4, $5, $6, 'PENDING', $7, $8)
     RETURNING *`,
     [
       data.jobNumber,
@@ -98,6 +100,7 @@ export async function createImportJob(
       data.fileSizeBytes,
       data.duplicateStrategy,
       data.userId,
+      data.targetStoreLocationId ?? null,
     ]
   );
   return normalizeJobRow(result.rows[0]);

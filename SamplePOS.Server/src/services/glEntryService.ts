@@ -2923,6 +2923,7 @@ export interface OpeningStockImportSummaryData {
   importDate: string;
   /** Total DR Inventory (1300) — must equal batch subledger increase. */
   totalValue: number;
+  documentLabel?: string;
 }
 
 /**
@@ -2938,18 +2939,19 @@ export async function recordOpeningStockImportSummaryToGL(
 
   const absValue = Math.abs(data.totalValue);
   const isReversal = data.totalValue < 0;
+  const label = data.documentLabel ?? 'Opening stock import';
 
   const lines: JournalLine[] = isReversal
     ? [
         {
           accountCode: AccountCodes.OPENING_BALANCE_EQUITY,
-          description: `Opening stock import reversal: ${data.grNumber}`,
+          description: `${label} reversal: ${data.grNumber}`,
           debitAmount: absValue,
           creditAmount: 0,
         },
         {
           accountCode: AccountCodes.INVENTORY,
-          description: `Inventory decrease (opening import): ${data.grNumber}`,
+          description: `Inventory decrease (${label}): ${data.grNumber}`,
           debitAmount: 0,
           creditAmount: absValue,
         },
@@ -2957,7 +2959,7 @@ export async function recordOpeningStockImportSummaryToGL(
     : [
         {
           accountCode: AccountCodes.INVENTORY,
-          description: `Inventory increase (opening import): ${data.grNumber}`,
+          description: `Inventory increase (${label}): ${data.grNumber}`,
           debitAmount: absValue,
           creditAmount: 0,
         },
@@ -2971,7 +2973,7 @@ export async function recordOpeningStockImportSummaryToGL(
 
   await AccountingCore.createJournalEntry({
     entryDate: data.importDate,
-    description: `Opening stock import ${data.grNumber}`,
+    description: `${label} ${data.grNumber}`,
     referenceType: 'OPENING_STOCK',
     referenceId: data.grId,
     referenceNumber: data.grNumber,

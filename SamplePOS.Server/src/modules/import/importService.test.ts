@@ -51,6 +51,12 @@ const mockTemplateHeaders = {
     'Taxable', 'Tax Rate', 'Costing Method',
     'Pricing Formula', 'Auto Update Price', 'Reorder Level', 'Track Expiry',
     'Min Days Before Expiry', 'Conversion Factor', 'Active'],
+  STORE_STOCK: ['SKU', 'Name', 'Barcode', 'Description', 'Category', 'Generic Name',
+    'Unit of Measure',
+    'Cost Price', 'Selling Price', 'Quantity On Hand', 'Batch Number', 'Expiry Date',
+    'Taxable', 'Tax Rate', 'Costing Method',
+    'Pricing Formula', 'Auto Update Price', 'Reorder Level', 'Track Expiry',
+    'Min Days Before Expiry', 'Conversion Factor', 'Active'],
   CUSTOMER: ['Name', 'Email', 'Phone', 'Address', 'Credit Limit'],
   SUPPLIER: ['Name', 'Contact Person', 'Email', 'Phone', 'Address',
     'Payment Terms', 'Credit Limit', 'Tax Id', 'Notes'],
@@ -311,6 +317,15 @@ describe('importService', () => {
       expect(result.headers).toContain('Batch Number');
       expect(result.headers).toContain('Expiry Date');
       expect(result.headers.length).toBe(22);
+    });
+
+    it('should return a store-stock template that keeps catalog SKUs and batch rows', () => {
+      const result = importService.generateCsvTemplate('STORE_STOCK');
+
+      expect(result.filename).toBe('store-stock-template.csv');
+      expect(result.headers).toEqual(importService.generateCsvTemplate('PRODUCT').headers);
+      expect(result.instructionsRow.join(' ')).toMatch(/Quantity this store should hold/);
+      expect(result.instructionsRow.join(' ')).toMatch(/reuse the catalog SKU/);
     });
 
     it('should return headers for CUSTOMER entity', () => {

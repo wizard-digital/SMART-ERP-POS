@@ -76,7 +76,7 @@ export const uploadCsv = multer({
 const JobListQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
-  entityType: z.enum(['PRODUCT', 'CUSTOMER', 'SUPPLIER']).optional(),
+  entityType: z.enum(['PRODUCT', 'STORE_STOCK', 'CUSTOMER', 'SUPPLIER']).optional(),
   status: z.enum(['PENDING', 'PROCESSING', 'COMPLETED', 'FAILED', 'CANCELLED']).optional(),
 });
 
@@ -160,7 +160,7 @@ export const uploadAndStartImport = asyncHandler(async (req: Request, res: Respo
     throw new ValidationError(errors);
   }
 
-  const { entityType, duplicateStrategy } = bodyResult.data;
+  const { entityType, duplicateStrategy, targetStoreLocationId } = bodyResult.data;
   const userId = req.user!.id;
 
   // Convert XLSX/XLS → CSV before passing to worker pipeline
@@ -183,6 +183,7 @@ export const uploadAndStartImport = asyncHandler(async (req: Request, res: Respo
       filePath: csvPath,
       fileSizeBytes: req.file.size,
       userId,
+      targetStoreLocationId: targetStoreLocationId ?? null,
       tenantPoolConfig,
     },
     pool
@@ -318,7 +319,7 @@ export const exportErrorsCsv = asyncHandler(async (req: Request, res: Response) 
 // ── Cancel / Retry / Template ─────────────────────────────
 
 const EntityTypeParamSchema = z.object({
-  entityType: z.enum(['PRODUCT', 'CUSTOMER', 'SUPPLIER']),
+  entityType: z.enum(['PRODUCT', 'STORE_STOCK', 'CUSTOMER', 'SUPPLIER']),
 });
 
 /**

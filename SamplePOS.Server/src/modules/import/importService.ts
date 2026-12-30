@@ -56,6 +56,7 @@ export interface CreateImportJobInput {
   filePath: string;
   fileSizeBytes: number;
   userId: string;
+  targetStoreLocationId?: string | null;
   tenantPoolConfig?: TenantPoolConfig;
 }
 
@@ -70,6 +71,16 @@ export async function createImportJob(
   // Generate business ID
   const jobNumber = await importRepo.generateJobNumber(dbPool);
 
+  let targetStoreLocationId = input.targetStoreLocationId ?? null;
+  if (input.entityType === 'STORE_STOCK') {
+    const { resolveStoreStockTarget } = await import('./storeStockImportService.js');
+    const pool = dbPool;
+    if (!pool) throw new ValidationError('Store stock import requires a tenant database');
+    targetStoreLocationId = await resolveStoreStockTarget(pool, targetStoreLocationId);
+  } else {
+    targetStoreLocationId = null;
+  }
+
   // Insert job record
   const job = await importRepo.createImportJob(
     {
@@ -80,6 +91,7 @@ export async function createImportJob(
       fileSizeBytes: input.fileSizeBytes,
       duplicateStrategy: input.duplicateStrategy,
       userId: input.userId,
+      targetStoreLocationId,
     },
     dbPool
   );
@@ -93,6 +105,7 @@ export async function createImportJob(
       duplicateStrategy: input.duplicateStrategy,
       filePath: input.filePath,
       userId: input.userId,
+      targetStoreLocationId: job.targetStoreLocationId,
       tenantPoolConfig: input.tenantPoolConfig,
     });
 
@@ -258,6 +271,7 @@ export async function retryImportJob(
     duplicateStrategy: job.duplicateStrategy,
     filePath,
     userId: job.userId,
+    targetStoreLocationId: job.targetStoreLocationId,
     tenantPoolConfig,
   });
 
@@ -302,6 +316,14 @@ const PRODUCT_INSTRUCTIONS_ROW = [
   '(true/false)', '(Number e.g. 18)', '(FIFO/AVCO)', '(Optional)', '(true/false)',
   '(Number)', '(true/false)', '(Number - min days)', '(Number)', '(true/false)',
 ];
+const STORE_STOCK_INSTRUCTIONS_ROW = [
+  '(Required — reuse the catalog SKU; repeat the same SKU on another row for a second batch)', '(Required for a new product)', '(Optional)', '(Optional)', '(Optional)',
+  '(Optional)', '(EACH/PIECE/BOX/KG/LITER etc)', '(Required — store stock is valued at this cost)',
+  '(Number — used only when the product is new)', '(Quantity this store should hold for the batch)',
+  '(Optional — auto-generated from SKU and expiry if blank)', '(YYYY-MM-DD or DD/MM/YYYY — needs Quantity On Hand above 0)',
+  '(true/false)', '(Number e.g. 18)', '(FIFO/AVCO)', '(Optional)', '(true/false)',
+  '(Number)', '(true/false)', '(Number - min days)', '(Number)', '(true/false)',
+];
 const CUSTOMER_INSTRUCTIONS_ROW = [
   '(Required)', '(Optional)', '(Optional)', '(Optional)', '(Number)',
 ];
@@ -312,7 +334,8 @@ const SUPPLIER_INSTRUCTIONS_ROW = [
 
 function getSampleRow(entityType: ImportEntityType): string[] {
   switch (entityType) {
-    case 'PRODUCT': {
+    case 'PRODUCT':
+    case 'STORE_STOCK': {
       const row = [...PRODUCT_SAMPLE_ROW];
       const expiryIndex = getTemplateHeaders('PRODUCT').indexOf('Expiry Date');
       if (expiryIndex >= 0) row[expiryIndex] = `${new Date().getFullYear() + 2}-06-30`;
@@ -325,7 +348,10 @@ function getSampleRow(entityType: ImportEntityType): string[] {
 
 function getInstructionsRow(entityType: ImportEntityType): string[] {
   switch (entityType) {
-    case 'PRODUCT': return PRODUCT_INSTRUCTIONS_ROW;
+    case 'PRODUCT':
+      return PRODUCT_INSTRUCTIONS_ROW;
+    case 'STORE_STOCK':
+      return STORE_STOCK_INSTRUCTIONS_ROW;
     case 'CUSTOMER': return CUSTOMER_INSTRUCTIONS_ROW;
     case 'SUPPLIER': return SUPPLIER_INSTRUCTIONS_ROW;
   }
@@ -346,7 +372,9 @@ export function generateCsvTemplate(entityType: ImportEntityType): {
   const sampleRow = getSampleRow(entityType);
   const filename = entityType === 'PRODUCT'
     ? 'opening-inventory-template.csv'
-    : `${entityType.toLowerCase()}-template.csv`;
+    : entityType === 'STORE_STOCK'
+      ? 'store-stock-template.csv'
+      : `${entityType.toLowerCase()}-template.csv`;
   return { headers, instructionsRow, sampleRow, filename };
 }
 

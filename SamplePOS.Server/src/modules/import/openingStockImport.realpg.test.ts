@@ -49,6 +49,7 @@ describe.each([false, true])('opening stock import on real Postgres (multistore=
     // Older local template copies predate the goods receipt bonus column.
     const sqlDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../shared/sql');
     await pool.query(readFileSync(path.join(sqlDir, '671_gr_bonus_quantity.sql'), 'utf8'));
+    await pool.query(readFileSync(path.join(sqlDir, '673_store_stock_import.sql'), 'utf8'));
 
     await pool.query(`INSERT INTO system_settings (is_multistore_enabled) VALUES ($1)`, [multistore]);
     if (multistore) {

@@ -53,6 +53,12 @@ export interface ILotRepository {
     duplicateStrategy: OpeningLotDuplicateStrategy,
   ): Promise<InventoryLot | null>;
 
+  increaseMasterQuantity(
+    client: unknown,
+    batchId: string,
+    quantity: number,
+  ): Promise<InventoryLot>;
+
   increaseMasterRemainingQuantity(
     client: unknown,
     batchId: string,

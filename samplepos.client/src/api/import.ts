@@ -7,7 +7,7 @@ import apiClient from '../utils/api';
 
 // ── Types ─────────────────────────────────────────────────
 
-export type ImportEntityType = 'PRODUCT' | 'CUSTOMER' | 'SUPPLIER';
+export type ImportEntityType = 'PRODUCT' | 'STORE_STOCK' | 'CUSTOMER' | 'SUPPLIER';
 export type DuplicateStrategy = 'SKIP' | 'UPDATE' | 'FAIL';
 export type ImportJobStatus = 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'FAILED' | 'CANCELLED';
 export type ImportErrorType = 'VALIDATION' | 'DUPLICATE' | 'DATABASE';
@@ -19,6 +19,7 @@ export interface ImportJob {
   fileName: string;
   fileSizeBytes: number;
   duplicateStrategy: DuplicateStrategy;
+  targetStoreLocationId: string | null;
   status: ImportJobStatus;
   rowsTotal: number;
   rowsProcessed: number;
@@ -75,12 +76,14 @@ const importApi = {
   async uploadCsv(
     file: File,
     entityType: ImportEntityType,
-    duplicateStrategy: DuplicateStrategy
+    duplicateStrategy: DuplicateStrategy,
+    targetStoreLocationId?: string,
   ): Promise<UploadResult> {
     const formData = new FormData();
     formData.append('file', file);
     formData.append('entityType', entityType);
     formData.append('duplicateStrategy', duplicateStrategy);
+    if (targetStoreLocationId) formData.append('targetStoreLocationId', targetStoreLocationId);
 
     const response = await apiClient.post('/import/upload', formData, {
       timeout: 120000, // 2 min for large files

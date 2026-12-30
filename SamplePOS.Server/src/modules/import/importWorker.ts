@@ -46,6 +46,12 @@ import {
 } from '../goods-receipts/openingStockPlan.js';
 import { getBusinessDate } from '../../utils/dateRange.js';
 import { ProductImportTracker, validateProductStockFields } from './productImportRows.js';
+import { createStoreStockImport, previewStoreStockItem } from './storeStockImportService.js';
+import { storeStockBatchNumber, type StoreStockItem } from './storeStockPlan.js';
+
+function isProductImport(entityType: ImportEntityType): boolean {
+  return entityType === 'PRODUCT' || entityType === 'STORE_STOCK';
+}
 
 // ── Tuning Constants ──────────────────────────────────────
 // Entity-aware chunk sizes balance throughput vs PostgreSQL's 65,535 parameter limit.
@@ -53,6 +59,7 @@ import { ProductImportTracker, validateProductStockFields } from './productImpor
 function getChunkSize(entityType: ImportEntityType): number {
   switch (entityType) {
     case 'PRODUCT':
+    case 'STORE_STOCK':
       return 500;
     case 'CUSTOMER':
       return 1000;
@@ -75,6 +82,7 @@ interface ImportJobPayload {
   duplicateStrategy: DuplicateStrategy;
   filePath: string;
   userId: string;
+  targetStoreLocationId?: string | null;
   // Tenant context for multi-tenant pool resolution
   tenantPoolConfig?: TenantPoolConfig;
 }
@@ -103,6 +111,8 @@ export async function processImportJob(payload: ImportJobPayload): Promise<void>
   const { jobId, entityType, duplicateStrategy, filePath, tenantPoolConfig } = payload;
   const dbPool = tenantPoolConfig ? connectionManager.getPool(tenantPoolConfig) : globalPool;
   const log = logger.child({ module: 'importWorker', jobId, entityType });
+  const storedJob = await importRepo.findJobById(jobId, dbPool);
+  if (storedJob?.targetStoreLocationId) payload.targetStoreLocationId = storedJob.targetStoreLocationId;
 
   log.info('Starting CSV import job', { filePath, duplicateStrategy });
 
@@ -240,7 +250,7 @@ export async function processImportJob(payload: ImportJobPayload): Promise<void>
 
         // In-file duplicate detection (products are checked per batch after validation)
         const dedupeKey = getDedupeKey(mapped, entityType);
-        if (entityType !== 'PRODUCT') {
+        if (!isProductImport(entityType)) {
           if (dedupeKey && seenKeys.has(dedupeKey)) {
             await rejectRow(rowNum, record, `Duplicate row in CSV: ${dedupeKey}`, 'DUPLICATE');
             callback();
@@ -251,7 +261,7 @@ export async function processImportJob(payload: ImportJobPayload): Promise<void>
 
         // Apply product-specific import defaults (UOM, selling price markup)
         let rawProduct: Record<string, unknown> = {};
-        if (entityType === 'PRODUCT') {
+        if (isProductImport(entityType)) {
           if (mapped.expiryDate && mapped.trackExpiry === undefined) mapped.trackExpiry = true;
           if (mapped.expiryDate && mapped.trackExpiry === false) {
             await rejectRow(
@@ -278,7 +288,7 @@ export async function processImportJob(payload: ImportJobPayload): Promise<void>
           return;
         }
 
-        if (entityType === 'PRODUCT') {
+        if (isProductImport(entityType)) {
           const stockError = validateProductStockFields(parseResult.data as Record<string, unknown>);
           if (stockError) {
             await rejectRow(rowNum, record, stockError, 'VALIDATION');
@@ -309,7 +319,8 @@ export async function processImportJob(payload: ImportJobPayload): Promise<void>
             pendingErrors,
             dbPool,
             payload.userId,
-            productContext
+            productContext,
+            payload.targetStoreLocationId ?? null,
           );
           progress.rowsProcessed += chunkBuffer.length;
           progress.rowsImported += result.inserted;
@@ -385,7 +396,8 @@ export async function processImportJob(payload: ImportJobPayload): Promise<void>
         pendingErrors,
         dbPool,
             payload.userId,
-            productContext
+            productContext,
+            payload.targetStoreLocationId ?? null,
       );
       progress.rowsProcessed += chunkBuffer.length;
       progress.rowsImported += result.inserted;
@@ -404,7 +416,7 @@ export async function processImportJob(payload: ImportJobPayload): Promise<void>
 
     // ── Post-import inventory consistency check ──────────────
     // Detect product↔batch quantity mismatches early (before reconciliation report)
-    if (entityType === 'PRODUCT' && progress.rowsImported > 0) {
+    if (isProductImport(entityType) && progress.rowsImported > 0) {
       try {
         const driftCheck = await dbPool.query(`
           SELECT p.id, p.sku, p.name,
@@ -451,7 +463,7 @@ export async function processImportJob(payload: ImportJobPayload): Promise<void>
         `${totalGlWarnings} GL entries failed to post (stock imported but accounting incomplete)`
       );
     }
-    if (entityType === 'PRODUCT') {
+    if (isProductImport(entityType)) {
       summaryParts.push(...productTracker.lookAlikeWarnings());
     }
     const errorSummary = summaryParts.length > 0 ? summaryParts.join('; ') : undefined;
@@ -520,7 +532,8 @@ async function flushChunk(
   pendingErrors: PendingError[],
   dbPool: pg.Pool,
   userId?: string,
-  productContext?: ProductChunkContext
+  productContext?: ProductChunkContext,
+  targetStoreLocationId?: string | null,
 ): Promise<ChunkResult> {
   let failedCount = 0;
 
@@ -528,6 +541,18 @@ async function flushChunk(
     // PRODUCT: master data and opening stock commit together
     if (entityType === 'PRODUCT' && productContext) {
       return await flushProductChunk(rows, rowNumbers, duplicateStrategy, jobId, pendingErrors, dbPool, userId, productContext);
+    }
+    if (entityType === 'STORE_STOCK' && productContext) {
+      return await flushStoreStockChunk(
+        rows,
+        rowNumbers,
+        jobId,
+        pendingErrors,
+        dbPool,
+        userId,
+        productContext,
+        targetStoreLocationId ?? null,
+      );
     }
 
     // For FAIL strategy, pre-check for DB-level duplicates
@@ -797,6 +822,165 @@ async function flushProductChunk(
   };
 }
 
+async function flushStoreStockChunk(
+  rows: ProductRow[],
+  rowNumbers: number[],
+  jobId: string,
+  pendingErrors: PendingError[],
+  dbPool: pg.Pool,
+  userId: string | undefined,
+  ctx: ProductChunkContext,
+  targetStoreLocationId: string | null,
+): Promise<ChunkResult> {
+  const rejected: PendingError[] = [];
+
+  const outcome = await UnitOfWork.run(dbPool, async (client) => {
+    await client.query("SET LOCAL statement_timeout = '60000'");
+    await client.query(`SELECT pg_advisory_xact_lock(hashtext('product_number_seq'))`);
+
+    const skuKeys = [...new Set(rows.map(skuKeyOf))];
+    const existingRes = await client.query<{ id: string; sku: string; track_expiry: boolean }>(
+      `SELECT id, sku, COALESCE(track_expiry, false) AS track_expiry
+       FROM products WHERE LOWER(sku) = ANY($1::text[])`,
+      [skuKeys],
+    );
+    const existingBySku = new Map(existingRes.rows.map((row) => [row.sku.toLowerCase(), row]));
+
+    const accepted: Array<{ row: ProductRow; rowNumber: number }> = [];
+    const masters = new Map<string, ProductRow>();
+
+    for (let i = 0; i < rows.length; i++) {
+      const row = { ...rows[i] };
+      const rowNumber = rowNumbers[i];
+      const key = skuKeyOf(row);
+      const existing = existingBySku.get(key);
+      const master = masters.get(key);
+      if (existing) row.sku = existing.sku;
+
+      const reject = (message: string, type: ImportErrorType = 'VALIDATION') => {
+        rejected.push({
+          importJobId: jobId,
+          rowNumber,
+          rawData: rows[i] as unknown as Record<string, string>,
+          errorMessage: message,
+          errorType: type,
+        });
+      };
+
+      const qty = typeof row.quantityOnHand === 'number' ? row.quantityOnHand : 0;
+      if (!(qty > 0)) {
+        reject(`${row.sku} needs Quantity On Hand greater than 0 for store stock.`);
+        continue;
+      }
+      const trackExpiry = existing ? existing.track_expiry || Boolean(row.expiryDate) : Boolean((master ?? row).trackExpiry);
+      if (!trackExpiry && row.expiryDate) {
+        reject(`${row.sku} does not track expiry. Enable expiry tracking before importing its Expiry Date.`);
+        continue;
+      }
+      if (trackExpiry && !row.expiryDate) {
+        reject(`${row.sku} tracks expiry and needs an Expiry Date.`);
+        continue;
+      }
+
+      if (!master) masters.set(key, row);
+      accepted.push({ row, rowNumber });
+    }
+
+    const masterRows = [...masters.values()];
+    const productResult = await productService.bulkImportProducts(client, masterRows as never, 'SKIP');
+    const productIds = new Map<string, string>(productResult.skuToProductId);
+    for (const key of skuKeys) {
+      const committedId = ctx.tracker.committed.get(key);
+      if (committedId) productIds.set(key, committedId);
+    }
+
+    for (const { row } of accepted) {
+      const productId = productIds.get(skuKeyOf(row));
+      if (!productId || !row.expiryDate) continue;
+      await client.query(
+        `UPDATE products SET track_expiry = true, updated_at = NOW()
+         WHERE id = $1 AND COALESCE(track_expiry, false) = false`,
+        [productId],
+      );
+    }
+
+    const stockItems: StoreStockItem[] = [];
+    for (const { row, rowNumber } of accepted) {
+      const productId = productIds.get(skuKeyOf(row));
+      if (!productId) throw new Error(`Product ${row.sku} was not created`);
+      const item = {
+        productId,
+        sku: String(row.sku),
+        quantity: Number(row.quantityOnHand),
+        costPrice: typeof row.costPrice === 'number' ? row.costPrice : 0,
+        batchNumber: typeof row.batchNumber === 'string' ? row.batchNumber : undefined,
+        expiryDate: typeof row.expiryDate === 'string' ? row.expiryDate : null,
+      };
+      const decision = await previewStoreStockItem(client, item, targetStoreLocationId);
+      if (decision.kind === 'reject') {
+        rejected.push({
+          importJobId: jobId,
+          rowNumber,
+          rawData: row as unknown as Record<string, string>,
+          errorMessage: decision.reason,
+          errorType: 'VALIDATION',
+        });
+        continue;
+      }
+      stockItems.push(item);
+    }
+
+    const before = new Map<string, number>();
+    for (const item of stockItems) {
+      const batchNumber = storeStockBatchNumber(item.sku, item.expiryDate, item.batchNumber);
+      const current = await client.query<{ qty: string }>(
+        `SELECT COALESCE(SUM(ib.quantity_on_hand), 0)::text AS qty
+         FROM inventory_batches b
+         JOIN product_lots pl ON pl.inventory_batch_id = b.id
+         LEFT JOIN inventory_balances ib
+           ON ib.product_lot_id = pl.id
+          AND ($3::uuid IS NULL OR ib.store_location_id = $3)
+         WHERE b.product_id = $1 AND b.batch_number = $2`,
+        [item.productId, batchNumber, targetStoreLocationId],
+      );
+      before.set(`${item.productId}|${batchNumber}`, Number(current.rows[0]?.qty ?? 0));
+    }
+
+    const posted = await createStoreStockImport(
+      dbPool,
+      stockItems,
+      userId || jobId,
+      targetStoreLocationId,
+      client,
+    );
+
+    let inserted = 0;
+    let skipped = 0;
+    for (const item of stockItems) {
+      const batchNumber = storeStockBatchNumber(item.sku, item.expiryDate, item.batchNumber);
+      const key = `${item.productId}|${batchNumber}`;
+      const previous = before.get(key) ?? 0;
+      if (posted.postedBatches.has(key) && previous !== item.quantity) inserted++;
+      else skipped++;
+    }
+
+    return { inserted, skipped, productIds, warnings: posted.warnings };
+  });
+
+  for (const [key, id] of outcome.productIds) {
+    if (ctx.tracker.isMultiBatch(key)) ctx.tracker.committed.set(key, id);
+  }
+  for (const n of rowNumbers) ctx.trackExpiryBlank.delete(n);
+  pendingErrors.push(...rejected);
+
+  return {
+    inserted: outcome.inserted,
+    skipped: outcome.skipped,
+    failed: rejected.length,
+    glWarnings: outcome.warnings.length,
+  };
+}
+
 // ── CSV Row Mapping ───────────────────────────────────────
 
 function stripControlCharacters(value: string): string {
@@ -1045,6 +1229,7 @@ export function normalizeDateString(value: string, order: DateOrder = 'DMY'): st
 function getDedupeKey(row: Record<string, unknown>, entityType: ImportEntityType): string | null {
   switch (entityType) {
     case 'PRODUCT':
+    case 'STORE_STOCK':
       return row.sku ? String(row.sku).toLowerCase() : null;
     case 'CUSTOMER': {
       const name = row.name ? String(row.name).toLowerCase() : '';
@@ -1065,7 +1250,8 @@ async function checkExistingDuplicates(
   dbPool: pg.Pool
 ): Promise<Set<string>> {
   switch (entityType) {
-    case 'PRODUCT': {
+    case 'PRODUCT':
+    case 'STORE_STOCK': {
       const skus = rows.map((r) => String(r.sku || '')).filter(Boolean);
       const existing = await importRepo.findExistingProductSkus(skus, dbPool);
       return new Set([...existing].map((s) => s.toLowerCase()));
@@ -1090,6 +1276,7 @@ async function checkExistingDuplicates(
 function getZodSchema(entityType: ImportEntityType): ZodSchema {
   switch (entityType) {
     case 'PRODUCT':
+    case 'STORE_STOCK':
       return ProductImportSchema;
     case 'CUSTOMER':
       return CreateCustomerSchema;
@@ -1132,7 +1319,7 @@ async function scanCsv(filePath: string, entityType: ImportEntityType): Promise<
 
   for await (const record of parser as AsyncIterable<Record<string, string>>) {
     totalRows++;
-    if (entityType !== 'PRODUCT') continue;
+    if (!isProductImport(entityType)) continue;
     const headers = Object.keys(record);
     if (headers.length !== columnCount) {
       columnCount = headers.length;

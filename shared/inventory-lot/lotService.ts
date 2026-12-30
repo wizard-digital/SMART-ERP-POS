@@ -19,6 +19,10 @@ import type {
 export interface ILotService {
   receiveLot(client: unknown, input: LotReceiveInput): Promise<InventoryLot>;
   receiveOpeningLot(client: unknown, input: LotOpeningReceiveInput): Promise<LotOpeningReceiveResult>;
+  receiveStoreStockLot(
+    client: unknown,
+    input: LotReceiveInput & { existingLotId?: string | null },
+  ): Promise<InventoryLot>;
   correctLotAttributes(client: unknown, input: LotCorrectAttributesInput): Promise<InventoryLot>;
   transitionLotStatus(client: unknown, input: LotStatusTransitionInput): Promise<InventoryLot>;
   transferLot(client: unknown, input: LotTransferInput): Promise<void>;
