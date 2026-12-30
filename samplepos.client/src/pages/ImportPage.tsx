@@ -7,8 +7,8 @@
  *   ErrorModal     – paginated error rows + "Download Failed Rows CSV" button
  */
 
-import { useState, useRef, useCallback } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { Fragment, useState, useRef, useCallback, useEffect } from 'react';
+import { useQuery, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import Layout from '../components/Layout';
 import { queryKeys } from '../hooks/useApi';
@@ -58,6 +58,39 @@ const STATUS_STYLES: Record<ImportJobStatus, string> = {
   CANCELLED: 'bg-gray-100 text-gray-800',
 };
 
+/** Imports write products, stock, ledger, customers and suppliers, so refresh every other cached view. */
+function invalidateImportedData(queryClient: QueryClient): void {
+  void queryClient.invalidateQueries({
+    predicate: (query) => query.queryKey[0] !== queryKeys.import.all[0],
+  });
+}
+
+function isJobActive(job: ImportJob): boolean {
+  return job.status === 'PROCESSING' || job.status === 'PENDING';
+}
+
+const watchedImportJobs = new Set<string>();
+
+/** Follows a job even after the user leaves this page, then refreshes the views it changed. */
+function watchImportJob(queryClient: QueryClient, jobId: string): void {
+  if (!jobId || watchedImportJobs.has(jobId)) return;
+  watchedImportJobs.add(jobId);
+  const poll = async () => {
+    try {
+      const job = await importApi.getJob(jobId);
+      if (job && isJobActive(job)) {
+        window.setTimeout(() => void poll(), 3000);
+        return;
+      }
+    } catch {
+      // The job can no longer be read (for example after sign-out); refresh what is cached.
+    }
+    watchedImportJobs.delete(jobId);
+    invalidateImportedData(queryClient);
+  };
+  void poll();
+}
+
 function formatDate(iso: string | null): string {
   if (!iso) return '—';
   return formatTimestamp(iso);
@@ -79,7 +112,7 @@ function formatFileSize(bytes: number): string {
 // ── UploadSection ─────────────────────────────────────────
 
 interface UploadSectionProps {
-  onUploadSuccess: () => void;
+  onUploadSuccess: (jobId: string) => void;
 }
 
 function UploadSection({ onUploadSuccess }: UploadSectionProps) {
@@ -92,7 +125,7 @@ function UploadSection({ onUploadSuccess }: UploadSectionProps) {
     mutationFn: (file: File) => importApi.uploadCsv(file, entityType, strategy),
     onSuccess: (data) => {
       toast.success(`Import job ${data.jobNumber} queued`);
-      onUploadSuccess();
+      onUploadSuccess(data.jobId);
       if (fileRef.current) fileRef.current.value = '';
     },
     onError: (err: unknown) => {
@@ -266,8 +299,9 @@ function JobsTable({ onViewErrors }: JobsTableProps) {
 
   const retryMutation = useMutation({
     mutationFn: (id: string) => importApi.retryJob(id),
-    onSuccess: () => {
+    onSuccess: (_data, jobId) => {
       toast.success('Job re-queued for retry');
+      watchImportJob(queryClient, jobId);
       queryClient.invalidateQueries({ queryKey: queryKeys.import.all });
     },
     onError: (err: unknown) => {
@@ -293,11 +327,15 @@ function JobsTable({ onViewErrors }: JobsTableProps) {
     // Auto-poll while any visible job is still processing
     refetchInterval: (query) => {
       const jobs = query.state.data?.rows;
-      return jobs?.some((j) => j.status === 'PROCESSING' || j.status === 'PENDING')
-        ? 5000
-        : false;
+      return jobs?.some(isJobActive) ? 5000 : false;
     },
   });
+
+  useEffect(() => {
+    for (const job of data?.rows ?? []) {
+      if (isJobActive(job)) watchImportJob(queryClient, job.id);
+    }
+  }, [data, queryClient]);
 
   const rows = data?.rows ?? [];
   const totalPages = data?.totalPages ?? 1;
@@ -384,7 +422,8 @@ function JobsTable({ onViewErrors }: JobsTableProps) {
                     rows.map((job) => {
                       const pct = progressPercent(job);
                       return (
-                        <tr key={job.id} className="hover:bg-gray-50">
+                        <Fragment key={job.id}>
+                        <tr className="hover:bg-gray-50">
                           <td className="px-4 py-3 font-mono text-xs">{job.jobNumber}</td>
                           <td className="px-4 py-3">{ENTITY_LABELS[job.entityType] ?? job.entityType}</td>
                           <td className="px-4 py-3 max-w-[180px]" title={job.fileName}>
@@ -444,14 +483,22 @@ function JobsTable({ onViewErrors }: JobsTableProps) {
                                   Retry
                                 </button>
                               )}
-                              {job.status === 'FAILED' && job.errorSummary && (
-                                <span className="text-xs text-red-500 max-w-[200px] truncate" title={job.errorSummary}>
-                                  {job.errorSummary}
-                                </span>
-                              )}
                             </div>
                           </td>
                         </tr>
+                        {job.errorSummary && (job.status === 'FAILED' || job.status === 'COMPLETED') && (
+                          <tr data-import-summary={job.jobNumber}>
+                            <td
+                              colSpan={11}
+                              className={`px-4 py-2 text-xs ${
+                                job.status === 'FAILED' ? 'bg-red-50 text-red-700' : 'bg-amber-50 text-amber-800'
+                              }`}
+                            >
+                              {job.errorSummary}
+                            </td>
+                          </tr>
+                        )}
+                        </Fragment>
                       );
                     })
                   )}
@@ -655,7 +702,8 @@ export default function ImportPage() {
   const queryClient = useQueryClient();
   const [errorJob, setErrorJob] = useState<ImportJob | null>(null);
 
-  const handleUploadSuccess = () => {
+  const handleUploadSuccess = (jobId: string) => {
+    watchImportJob(queryClient, jobId);
     queryClient.invalidateQueries({ queryKey: queryKeys.import.all });
   };
 

@@ -717,8 +717,14 @@ export async function bulkUpsertForImport(
          ON CONFLICT (product_id) DO UPDATE SET
            cost_price = EXCLUDED.cost_price,
            selling_price = EXCLUDED.selling_price,
-           average_cost = EXCLUDED.average_cost,
-           last_cost = EXCLUDED.last_cost,
+           average_cost = CASE WHEN EXISTS (
+             SELECT 1 FROM cost_layers cl
+             WHERE cl.product_id = product_valuation.product_id AND cl.is_active AND cl.remaining_quantity > 0
+           ) THEN product_valuation.average_cost ELSE EXCLUDED.average_cost END,
+           last_cost = CASE WHEN EXISTS (
+             SELECT 1 FROM cost_layers cl
+             WHERE cl.product_id = product_valuation.product_id AND cl.is_active AND cl.remaining_quantity > 0
+           ) THEN product_valuation.last_cost ELSE EXCLUDED.last_cost END,
            costing_method = EXCLUDED.costing_method,
            pricing_formula = EXCLUDED.pricing_formula,
            auto_update_price = EXCLUDED.auto_update_price,

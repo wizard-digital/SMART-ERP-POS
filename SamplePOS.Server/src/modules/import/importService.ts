@@ -295,10 +295,10 @@ const SUPPLIER_SAMPLE_ROW = [
 ];
 
 const PRODUCT_INSTRUCTIONS_ROW = [
-  '(Required)', '(Required)', '(Optional)', '(Optional)', '(Optional)',
+  '(Required — repeat the same SKU on another row to add a second batch)', '(Required)', '(Optional)', '(Optional)', '(Optional)',
   '(Optional)', '(EACH/PIECE/BOX/KG/LITER etc)', '(Required for inventory — creates cost layer & GL entry)',
   '(Number — auto-filled at 60% markup if blank)', '(Opening qty — creates GRN batch & stock movement)',
-  '(Optional — auto-generated from SKU if blank)', '(YYYY-MM-DD — batch expiry)',
+  '(Optional — auto-generated from SKU if blank)', '(YYYY-MM-DD — batch expiry; needs Quantity On Hand above 0)',
   '(true/false)', '(Number e.g. 18)', '(FIFO/AVCO)', '(Optional)', '(true/false)',
   '(Number)', '(true/false)', '(Number - min days)', '(Number)', '(true/false)',
 ];
@@ -312,7 +312,12 @@ const SUPPLIER_INSTRUCTIONS_ROW = [
 
 function getSampleRow(entityType: ImportEntityType): string[] {
   switch (entityType) {
-    case 'PRODUCT': return PRODUCT_SAMPLE_ROW;
+    case 'PRODUCT': {
+      const row = [...PRODUCT_SAMPLE_ROW];
+      const expiryIndex = getTemplateHeaders('PRODUCT').indexOf('Expiry Date');
+      if (expiryIndex >= 0) row[expiryIndex] = `${new Date().getFullYear() + 2}-06-30`;
+      return row;
+    }
     case 'CUSTOMER': return CUSTOMER_SAMPLE_ROW;
     case 'SUPPLIER': return SUPPLIER_SAMPLE_ROW;
   }
@@ -351,8 +356,8 @@ export function generateCsvTemplate(entityType: ImportEntityType): {
  * Delete the uploaded CSV file for a completed/failed job.
  * Called after job processing finishes.
  */
-export async function cleanupJobFile(jobId: string): Promise<void> {
-  const filePath = await importRepo.getJobFilePath(jobId);
+export async function cleanupJobFile(jobId: string, dbPool?: pg.Pool): Promise<void> {
+  const filePath = await importRepo.getJobFilePath(jobId, dbPool);
   if (!filePath) return;
 
   try {

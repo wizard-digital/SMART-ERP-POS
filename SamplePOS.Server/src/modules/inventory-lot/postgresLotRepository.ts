@@ -224,6 +224,7 @@ export const postgresLotRepository: ILotRepository = {
          remaining_quantity = EXCLUDED.remaining_quantity,
          cost_price = EXCLUDED.cost_price,
          expiry_date = EXCLUDED.expiry_date,
+         status = 'ACTIVE',
          updated_at = NOW()`;
     } else if (duplicateStrategy === 'SKIP') {
       conflictSql = 'ON CONFLICT (product_id, batch_number) DO NOTHING';

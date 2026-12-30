@@ -132,6 +132,14 @@ export type AdjustmentDirection = z.infer<typeof AdjustmentDirectionEnum>;
  * - batchId is mandatory (batch-level audit trail)
  * - documentId optionally links to an inventory_adjustment_document
  */
+export const AdjustmentExpiryDateSchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'Expiry date must be YYYY-MM-DD')
+  .refine((value) => {
+    const date = new Date(`${value}T00:00:00Z`);
+    return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+  }, 'Expiry date is not a valid calendar date');
+
 export const BatchAdjustmentSchema = z
   .object({
     batchId: z.string().uuid('Invalid batch ID').optional(), // Optional: backend auto-selects via FEFO when omitted
@@ -145,6 +153,7 @@ export const BatchAdjustmentSchema = z
     unitCost: z.number().positive('Unit cost must be positive').optional(), // Optional: backend falls back to product_valuation.cost_price for ADJUSTMENT_IN
     storeLocationId: z.string().uuid().optional(),
     productLotId: z.string().uuid().optional(),
+    expiryDate: AdjustmentExpiryDateSchema.optional(), // Stock increases on expiry-tracked products
   })
   .refine(
     (data) => {

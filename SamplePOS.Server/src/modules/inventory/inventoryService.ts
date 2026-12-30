@@ -13,6 +13,7 @@ import { ValidationError } from '../../middleware/errorHandler.js';
 import type { AdjustmentReason, AdjustmentDirection } from '../../../../shared/zod/inventory.js';
 import logger from '../../utils/logger.js';
 import { getBusinessDate, getBusinessYear } from '../../utils/dateRange.js';
+import { UnitOfWork } from '../../db/unitOfWork.js';
 
 type QuarantineAdjustmentReason = 'DAMAGE' | 'EXPIRY';
 
@@ -241,7 +242,7 @@ export const inventoryService = {
     adjustment: number,
     reason: string,
     userId: string,
-    options?: { storeLocationId?: string },
+    options?: { storeLocationId?: string; expiryDate?: string },
   ) {
     // Validate adjustment is not zero
     if (adjustment === 0) {
@@ -268,6 +269,8 @@ export const inventoryService = {
         reason: 'ADJUSTMENT',
         notes: reason,
         userId,
+        enforceExpiry: true,
+        expiryDate: options?.expiryDate,
       });
 
       logger.info('Inventory adjusted successfully (multistore)', {
@@ -306,6 +309,8 @@ export const inventoryService = {
       reason,
       userId,
       referenceType: 'ADJUSTMENT',
+      enforceExpiry: true,
+      expiryDate: options?.expiryDate,
     });
 
     logger.info('Inventory adjusted successfully', {
@@ -353,6 +358,7 @@ export const inventoryService = {
       unitCost?: number;   // Optional: auto-looked up from product_valuation for ADJUSTMENT_IN
       storeLocationId?: string;
       productLotId?: string;
+      expiryDate?: string;
     }
   ) {
     if (params.quantity <= 0) {
@@ -376,6 +382,8 @@ export const inventoryService = {
         userId: params.userId,
         documentId: params.documentId,
         unitCost: params.unitCost,
+        enforceExpiry: true,
+        expiryDate: params.expiryDate,
       });
     }
 
@@ -421,50 +429,55 @@ export const inventoryService = {
         break;
     }
 
-    // Create adjustment document (or reuse provided one)
-    let documentId = params.documentId;
-    if (!documentId) {
-      const year = getBusinessYear();
-      // Sequential document number
-      const seqResult = await pool.query(`SELECT nextval('adj_doc_seq') AS seq`);
-      const seq = String(seqResult.rows[0].seq).padStart(5, '0');
-      const documentNumber = `ADJ-${year}-${seq}`;
+    // The document and the movement commit together, so a rejected adjustment leaves no document.
+    const { documentId, result } = await UnitOfWork.run(pool, async (client) => {
+      let documentId = params.documentId;
+      if (!documentId) {
+        const year = getBusinessYear();
+        // Sequential document number
+        const seqResult = await client.query(`SELECT nextval('adj_doc_seq') AS seq`);
+        const seq = String(seqResult.rows[0].seq).padStart(5, '0');
+        const documentNumber = `ADJ-${year}-${seq}`;
 
-      const docResult = await pool.query(
-        `INSERT INTO inventory_adjustment_documents (document_number, reason, notes, created_by)
-         VALUES ($1, $2, $3, $4)
-         RETURNING id`,
-        [documentNumber, params.reason, params.notes, params.userId]
-      );
-      documentId = docResult.rows[0].id as string;
-    }
-
-    // For ADJUSTMENT_IN: resolve unitCost from product_valuation when caller didn't supply one.
-    // This lets the MDG-001b guard pass for products that already have a cost set, while
-    // still blocking zero-cost products (guard fires when the lookup also returns 0/null).
-    let resolvedUnitCost = params.unitCost;
-    if (movementType === 'ADJUSTMENT_IN' && (!resolvedUnitCost || resolvedUnitCost <= 0)) {
-      const costRow = await pool.query(
-        'SELECT cost_price FROM product_valuation WHERE product_id = $1',
-        [params.productId]
-      );
-      const dbCost = costRow.rows[0]?.cost_price;
-      if (dbCost && parseFloat(String(dbCost)) > 0) {
-        resolvedUnitCost = parseFloat(String(dbCost));
+        const docResult = await client.query(
+          `INSERT INTO inventory_adjustment_documents (document_number, reason, notes, created_by)
+           VALUES ($1, $2, $3, $4)
+           RETURNING id`,
+          [documentNumber, params.reason, params.notes, params.userId]
+        );
+        documentId = docResult.rows[0].id as string;
       }
-    }
 
-    const handler = new StockMovementHandler(pool);
-    const result = await handler.processMovement({
-      productId: params.productId,
-      batchId: params.batchId,
-      movementType,
-      quantity: params.quantity,
-      unitCost: resolvedUnitCost,
-      reason: `${params.reason}: ${params.notes}`,
-      referenceType,
-      referenceId: documentId,
-      userId: params.userId,
+      // For ADJUSTMENT_IN: resolve unitCost from product_valuation when caller didn't supply one.
+      // This lets the MDG-001b guard pass for products that already have a cost set, while
+      // still blocking zero-cost products (guard fires when the lookup also returns 0/null).
+      let resolvedUnitCost = params.unitCost;
+      if (movementType === 'ADJUSTMENT_IN' && (!resolvedUnitCost || resolvedUnitCost <= 0)) {
+        const costRow = await client.query(
+          'SELECT cost_price FROM product_valuation WHERE product_id = $1',
+          [params.productId]
+        );
+        const dbCost = costRow.rows[0]?.cost_price;
+        if (dbCost && parseFloat(String(dbCost)) > 0) {
+          resolvedUnitCost = parseFloat(String(dbCost));
+        }
+      }
+
+      const handler = new StockMovementHandler(pool);
+      const result = await handler.processMovement({
+        productId: params.productId,
+        batchId: params.batchId,
+        movementType,
+        quantity: params.quantity,
+        unitCost: resolvedUnitCost,
+        reason: `${params.reason}: ${params.notes}`,
+        referenceType,
+        referenceId: documentId,
+        userId: params.userId,
+        enforceExpiry: true,
+        expiryDate: params.expiryDate,
+      }, client);
+      return { documentId, result };
     });
 
     logger.info('Batch adjusted via enterprise contract', {

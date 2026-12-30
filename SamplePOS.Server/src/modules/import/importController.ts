@@ -16,7 +16,7 @@ import { z } from 'zod';
 import multer from 'multer';
 import path from 'path';
 import { mkdirSync, writeFileSync } from 'fs';
-import { read, utils } from 'xlsx';
+import { read, utils, type CellObject } from 'xlsx';
 import logger from '../../utils/logger.js';
 import * as importService from './importService.js';
 import { ImportUploadSchema } from '../../../../shared/zod/importSchemas.js';
@@ -98,16 +98,28 @@ const JobIdParamSchema = z.object({
  * If the uploaded file is XLSX/XLS, convert the first sheet to CSV
  * and return the new CSV path. For CSV files, returns the original path unchanged.
  */
-function convertExcelToCsvIfNeeded(filePath: string, originalName: string): string {
+export function convertExcelToCsvIfNeeded(filePath: string, originalName: string): string {
   const ext = path.extname(originalName).toLowerCase();
   if (ext !== '.xlsx' && ext !== '.xls') return filePath;
 
   try {
-    const workbook = read(filePath, { type: 'file' });
+    const workbook = read(filePath, { type: 'file', cellDates: true });
     const sheetName = workbook.SheetNames[0];
     if (!sheetName) throw new ValidationError('Excel file has no sheets');
 
-    const csv = utils.sheet_to_csv(workbook.Sheets[sheetName]);
+    const sheet = workbook.Sheets[sheetName];
+    // Write real date cells as YYYY-MM-DD so the display format cannot swap day and month.
+    for (const [address, raw] of Object.entries(sheet)) {
+      if (address.startsWith('!')) continue;
+      const cell = raw as CellObject;
+      if (cell.t !== 'd' || !(cell.v instanceof Date)) continue;
+      // xlsx builds local-time dates and can land a few seconds before midnight.
+      const d = new Date(cell.v.getTime() + 60_000);
+      const iso = `${String(d.getFullYear()).padStart(4, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      sheet[address] = { t: 's', v: iso, w: iso };
+    }
+
+    const csv = utils.sheet_to_csv(sheet);
     const csvPath = filePath.replace(/\.(xlsx|xls)$/i, '.csv');
     writeFileSync(csvPath, csv, 'utf-8');
 

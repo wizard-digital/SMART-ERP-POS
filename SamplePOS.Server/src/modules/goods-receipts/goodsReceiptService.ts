@@ -45,6 +45,14 @@ import { returnGrnPurchaseQuantityFromBase } from '../return-grn/returnGrnQuanti
 import type { CorrectionEligibilityResult } from '../corrections/correctionEligibilityTypes.js';
 import { BusinessError, ValidationError } from '../../middleware/errorHandler.js';
 import { lotService, receiveOpeningLot } from '../inventory-lot/lotService.js';
+import {
+  loadOpeningProductStates,
+  planOpeningStockItem,
+  roundOpeningCost,
+  roundOpeningQuantity,
+  type OpeningStockDecision,
+  type OpeningStockItem,
+} from './openingStockPlan.js';
 import { isLikelyGrnBillDigitShiftTypo } from '../../../../shared/domain/grnBillPromptSsot.js';
 import {
   allocateGrReceiptSplits,
@@ -1811,8 +1819,8 @@ export const goodsReceiptService = {
    *   - Cost layer (FIFO/AVCO)
    *   - GL journal entry: DR Inventory (1300) / CR Opening Balance Equity (3050)
    *
-   * For UPDATE re-imports, computes the VALUE delta (handles qty + cost changes)
-   * per SAP revaluation pattern — GL reflects economic change, not absolute qty.
+   * For UPDATE re-imports, posts only the change in batch value. An identical
+   * re-import is a no-op, and stock that is already in use cannot be overwritten.
    *
    * @param pool - Database connection pool
    * @param items - Products with inventory data (qty > 0)
@@ -1821,17 +1829,10 @@ export const goodsReceiptService = {
    */
   async createOpeningBalanceGRN(
     pool: Pool,
-    items: Array<{
-      productId: string;
-      productName: string;
-      sku: string;
-      quantity: number;
-      costPrice: number;
-      batchNumber?: string;
-      expiryDate?: string | null;
-    }>,
+    items: OpeningStockItem[],
     userId: string,
-    duplicateStrategy: DuplicateStrategy = 'UPDATE'
+    duplicateStrategy: DuplicateStrategy = 'UPDATE',
+    txClient?: PoolClient,
   ): Promise<{
     grId: string;
     grNumber: string;
@@ -1844,9 +1845,12 @@ export const goodsReceiptService = {
       movementValue: number;
     }>;
     warnings: string[];
+    /** `${productId}|${batchNumber}` of every batch written by this call. */
+    postedBatches: Set<string>;
   }> {
+    const postedBatches = new Set<string>();
     if (items.length === 0) {
-      return { grId: '', grNumber: '', stockMovements: [], warnings: [] };
+      return { grId: '', grNumber: '', stockMovements: [], warnings: [], postedBatches };
     }
 
     const warnings: string[] = [];
@@ -1859,25 +1863,38 @@ export const goodsReceiptService = {
       unitCost: number;
       movementValue: number;
     }> = [];
-    const costLayerData: Array<{
-      productId: string;
-      quantity: number;
-      unitCost: number;
-      goodsReceiptId: string;
-      batchNumber: string;
-    }> = [];
 
-    const openingProductIds = items.map((it) => it.productId);
-    const openingProductsMap = await batchFetchProducts(pool, openingProductIds);
-
-    const { grId, grNumber } = await UnitOfWork.run(pool, async (client) => {
+    const postOpeningStock = async (client: PoolClient) => {
       // Tell app.skip_stock_movement_trigger — we create movements explicitly
       await client.query("SET LOCAL app.skip_stock_movement_trigger = 'true'");
+
+      const businessDate = getBusinessDate();
+      const openingProductIds = [...new Set(items.map((it) => it.productId))];
+      const openingProductsMap = await batchFetchProducts(client, openingProductIds);
+      const states = await loadOpeningProductStates(client, openingProductIds);
+
+      const seenBatches = new Set<string>();
+      const planned: Array<{ item: OpeningStockItem; decision: OpeningStockDecision }> = [];
+      for (const item of items) {
+        const state = states.get(item.productId);
+        if (!state) throw new ValidationError(`Product ${item.sku} not found`);
+        const decision = planOpeningStockItem(item, state, duplicateStrategy, businessDate);
+        if (decision.kind === 'reject') throw new ValidationError(decision.reason);
+        const key = `${item.productId}|${decision.batchNumber}`;
+        if (seenBatches.has(key)) {
+          throw new ValidationError(`Batch ${decision.batchNumber} for ${item.sku} is listed more than once`);
+        }
+        seenBatches.add(key);
+        if (decision.kind !== 'skip') planned.push({ item, decision });
+      }
+
+      // Identical re-import: nothing to post, so no empty receipt is created.
+      if (planned.length === 0) return { grId: '', grNumber: '' };
 
       // Create GR header (COMPLETED — no draft→finalize cycle for imports)
       const gr = await goodsReceiptRepository.createGR(client, {
         purchaseOrderId: null,
-        receiptDate: getBusinessDate(),
+        receiptDate: businessDate,
         notes: 'Opening Inventory Import',
         receivedBy: userId,
         source: 'OPENING_BALANCE',
@@ -1888,36 +1905,15 @@ export const goodsReceiptService = {
 
       const inventoryCouplingBefore = await captureInventoryCoupling(client);
 
-      // For UPDATE re-imports, capture existing batch state for delta calculation
-      const existingBatchState = new Map<string, { qty: number; cost: number }>();
-      if (duplicateStrategy === 'UPDATE') {
-        const batchKeys = items.map((it) => ({
-          productId: it.productId,
-          batchNumber:
-            it.batchNumber ||
-            `IMP-INIT-${it.sku.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 40)}`,
-        }));
-        const pids = batchKeys.map((k) => k.productId);
-        const bns = batchKeys.map((k) => k.batchNumber);
-        const existingResult = await client.query(
-          `SELECT product_id, batch_number, remaining_quantity, cost_price
-           FROM inventory_batches
-           WHERE (product_id, batch_number) IN (
-             SELECT UNNEST($1::uuid[]), UNNEST($2::text[])
-           )`,
-          [pids, bns]
-        );
-        for (const row of existingResult.rows) {
-          const key = `${row.product_id}|${row.batch_number}`;
-          existingBatchState.set(key, {
-            qty: Money.parseDb(row.remaining_quantity).toNumber(),
-            cost: Money.parseDb(row.cost_price).toNumber(),
-          });
-        }
-      }
+      const uomRes = await client.query<{ product_id: string; uom_id: string }>(
+        `SELECT product_id, uom_id FROM product_uoms WHERE product_id = ANY($1::uuid[]) AND is_default = true`,
+        [openingProductIds],
+      );
+      const baseUomByProduct = new Map(uomRes.rows.map((r) => [r.product_id, r.uom_id]));
+      const touchedProducts = new Set<string>();
 
-      // Process each item: batch → movement → qty update → cost layer data
-      for (const item of items) {
+      // Process each item: batch → movement → cost layer
+      for (const { item, decision } of planned) {
         const trackExpiry = !!(openingProductsMap.get(item.productId)?.track_expiry);
         InventoryBusinessRules.validateGRItemCompleteness({
           productId: item.productId,
@@ -1928,17 +1924,18 @@ export const goodsReceiptService = {
           trackExpiry,
         });
 
-        const batchNumber =
-          item.batchNumber ||
-          `IMP-INIT-${item.sku.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 40)}`;
+        const batchNumber = decision.batchNumber;
+        const existing = decision.kind === 'update' ? decision.existing : undefined;
+        const oldQty = existing?.remainingQuantity ?? 0;
+        const oldCost = existing?.costPrice ?? 0;
 
         const openingReceive = await receiveOpeningLot(client, {
           productId: item.productId,
           lotNumber: batchNumber,
-          quantity: item.quantity,
-          costPrice: item.costPrice,
+          quantity: roundOpeningQuantity(item.quantity),
+          costPrice: existing ? existing.costPrice : roundOpeningCost(item.costPrice),
           attributes: {
-            receivedDate: getBusinessDate(),
+            receivedDate: businessDate,
             expiryDate: item.expiryDate ?? null,
           },
           sourceType: 'OPENING_BALANCE',
@@ -1952,32 +1949,17 @@ export const goodsReceiptService = {
         const lot = openingReceive.lot;
         const batchQty = lot.remainingQuantity;
         const batchCost = lot.costPrice;
-
-        // Compute value delta for GL posting
-        const existingKey = `${item.productId}|${batchNumber}`;
-        const oldState = existingBatchState.get(existingKey);
-        const oldQty = oldState?.qty ?? 0;
-        const oldCost = oldState?.cost ?? 0;
+        touchedProducts.add(item.productId);
+        postedBatches.add(`${item.productId}|${batchNumber}`);
 
         const oldValue = Money.lineTotal(oldQty, oldCost);
         const newValue = Money.lineTotal(batchQty, batchCost);
         const valueDelta = Money.toNumber(newValue.minus(oldValue));
+        const qtyDelta = roundOpeningQuantity(batchQty - oldQty);
 
-        if (valueDelta === 0) continue; // No economic change (identical re-import)
+        if (qtyDelta === 0) continue;
 
-        const qtyDelta = batchQty - oldQty;
-
-        // Movement number: doc_movement_number_seq SSOT
         const movementNumber = await allocateNextMovementNumber(client);
-
-        // Create stock movement
-        // SAP UoM snapshot: resolve base UoM for opening balance (always base unit, factor=1)
-        const obPuRes = await client.query(
-          `SELECT pu.uom_id FROM product_uoms pu WHERE pu.product_id = $1 AND pu.is_default = true LIMIT 1`,
-          [item.productId]
-        );
-        const obBaseUomId: string | null = obPuRes.rows[0]?.uom_id || null;
-
         const smResult = await client.query(
           `INSERT INTO stock_movements (
             movement_number, product_id, batch_id, movement_type, quantity, unit_cost,
@@ -1993,12 +1975,12 @@ export const goodsReceiptService = {
             Math.abs(qtyDelta),
             batchCost,
             gr.id,
-            valueDelta > 0
+            qtyDelta > 0
               ? `Opening balance increase (qty ${oldQty}→${batchQty}, cost ${oldCost}→${batchCost})`
               : `Opening balance decrease (qty ${oldQty}→${batchQty}, cost ${oldCost}→${batchCost})`,
             userId,
             Math.abs(qtyDelta), // SAP UoM snapshot: entered qty = base qty for opening balance
-            obBaseUomId, // SAP UoM snapshot: base UoM at posting time
+            baseUomByProduct.get(item.productId) ?? null, // SAP UoM snapshot: base UoM at posting time
             1, // SAP UoM snapshot: opening balance always factor=1
           ]
         );
@@ -2014,46 +1996,34 @@ export const goodsReceiptService = {
           movementValue: valueDelta,
         });
 
-        // Update product_inventory.quantity_on_hand from batch totals
-        await syncProductQuantity(client, item.productId);
-
-        // Collect cost layer data (processed inside transaction for atomicity)
-        costLayerData.push({
-          productId: item.productId,
-          quantity: Math.abs(qtyDelta),
-          unitCost: batchCost,
-          goodsReceiptId: gr.id,
-          batchNumber,
-        });
-      }
-
-      // Create cost layers inside transaction
-      for (const costData of costLayerData) {
-        try {
+        // Cost layers follow the batch quantity in the same transaction.
+        if (qtyDelta > 0) {
           await costLayerService.createCostLayer(
-            costData,
+            {
+              productId: item.productId,
+              quantity: qtyDelta,
+              unitCost: batchCost,
+              goodsReceiptId: gr.id,
+              batchNumber,
+            },
             undefined,
-            client
+            client,
           );
-        } catch (err: unknown) {
-          const errMsg = err instanceof Error ? err.message : String(err);
-          logger.error('Cost layer creation failed for opening balance GRN item', {
-            grId: gr.id,
-            productId: costData.productId,
-            error: errMsg,
-          });
-          warnings.push(
-            `Cost layer failed for product ${costData.productId}: ${errMsg}`
-          );
+        } else {
+          await costLayerService.deductFromCostLayers(item.productId, -qtyDelta, 'FIFO', undefined, client, batchNumber);
         }
       }
 
+      for (const productId of touchedProducts) {
+        await syncProductQuantity(client, productId);
+      }
+
       const couplingAfterImport = await captureInventoryCoupling(client);
-      const glInventoryAmount = resolveGl1300FromBatchSubledgerDelta(
-        inventoryCouplingBefore,
-        couplingAfterImport,
-        'receipt',
-      );
+      const increase = resolveGl1300FromBatchSubledgerDelta(inventoryCouplingBefore, couplingAfterImport, 'receipt');
+      const decrease = increase > 0
+        ? 0
+        : resolveGl1300FromBatchSubledgerDelta(inventoryCouplingBefore, couplingAfterImport, 'issue');
+      const glInventoryAmount = increase > 0 ? increase : decrease > 0 ? -decrease : 0;
       const jsMovementTotal = stockMovements.reduce((s, sm) => s + sm.movementValue, 0);
 
       if (documentTotalDiffersFromSubledger(jsMovementTotal, glInventoryAmount)) {
@@ -2070,7 +2040,7 @@ export const goodsReceiptService = {
           {
             grId: gr.id,
             grNumber: gr.grNumber || gr.id,
-            importDate: getBusinessDate(),
+            importDate: businessDate,
             totalValue: glInventoryAmount,
           },
           pool,
@@ -2078,15 +2048,20 @@ export const goodsReceiptService = {
         );
       }
 
+      // Recapture after the journal is posted; couplingAfterImport predates it.
       assertInventoryCouplingUnchanged(
         inventoryCouplingBefore,
-        couplingAfterImport,
+        await captureInventoryCoupling(client),
         `opening stock import ${gr.grNumber || gr.id}`,
       );
 
       return { grId: gr.id, grNumber: gr.grNumber || '' };
-    });
+    };
 
-    return { grId, grNumber, stockMovements, warnings };
+    const { grId, grNumber } = txClient
+      ? await postOpeningStock(txClient)
+      : await UnitOfWork.run(pool, postOpeningStock);
+
+    return { grId, grNumber, stockMovements, warnings, postedBatches };
   },
 };

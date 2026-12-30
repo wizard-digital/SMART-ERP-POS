@@ -2,6 +2,7 @@ import type { Pool, PoolClient } from 'pg';
 import { UnitOfWork, type DbConnection } from '../../../db/unitOfWork.js';
 import { ValidationError } from '../../../middleware/errorHandler.js';
 import { StockMovementHandler } from '../stockMovementHandler.js';
+import { resolveExpiryTrackedIncreaseBatch } from '../expiryTrackedIncrease.js';
 import type { StockMovementType } from '../stockMovementHandler.js';
 import { getBusinessYear } from '../../../utils/dateRange.js';
 import { isMultistoreEnabled } from './multistoreSettings.js';
@@ -35,6 +36,8 @@ export interface StoreAdjustmentParams {
     userId: string;
     documentId?: string;
     unitCost?: number;
+    enforceExpiry?: boolean;
+    expiryDate?: string;
 }
 
 async function resolveBatchUnitCost(
@@ -312,19 +315,57 @@ export const warehouseAdjustmentService = {
 
             await alignBatchSubledgerToStoreBalances(client, params.productId);
 
-            const productLotId = await resolveProductLotForAdjustment(
-                client,
-                params,
-                documentId,
-                resolvedIncomingUnitCost,
-            );
+            let datedBatchId: string | null = null;
+            if (params.enforceExpiry && mapMovementType(params.reason, params.direction) === 'ADJUSTMENT_IN') {
+                let selectedBatchId = params.batchId;
+                if (params.productLotId) {
+                    const selectedLot = await productLotRepository.getById(client, params.productLotId);
+                    if (!selectedLot || selectedLot.productId !== params.productId) {
+                        throw new ValidationError('Product lot not found for this product');
+                    }
+                    if (selectedBatchId && selectedLot.inventoryBatchId && selectedBatchId !== selectedLot.inventoryBatchId) {
+                        throw new ValidationError('Selected batch does not match the store lot for this adjustment');
+                    }
+                    selectedBatchId = selectedBatchId ?? selectedLot.inventoryBatchId ?? undefined;
+                    if (!selectedBatchId) {
+                        const tracked = await client.query<{ track_expiry: boolean }>(
+                            `SELECT COALESCE(track_expiry, false) AS track_expiry FROM products WHERE id = $1`,
+                            [params.productId],
+                        );
+                        if (tracked.rows[0]?.track_expiry) {
+                            throw new ValidationError('Selected lot is not linked to an inventory batch');
+                        }
+                    }
+                }
+                datedBatchId = await resolveExpiryTrackedIncreaseBatch(client, {
+                    productId: params.productId,
+                    batchId: selectedBatchId,
+                    expiryDate: params.expiryDate,
+                    quantity: params.quantity,
+                    unitCost: resolvedIncomingUnitCost,
+                    userId: params.userId,
+                    targetStoreLocationId: params.storeLocationId,
+                });
+            }
+
+            const productLotId = datedBatchId
+                ? (params.productLotId ?? (await ensureProjectionFromMaster(client, datedBatchId)))
+                : await resolveProductLotForAdjustment(
+                    client,
+                    params,
+                    documentId,
+                    resolvedIncomingUnitCost,
+                );
+            if (!productLotId) {
+                throw new ValidationError('Failed to sync lot projection from batch master');
+            }
 
             const lot = await productLotRepository.getById(client, productLotId);
             if (!lot || lot.productId !== params.productId) {
                 throw new ValidationError('Product lot not found for this product');
             }
 
-            const batchId = params.batchId ?? lot.inventoryBatchId ?? undefined;
+            const batchId = datedBatchId ?? params.batchId ?? lot.inventoryBatchId ?? undefined;
             if (
                 params.batchId &&
                 lot.inventoryBatchId &&

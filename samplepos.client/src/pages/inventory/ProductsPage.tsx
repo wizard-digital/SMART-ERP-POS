@@ -1411,7 +1411,7 @@ export default function ProductsPage() {
 
   // Blank override fields remain blank: cost and price are derived from the base unit.
 
-  useSubmitOnEnter(showModal, !createProductMutation.isPending && !updateProductMutation.isPending, handleSave);
+  useSubmitOnEnter(showModal && !showAdjustDrawer, !createProductMutation.isPending && !updateProductMutation.isPending, handleSave);
 
   const [openingStockProduct, setOpeningStockProduct] = useState<{ id: string; name: string; sku: string } | null>(null);
 

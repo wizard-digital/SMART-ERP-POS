@@ -38,6 +38,14 @@ import {
 import type { ZodSchema } from 'zod';
 import * as productService from '../products/productService.js';
 import { goodsReceiptService } from '../goods-receipts/goodsReceiptService.js';
+import {
+  loadOpeningProductStates,
+  planOpeningStockItem,
+  type OpeningProductState,
+  type OpeningStockItem,
+} from '../goods-receipts/openingStockPlan.js';
+import { getBusinessDate } from '../../utils/dateRange.js';
+import { ProductImportTracker, validateProductStockFields } from './productImportRows.js';
 
 // ── Tuning Constants ──────────────────────────────────────
 // Entity-aware chunk sizes balance throughput vs PostgreSQL's 65,535 parameter limit.
@@ -108,7 +116,8 @@ export async function processImportJob(payload: ImportJobPayload): Promise<void>
   }
 
   // Count total rows in a quick pass (stream, no memory load)
-  const totalRows = await countCsvRows(filePath);
+  const scan = await scanCsv(filePath, entityType);
+  const totalRows = scan.totalRows;
   if (totalRows === 0) {
     log.warn('CSV file is empty or has only headers');
     // For empty files, still guard the status transition
@@ -151,6 +160,30 @@ export async function processImportJob(payload: ImportJobPayload): Promise<void>
 
   // In-file duplicate detection (e.g., two rows with same SKU)
   const seenKeys = new Set<string>();
+  const productTracker = new ProductImportTracker(scan.repeatedSkus);
+  const productContext: ProductChunkContext = {
+    tracker: productTracker,
+    trackExpiryBlank: new Set<number>(),
+  };
+
+  const rejectRow = async (
+    rowNumber: number,
+    rawData: Record<string, string>,
+    errorMessage: string,
+    errorType: ImportErrorType,
+  ) => {
+    pendingErrors.push({ importJobId: jobId, rowNumber, rawData, errorMessage, errorType });
+    progress.rowsProcessed++;
+    progress.rowsFailed++;
+    if (pendingErrors.length >= ERROR_FLUSH_THRESHOLD) {
+      await importRepo.logImportErrors(pendingErrors, dbPool);
+      pendingErrors = [];
+    }
+    if (progress.rowsProcessed - lastProgressUpdateAt >= PROGRESS_UPDATE_INTERVAL) {
+      await importRepo.updateImportProgress(jobId, progress, dbPool);
+      lastProgressUpdateAt = progress.rowsProcessed;
+    }
+  };
 
   // GL posting warning accumulator (stock imported but GL entry failed)
   let totalGlWarnings = 0;
@@ -203,40 +236,34 @@ export async function processImportJob(payload: ImportJobPayload): Promise<void>
         }
 
         // Map CSV columns to entity fields
-        const mapped = mapCsvRow(record, fieldMap, entityType);
+        const mapped = mapCsvRow(record, fieldMap, entityType, scan.dateOrder);
 
-        // In-file duplicate detection
+        // In-file duplicate detection (products are checked per batch after validation)
         const dedupeKey = getDedupeKey(mapped, entityType);
-        if (dedupeKey && seenKeys.has(dedupeKey)) {
-          pendingErrors.push({
-            importJobId: jobId,
-            rowNumber: rowNum,
-            rawData: record,
-            errorMessage: `Duplicate row in CSV: ${dedupeKey}`,
-            errorType: 'DUPLICATE',
-          });
-          progress.rowsProcessed++;
-          progress.rowsFailed++;
-
-          // Safety valve: flush errors when buffer gets large
-          if (pendingErrors.length >= ERROR_FLUSH_THRESHOLD) {
-            await importRepo.logImportErrors(pendingErrors, dbPool);
-            pendingErrors = [];
+        if (entityType !== 'PRODUCT') {
+          if (dedupeKey && seenKeys.has(dedupeKey)) {
+            await rejectRow(rowNum, record, `Duplicate row in CSV: ${dedupeKey}`, 'DUPLICATE');
+            callback();
+            return;
           }
-
-          // Periodic progress update
-          if (progress.rowsProcessed - lastProgressUpdateAt >= PROGRESS_UPDATE_INTERVAL) {
-            await importRepo.updateImportProgress(jobId, progress, dbPool);
-            lastProgressUpdateAt = progress.rowsProcessed;
-          }
-
-          callback();
-          return;
+          if (dedupeKey) seenKeys.add(dedupeKey);
         }
-        if (dedupeKey) seenKeys.add(dedupeKey);
 
         // Apply product-specific import defaults (UOM, selling price markup)
+        let rawProduct: Record<string, unknown> = {};
         if (entityType === 'PRODUCT') {
+          if (mapped.expiryDate && mapped.trackExpiry === undefined) mapped.trackExpiry = true;
+          if (mapped.expiryDate && mapped.trackExpiry === false) {
+            await rejectRow(
+              rowNum,
+              record,
+              'Expiry Date is filled but Track Expiry is false. Set Track Expiry to true or clear Expiry Date.',
+              'VALIDATION',
+            );
+            callback();
+            return;
+          }
+          rawProduct = { ...mapped };
           applyProductImportDefaults(mapped);
         }
 
@@ -246,30 +273,25 @@ export async function processImportJob(payload: ImportJobPayload): Promise<void>
           const errorMsg = parseResult.error.issues
             .map((i) => `${i.path.join('.')}: ${i.message}`)
             .join('; ');
-          pendingErrors.push({
-            importJobId: jobId,
-            rowNumber: rowNum,
-            rawData: record,
-            errorMessage: errorMsg,
-            errorType: 'VALIDATION',
-          });
-          progress.rowsProcessed++;
-          progress.rowsFailed++;
-
-          // Safety valve: flush errors when buffer gets large (prevents PG param overflow)
-          if (pendingErrors.length >= ERROR_FLUSH_THRESHOLD) {
-            await importRepo.logImportErrors(pendingErrors, dbPool);
-            pendingErrors = [];
-          }
-
-          // Periodic progress update even without chunk flushes (prevents UI showing 0%)
-          if (progress.rowsProcessed - lastProgressUpdateAt >= PROGRESS_UPDATE_INTERVAL) {
-            await importRepo.updateImportProgress(jobId, progress, dbPool);
-            lastProgressUpdateAt = progress.rowsProcessed;
-          }
-
+          await rejectRow(rowNum, record, errorMsg, 'VALIDATION');
           callback();
           return;
+        }
+
+        if (entityType === 'PRODUCT') {
+          const stockError = validateProductStockFields(parseResult.data as Record<string, unknown>);
+          if (stockError) {
+            await rejectRow(rowNum, record, stockError, 'VALIDATION');
+            callback();
+            return;
+          }
+          const check = productTracker.accept(rawProduct, rowNum);
+          if (!check.ok) {
+            await rejectRow(rowNum, record, check.message, check.type);
+            callback();
+            return;
+          }
+          if (rawProduct.trackExpiry === undefined) productContext.trackExpiryBlank.add(rowNum);
         }
 
         // Add to chunk buffer
@@ -286,7 +308,8 @@ export async function processImportJob(payload: ImportJobPayload): Promise<void>
             jobId,
             pendingErrors,
             dbPool,
-            payload.userId
+            payload.userId,
+            productContext
           );
           progress.rowsProcessed += chunkBuffer.length;
           progress.rowsImported += result.inserted;
@@ -361,7 +384,8 @@ export async function processImportJob(payload: ImportJobPayload): Promise<void>
         jobId,
         pendingErrors,
         dbPool,
-        payload.userId
+            payload.userId,
+            productContext
       );
       progress.rowsProcessed += chunkBuffer.length;
       progress.rowsImported += result.inserted;
@@ -427,7 +451,19 @@ export async function processImportJob(payload: ImportJobPayload): Promise<void>
         `${totalGlWarnings} GL entries failed to post (stock imported but accounting incomplete)`
       );
     }
+    if (entityType === 'PRODUCT') {
+      summaryParts.push(...productTracker.lookAlikeWarnings());
+    }
     const errorSummary = summaryParts.length > 0 ? summaryParts.join('; ') : undefined;
+
+    const nothingImported =
+      progress.rowsFailed > 0 && progress.rowsImported === 0 && progress.rowsSkipped === 0;
+    if (nothingImported) {
+      // Keep the file so the job can be retried once the cause is fixed.
+      await importRepo.completeImportJob(jobId, 'FAILED', `No rows were imported; ${errorSummary}`, dbPool);
+      log.warn('Import job failed: no rows imported', { rowsTotal: totalRows, ...progress });
+      return;
+    }
 
     await importRepo.completeImportJob(jobId, 'COMPLETED', errorSummary, dbPool);
 
@@ -438,7 +474,7 @@ export async function processImportJob(payload: ImportJobPayload): Promise<void>
     });
 
     // Clean up uploaded file after successful completion
-    await cleanupJobFile(jobId).catch(() => { });
+    await cleanupJobFile(jobId, dbPool).catch(() => { });
   } catch (error: unknown) {
     const msg = error instanceof Error ? error.message : String(error);
     log.error('Import job failed', { error: msg });
@@ -483,11 +519,17 @@ async function flushChunk(
   jobId: string,
   pendingErrors: PendingError[],
   dbPool: pg.Pool,
-  userId?: string
+  userId?: string,
+  productContext?: ProductChunkContext
 ): Promise<ChunkResult> {
   let failedCount = 0;
 
   try {
+    // PRODUCT: master data and opening stock commit together
+    if (entityType === 'PRODUCT' && productContext) {
+      return await flushProductChunk(rows, rowNumbers, duplicateStrategy, jobId, pendingErrors, dbPool, userId, productContext);
+    }
+
     // For FAIL strategy, pre-check for DB-level duplicates
     if (duplicateStrategy === 'FAIL') {
       const existingDups = await checkExistingDuplicates(rows, entityType, dbPool);
@@ -519,71 +561,6 @@ async function flushChunk(
         rows = nonDupRows;
         rowNumbers = nonDupRowNums;
       }
-    }
-
-    // ── PRODUCT: Service orchestrator pattern (ERP Opening Inventory) ──
-    // Step 1: Create/update product master data via productService
-    // Step 2: Create Opening Balance GRN via goodsReceiptService (batches, movements, cost layers, GL)
-    if (entityType === 'PRODUCT') {
-      // Step 1: Product master data (inside transaction)
-      const productResult = await UnitOfWork.run(dbPool, async (client) => {
-        await client.query("SET LOCAL statement_timeout = '60000'");
-        return productService.bulkImportProducts(
-          client,
-          rows as unknown as Parameters<typeof productService.bulkImportProducts>[1],
-          duplicateStrategy
-        );
-      });
-
-      // Step 2: Opening Balance GRN for products with quantity > 0
-      const inventoryItems = rows
-        .filter((r) => {
-          const qty = typeof r.quantityOnHand === 'number' ? r.quantityOnHand : 0;
-          return qty > 0;
-        })
-        .map((r) => {
-          const sku = String(r.sku);
-          const productId = productResult.skuToProductId.get(sku.toLowerCase());
-          if (!productId) return null;
-          return {
-            productId,
-            productName: String(r.name),
-            sku,
-            quantity: r.quantityOnHand as number,
-            costPrice: (r.costPrice as number) ?? 0,
-            batchNumber: r.batchNumber as string | undefined,
-            expiryDate: (r.expiryDate as string) || null,
-          };
-        })
-        .filter((item): item is NonNullable<typeof item> => item !== null);
-
-      let glWarnings = 0;
-      if (inventoryItems.length > 0) {
-        const grnResult = await goodsReceiptService.createOpeningBalanceGRN(
-          dbPool,
-          inventoryItems,
-          userId || jobId, // Use authenticated userId; fall back to jobId only if unavailable
-          duplicateStrategy
-        );
-        glWarnings = grnResult.warnings.length;
-        // Surface GRN warnings as import errors
-        for (const warn of grnResult.warnings) {
-          pendingErrors.push({
-            importJobId: jobId,
-            rowNumber: 0,
-            rawData: null,
-            errorMessage: warn,
-            errorType: 'DATABASE',
-          });
-        }
-      }
-
-      return {
-        inserted: productResult.inserted,
-        skipped: productResult.skipped,
-        failed: failedCount,
-        glWarnings,
-      };
     }
 
     // ── CUSTOMER / SUPPLIER: Direct repository pattern (no inventory involved) ──
@@ -627,6 +604,199 @@ async function flushChunk(
   }
 }
 
+interface ProductChunkContext {
+  tracker: ProductImportTracker;
+  trackExpiryBlank: Set<number>;
+}
+
+type ProductRow = Record<string, unknown>;
+
+function skuKeyOf(row: ProductRow): string {
+  return String(row.sku).toLowerCase();
+}
+
+function toOpeningItem(row: ProductRow, productId: string, ctx: ProductChunkContext): OpeningStockItem {
+  return {
+    productId,
+    productName: String(row.name),
+    sku: String(row.sku),
+    quantity: row.quantityOnHand as number,
+    costPrice: (row.costPrice as number) ?? 0,
+    batchNumber: row.batchNumber as string | undefined,
+    expiryDate: (row.expiryDate as string) || null,
+    multiBatch: ctx.tracker.isMultiBatch(skuKeyOf(row)),
+  };
+}
+
+/**
+ * Product master data and opening stock for one chunk, committed together.
+ * Rows that cannot be stocked are rejected one by one before anything is written.
+ */
+async function flushProductChunk(
+  rows: ProductRow[],
+  rowNumbers: number[],
+  duplicateStrategy: DuplicateStrategy,
+  jobId: string,
+  pendingErrors: PendingError[],
+  dbPool: pg.Pool,
+  userId: string | undefined,
+  ctx: ProductChunkContext,
+): Promise<ChunkResult> {
+  const rejected: PendingError[] = [];
+  const businessDate = getBusinessDate();
+
+  const outcome = await UnitOfWork.run(dbPool, async (client) => {
+    await client.query("SET LOCAL statement_timeout = '60000'");
+    // Serialise concurrent product imports so the checks below stay true until commit.
+    await client.query(`SELECT pg_advisory_xact_lock(hashtext('product_number_seq'))`);
+
+    const skuKeys = [...new Set(rows.map(skuKeyOf))];
+    const existingRes = await client.query<{ id: string; sku: string }>(
+      `SELECT id, sku FROM products WHERE LOWER(sku) = ANY($1::text[])`,
+      [skuKeys],
+    );
+    const existingBySku = new Map(existingRes.rows.map((r) => [r.sku.toLowerCase(), r]));
+    const states = await loadOpeningProductStates(client, existingRes.rows.map((r) => r.id));
+
+    const accepted: Array<{ row: ProductRow; rowNumber: number; batchKey?: string }> = [];
+    const masters = new Map<string, ProductRow>();
+    const plannedBatches = new Set<string>();
+
+    for (let i = 0; i < rows.length; i++) {
+      const row = { ...rows[i] };
+      const rowNumber = rowNumbers[i];
+      const key = skuKeyOf(row);
+      const existing = existingBySku.get(key);
+      const existingState = existing ? states.get(existing.id) : undefined;
+      const committedId = ctx.tracker.committed.get(key);
+      const master = masters.get(key);
+
+      if (existing) row.sku = existing.sku;
+      if (ctx.trackExpiryBlank.has(rowNumber) && existingState) {
+        row.trackExpiry = existingState.trackExpiry;
+      }
+
+      const reject = (message: string, type: ImportErrorType = 'VALIDATION') => {
+        rejected.push({
+          importJobId: jobId,
+          rowNumber,
+          rawData: rows[i] as unknown as Record<string, string>,
+          errorMessage: message,
+          errorType: type,
+        });
+      };
+
+      if (duplicateStrategy === 'FAIL' && existing && !committedId) {
+        reject(`Duplicate: ${key} already exists in database`, 'DUPLICATE');
+        continue;
+      }
+
+      const qty = typeof row.quantityOnHand === 'number' ? row.quantityOnHand : 0;
+      let batchKey: string | undefined;
+      if (qty > 0) {
+        const writesMaster = !committedId && (!existing || duplicateStrategy === 'UPDATE');
+        const trackExpiry = writesMaster
+          ? Boolean((master ?? row).trackExpiry)
+          : Boolean(existingState?.trackExpiry);
+        if (!trackExpiry && row.expiryDate) {
+          reject(`${row.sku} does not track expiry. Use the Update option or enable expiry tracking on the product to import its Expiry Date.`);
+          continue;
+        }
+        const state: OpeningProductState = {
+          trackExpiry,
+          productType: existingState?.productType,
+          batches: existingState?.batches ?? [],
+          hasOperationalHistory: existingState?.hasOperationalHistory ?? false,
+        };
+        const decision = planOpeningStockItem(
+          toOpeningItem(row, existing?.id ?? '', ctx),
+          state,
+          duplicateStrategy,
+          businessDate,
+        );
+        if (decision.kind === 'reject') {
+          reject(decision.reason);
+          continue;
+        }
+        batchKey = decision.batchNumber;
+        const plannedKey = `${key}|${batchKey}`;
+        if (plannedBatches.has(plannedKey)) {
+          reject(`Batch ${batchKey} for ${row.sku} is listed more than once`, 'DUPLICATE');
+          continue;
+        }
+        plannedBatches.add(plannedKey);
+      }
+
+      if (!committedId && !master) masters.set(key, row);
+      accepted.push({ row, rowNumber, batchKey });
+    }
+
+    const masterRows = [...masters.values()];
+    const productResult = await productService.bulkImportProducts(
+      client,
+      masterRows as unknown as Parameters<typeof productService.bulkImportProducts>[1],
+      duplicateStrategy,
+    );
+
+    const productIds = new Map<string, string>(productResult.skuToProductId);
+    for (const key of skuKeys) {
+      const committedId = ctx.tracker.committed.get(key);
+      if (committedId) productIds.set(key, committedId);
+    }
+
+    const inventoryItems: OpeningStockItem[] = [];
+    for (const { row, batchKey } of accepted) {
+      const productId = productIds.get(skuKeyOf(row));
+      if (!productId) throw new Error(`Product ${row.sku} was not created`);
+      if (batchKey) inventoryItems.push(toOpeningItem(row, productId, ctx));
+    }
+
+    const grnResult = await goodsReceiptService.createOpeningBalanceGRN(
+      dbPool,
+      inventoryItems,
+      userId || jobId, // Use authenticated userId; fall back to jobId only if unavailable
+      duplicateStrategy,
+      client,
+    );
+
+    let inserted = 0;
+    let skipped = 0;
+    for (const { row, batchKey } of accepted) {
+      const key = skuKeyOf(row);
+      const productId = productIds.get(key)!;
+      const stockPosted = batchKey !== undefined && grnResult.postedBatches.has(`${productId}|${batchKey}`);
+      const masterWritten =
+        masters.get(key) === row && (!existingBySku.has(key) || duplicateStrategy === 'UPDATE');
+      if (stockPosted || masterWritten) inserted++;
+      else skipped++;
+    }
+
+    return { inserted, skipped, productIds, warnings: grnResult.warnings };
+  });
+
+  for (const [key, id] of outcome.productIds) {
+    if (ctx.tracker.isMultiBatch(key)) ctx.tracker.committed.set(key, id);
+  }
+  for (const n of rowNumbers) ctx.trackExpiryBlank.delete(n);
+  pendingErrors.push(...rejected);
+  for (const warn of outcome.warnings) {
+    pendingErrors.push({
+      importJobId: jobId,
+      rowNumber: 0,
+      rawData: null,
+      errorMessage: warn,
+      errorType: 'DATABASE',
+    });
+  }
+
+  return {
+    inserted: outcome.inserted,
+    skipped: outcome.skipped,
+    failed: rejected.length,
+    glWarnings: outcome.warnings.length,
+  };
+}
+
 // ── CSV Row Mapping ───────────────────────────────────────
 
 function stripControlCharacters(value: string): string {
@@ -648,7 +818,8 @@ function stripControlCharacters(value: string): string {
 function mapCsvRow(
   record: Record<string, string>,
   fieldMap: Record<string, string>,
-  entityType: ImportEntityType
+  entityType: ImportEntityType,
+  dateOrder: DateOrder = 'DMY',
 ): Record<string, unknown> {
   const result: Record<string, unknown> = {};
 
@@ -661,7 +832,9 @@ function mapCsvRow(
     const sanitized = stripControlCharacters(value);
     if (sanitized === '') continue; // Skip empty values
 
-    result[fieldName] = coerceValue(fieldName, sanitized, entityType);
+    result[fieldName] = fieldName === 'expiryDate'
+      ? normalizeDateString(sanitized, dateOrder)
+      : coerceValue(fieldName, sanitized, entityType);
   }
 
   return result;
@@ -769,12 +942,13 @@ function coerceValue(fieldName: string, value: string, entityType: ImportEntityT
       DROPS: 'DROPS',
       DRP: 'DROPS',
     };
-    return uomAliases[value.toUpperCase()] || value.toUpperCase();
-  }
-
-  // Date fields — normalise common formats to YYYY-MM-DD
-  if (fieldName === 'expiryDate') {
-    return normalizeDateString(value);
+    const upper = value.toUpperCase();
+    if (uomAliases[upper]) return uomAliases[upper];
+    // Plurals such as TABLETS, CAPSULES, BOXES
+    for (const singular of [upper.replace(/ES$/, ''), upper.replace(/S$/, '')]) {
+      if (singular !== upper && uomAliases[singular]) return uomAliases[singular];
+    }
+    return upper;
   }
 
   return value;
@@ -806,7 +980,9 @@ export function applyProductImportDefaults(row: Record<string, unknown>): void {
  * Accepts: YYYY-MM-DD, DD/MM/YYYY, MM/DD/YYYY, DD-MM-YYYY, MM-DD-YYYY,
  * YYYY/MM/DD, and Excel serial date numbers.
  */
-function normalizeDateString(value: string): string {
+type DateOrder = 'DMY' | 'MDY';
+
+export function normalizeDateString(value: string, order: DateOrder = 'DMY'): string {
   let candidate: string | null = null;
 
   // Already YYYY-MM-DD
@@ -833,18 +1009,10 @@ function normalizeDateString(value: string): string {
         const yy = parseInt(rawYear, 10);
         year = String(yy <= 49 ? 2000 + yy : 1900 + yy);
       }
-      // If first part > 12, it must be a day (DD/MM/YYYY)
-      if (aNum > 12) {
-        candidate = `${year}-${b.padStart(2, '0')}-${a.padStart(2, '0')}`;
-      }
-      // If second part > 12, it must be a day (MM/DD/YYYY)
-      else if (bNum > 12) {
-        candidate = `${year}-${a.padStart(2, '0')}-${b.padStart(2, '0')}`;
-      }
-      // Ambiguous (both ≤ 12) — assume DD/MM/YYYY (more common internationally)
-      else {
-        candidate = `${year}-${b.padStart(2, '0')}-${a.padStart(2, '0')}`;
-      }
+      // One order for the whole file; a row that contradicts it fails validation.
+      candidate = order === 'MDY'
+        ? `${year}-${a.padStart(2, '0')}-${b.padStart(2, '0')}`
+        : `${year}-${b.padStart(2, '0')}-${a.padStart(2, '0')}`;
     }
   }
 
@@ -853,12 +1021,7 @@ function normalizeDateString(value: string): string {
     const serial = parseInt(value, 10);
     if (!isNaN(serial) && serial > 30000 && serial < 100000 && String(serial) === value.trim()) {
       // Excel epoch: 1899-12-30
-      const excelEpoch = new Date(1899, 11, 30);
-      const d = new Date(excelEpoch.getTime() + serial * 86400000);
-      const yy = d.getFullYear();
-      const mm = String(d.getMonth() + 1).padStart(2, '0');
-      const dd = String(d.getDate()).padStart(2, '0');
-      candidate = `${yy}-${mm}-${dd}`;
+      candidate = new Date(Date.UTC(1899, 11, 30) + serial * 86400000).toISOString().slice(0, 10);
     }
   }
 
@@ -941,22 +1104,61 @@ function getZodSchema(entityType: ImportEntityType): ZodSchema {
  * Count data rows in a CSV file by streaming (excludes header).
  * Memory-safe — never loads the full file.
  */
-function countCsvRows(filePath: string): Promise<number> {
-  return new Promise((resolve, reject) => {
-    let count = 0;
-    const parser = parse({
-      columns: true,
-      skip_empty_lines: true,
-      relax_column_count: true,
-      bom: true,
-    });
+interface CsvScan {
+  totalRows: number;
+  repeatedSkus: Set<string>;
+  dateOrder: DateOrder;
+}
 
-    parser.on('readable', () => {
-      while (parser.read() !== null) count++;
-    });
-    parser.on('end', () => resolve(count));
-    parser.on('error', reject);
-
-    createReadStream(filePath, { highWaterMark: 64 * 1024 }).pipe(parser);
+async function scanCsv(filePath: string, entityType: ImportEntityType): Promise<CsvScan> {
+  const parser = parse({
+    columns: true,
+    skip_empty_lines: true,
+    relax_column_count: true,
+    bom: true,
   });
+  const source = createReadStream(filePath, { highWaterMark: 64 * 1024 });
+  source.on('error', (err) => parser.destroy(err));
+  source.pipe(parser);
+
+  const fieldMap = getFieldMapForEntity(entityType);
+  const seen = new Set<string>();
+  const repeatedSkus = new Set<string>();
+  let dayFirst = 0;
+  let monthFirst = 0;
+  let totalRows = 0;
+  let columns: Array<[string, string]> = [];
+  let columnCount = -1;
+
+  for await (const record of parser as AsyncIterable<Record<string, string>>) {
+    totalRows++;
+    if (entityType !== 'PRODUCT') continue;
+    const headers = Object.keys(record);
+    if (headers.length !== columnCount) {
+      columnCount = headers.length;
+      columns = headers
+        .map((h): [string, string] => [h, fieldMap[h.trim().toLowerCase()]])
+        .filter(([, f]) => f === 'sku' || f === 'expiryDate');
+    }
+    for (const [header, field] of columns) {
+      const value = stripControlCharacters(record[header] ?? '');
+      if (!value) continue;
+      if (field === 'sku') {
+        const key = value.toLowerCase();
+        if (seen.has(key)) repeatedSkus.add(key);
+        else seen.add(key);
+      } else {
+        const parts = value.match(/^(\d{1,2})[/\-.](\d{1,2})[/\-.]\d{2,4}$/);
+        if (!parts) continue;
+        const a = Number(parts[1]);
+        const b = Number(parts[2]);
+        if (a > 12 && b <= 12) dayFirst++;
+        if (b > 12 && a <= 12) monthFirst++;
+      }
+    }
+  }
+
+  // DD/MM/YYYY unless the file itself shows it uses MM/DD/YYYY.
+  const dateOrder: DateOrder = monthFirst > 0 && dayFirst === 0 ? 'MDY' : 'DMY';
+  return { totalRows, repeatedSkus, dateOrder };
 }

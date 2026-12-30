@@ -38,7 +38,9 @@ import { useStockMovements } from '../../hooks/useStockMovements';
 import { BatchAdjustmentSchema } from '@shared/zod/inventory';
 import { INVENTORY_STOCK_ADJUST_PERMISSIONS } from '@shared/authorization/inventoryAdjustPermissions';
 import { useHasAnyPermission } from '../../authorization/useAuthorization';
-import { getBusinessDate } from '../../utils/businessDate';
+import { datePickerBoundary, getBusinessDate } from '../../utils/businessDate';
+import { isDatePickerKeyEvent } from '../../hooks/useSubmitOnEnter';
+import { DatePicker } from '../../components/ui/date-picker';
 import { MobileSortSelect } from '../../components/ui/MobileSortSelect';
 import { useColumnSort } from '../../hooks/useColumnSort';
 import { applyTableSort } from '../../lib/tableSortUtils';
@@ -104,6 +106,8 @@ interface PhysicalCountItem {
   sku: string;
   expected_quantity: number;
   has_stock: boolean;
+  track_expiry: boolean;
+  nearest_expiry: string | null;
 }
 
 // Product row from products hook
@@ -113,6 +117,8 @@ interface ProductRow {
   sku?: string;
   status?: string;
   category?: string;
+  trackExpiry?: boolean;
+  track_expiry?: boolean;
 }
 
 // Stock level row from API (snake_case)
@@ -184,6 +190,7 @@ export default function InventoryAdjustmentsPage() {
   const [showPhysicalCountModal, setShowPhysicalCountModal] = useState(false);
 
   const [countedQuantities, setCountedQuantities] = useState<Record<string, string>>({});
+  const [countedExpiries, setCountedExpiries] = useState<Record<string, string>>({});
   const [physicalCountReason, setPhysicalCountReason] = useState('Physical inventory count - ' + getBusinessDate());
   const [isProcessingCount, setIsProcessingCount] = useState(false);
   const [physicalCountSearchTerm, setPhysicalCountSearchTerm] = useState('');
@@ -210,6 +217,7 @@ export default function InventoryAdjustmentsPage() {
     if (!showPhysicalCountModal) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (isDatePickerKeyEvent(e)) return;
       // Enter submits Process Count (only when not in an input/textarea to avoid conflicts)
       if (e.key === 'Enter' && !e.shiftKey) {
         const tag = (e.target as HTMLElement).tagName;
@@ -224,7 +232,7 @@ export default function InventoryAdjustmentsPage() {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showPhysicalCountModal, isProcessingCount, countedQuantities, physicalCountReason]);
+  }, [showPhysicalCountModal, isProcessingCount, countedQuantities, countedExpiries, physicalCountReason]);
 
   const canAdjust = useHasAnyPermission([...INVENTORY_STOCK_ADJUST_PERMISSIONS]);
 
@@ -388,6 +396,17 @@ export default function InventoryAdjustmentsPage() {
     return map;
   }, [stockLevelsData, isMultistoreEnabled, storeStockLevels]);
 
+  const nearestExpiryMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const batch of batches as Batch[]) {
+      const expiry = batch.expiry_date?.slice(0, 10);
+      if (!expiry || expiry < todayStr) continue;
+      const current = map.get(batch.product_id);
+      if (!current || expiry < current) map.set(batch.product_id, expiry);
+    }
+    return map;
+  }, [batches, todayStr]);
+
   // Product-based list for physical counting
   const physicalCountItems = useMemo((): PhysicalCountItem[] => {
     const activeProducts = products.filter((p: ProductRow) => p.status === 'ACTIVE' || !p.status);
@@ -400,9 +419,14 @@ export default function InventoryAdjustmentsPage() {
         sku: product.sku || 'N/A',
         expected_quantity: currentStock,
         has_stock: currentStock > 0,
+        track_expiry: Boolean(product.trackExpiry ?? product.track_expiry),
+        nearest_expiry: nearestExpiryMap.get(product.id) ?? null,
       };
     });
-  }, [products, stockLevelMap]);
+  }, [products, stockLevelMap, nearestExpiryMap]);
+
+  const showCountExpiry = physicalCountItems.some((item) => item.track_expiry);
+  const countExpiryFor = (item: PhysicalCountItem) => countedExpiries[item.id] ?? item.nearest_expiry ?? '';
 
   // Physical count statistics
   const physicalCountStats = useMemo(() => {
@@ -475,11 +499,24 @@ export default function InventoryAdjustmentsPage() {
             direction: diff > 0 ? 'IN' as const : 'OUT' as const,
             notes: `${physicalCountReason} | SKU: ${item.sku} | Expected: ${current.toFixed(2)}, Counted: ${counted.toFixed(2)}`,
             productName: item.product_name,
+            needsExpiry: diff > 0 && item.track_expiry,
+            expiryDate: countExpiryFor(item),
           };
         });
 
       if (adjustments.length === 0) {
         alert('No differences found. All counted quantities match expected quantities.');
+        setIsProcessingCount(false);
+        return;
+      }
+
+      const missingExpiry = adjustments.filter(
+        (a) => a.needsExpiry && (!a.expiryDate || a.expiryDate < todayStr),
+      );
+      if (missingExpiry.length > 0) {
+        alert(
+          `Enter a valid expiry date for the stock being added:\n${missingExpiry.slice(0, 5).map((a) => `• ${a.productName}`).join('\n')}${missingExpiry.length > 5 ? `\n... and ${missingExpiry.length - 5} more` : ''}`,
+        );
         setIsProcessingCount(false);
         return;
       }
@@ -504,16 +541,17 @@ export default function InventoryAdjustmentsPage() {
             reason: 'PHYSICAL_COUNT',
             notes: adj.notes,
             userId: currentUser.id,
+            expiryDate: adj.needsExpiry ? adj.expiryDate : undefined,
           });
           await adjustBatchMutation.mutateAsync(validatedData);
           successCount++;
         } catch (err) {
-          const apiErr = err as { response?: { data?: { error_code?: string; details?: { remaining?: number; requested?: number } } }; message?: string };
+          const apiErr = err as { response?: { data?: { error?: string; error_code?: string; details?: { remaining?: number; requested?: number } } }; message?: string };
           const errCode = apiErr?.response?.data?.error_code;
           const details = apiErr?.response?.data?.details;
           const msg = errCode === 'INSUFFICIENT_BATCH_QTY'
             ? `Has ${details?.remaining ?? 0} remaining, requested ${details?.requested ?? adj.quantity}`
-            : (err instanceof Error ? err.message : String(err));
+            : (apiErr?.response?.data?.error ?? (err instanceof Error ? err.message : String(err)));
           errors.push(`${adj.productName}: ${msg}`);
           errorCount++;
         }
@@ -527,6 +565,7 @@ export default function InventoryAdjustmentsPage() {
 
       setShowPhysicalCountModal(false);
       setCountedQuantities({});
+      setCountedExpiries({});
       setPhysicalCountReason('Physical inventory count - ' + getBusinessDate());
       queryClient.invalidateQueries({ queryKey: ['stockLevels'] });
       queryClient.invalidateQueries({ queryKey: ['stockMovements'] });
@@ -1122,6 +1161,9 @@ export default function InventoryAdjustmentsPage() {
                         <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase">Expected Qty</th>
                         <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase">Counted Qty</th>
                         <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase">Difference</th>
+                        {showCountExpiry && (
+                          <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Expiry Date</th>
+                        )}
                       </tr>
                     </thead>
                     <tbody className="bg-white divide-y divide-gray-200">
@@ -1166,6 +1208,28 @@ export default function InventoryAdjustmentsPage() {
                                 <span className="text-gray-400">—</span>
                               )}
                             </td>
+                            {showCountExpiry && (
+                              <td className="px-4 py-3 text-sm">
+                                {item.track_expiry && difference !== null && difference > 0.001 ? (
+                                  <DatePicker
+                                    minDate={datePickerBoundary(todayStr)}
+                                    aria-label={`Expiry date for ${item.product_name}`}
+                                    placeholder="Select expiry date"
+                                    required
+                                    value={countExpiryFor(item)}
+                                    onChange={(date) =>
+                                      setCountedExpiries((prev) => ({ ...prev, [item.id]: date }))
+                                    }
+                                    className={`min-w-[11rem] ${countExpiryFor(item) ? '' : 'border-red-400'}`}
+                                    disabled={isProcessingCount}
+                                  />
+                                ) : (
+                                  <span className="text-gray-400">
+                                    {item.nearest_expiry ? formatDisplayDate(item.nearest_expiry) : '—'}
+                                  </span>
+                                )}
+                              </td>
+                            )}
                           </tr>
                         );
                       })}

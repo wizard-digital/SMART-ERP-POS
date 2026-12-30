@@ -452,20 +452,35 @@ export const lotService: ILotService = {
         inventoryBatchId: lot.id,
         productId: input.productId,
         lotNumber: input.lotNumber,
-        expiryDate: input.attributes.expiryDate,
-        costPrice: input.costPrice,
+        expiryDate: lot.attributes.expiryDate,
+        costPrice: lot.costPrice,
         goodsReceiptId: input.goodsReceiptId,
         isBonus: input.isBonus,
         status: 'ACTIVE',
       });
+      // Opening stock is an absolute quantity: move store balances by the difference only,
+      // so re-importing the same batch never adds the stock twice.
+      const balanceRes = await db.query<{ total: string }>(
+        `SELECT COALESCE(SUM(ib.quantity_on_hand), 0) AS total
+         FROM inventory_balances ib
+         JOIN product_lots pl ON pl.id = ib.product_lot_id
+         WHERE pl.inventory_batch_id = $1`,
+        [lot.id],
+      );
+      const storeDelta = Number(
+        (lot.remainingQuantity - Number(balanceRes.rows[0]?.total ?? 0)).toFixed(4),
+      );
+      if (storeDelta < 0) {
+        await deductBalancesAcrossStores(db, input.productId, lot.id, -storeDelta);
+      }
       // Opening stock must be POS-visible (same INV-POS rule as GR receive).
       await allocateReceivedLotToStore(
         db,
         {
           productId: input.productId,
           lotNumber: input.lotNumber,
-          quantity: input.quantity,
-          costPrice: input.costPrice,
+          quantity: storeDelta,
+          costPrice: lot.costPrice,
           attributes: input.attributes,
           goodsReceiptId: input.goodsReceiptId,
           goodsReceiptItemId: input.goodsReceiptItemId,

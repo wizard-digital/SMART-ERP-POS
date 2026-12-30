@@ -35,6 +35,7 @@ import { Money } from '../../utils/money.js';
 import { lotService } from '../inventory-lot/lotService.js';
 import { postgresLotRepository } from '../inventory-lot/postgresLotRepository.js';
 import { loadGlobalSelectableLots } from '../inventory-lot/postgresLotSelector.js';
+import { resolveExpiryTrackedIncreaseBatch } from './expiryTrackedIncrease.js';
 
 export type StockMovementType =
   | 'GOODS_RECEIPT'
@@ -82,6 +83,9 @@ export interface StockMovementParams {
   expenseAccountCode?: string | null;
   /** ADR-004 Phase 2C: allow QUARANTINED/EXPIRED batch consume */
   allowDisposalStatuses?: boolean;
+  /** Manual ADJUSTMENT_IN: expiry-tracked products must land on a dated batch. */
+  enforceExpiry?: boolean;
+  expiryDate?: string | null;
 }
 
 export interface StockMovementResult {
@@ -160,7 +164,20 @@ export class StockMovementHandler {
           : null;
 
       // Step 3: Get or select batch
-      const batch = await this.resolveBatch(client, params);
+      let batchParams = params;
+      if (params.enforceExpiry && params.movementType === 'ADJUSTMENT_IN') {
+        const datedBatchId = await resolveExpiryTrackedIncreaseBatch(client, {
+          productId: params.productId,
+          batchId: params.batchId,
+          expiryDate: params.expiryDate,
+          quantity: params.quantity,
+          unitCost: params.unitCost,
+          userId: params.userId,
+          targetStoreLocationId: params.targetStoreLocationId,
+        });
+        if (datedBatchId) batchParams = { ...params, batchId: datedBatchId };
+      }
+      const batch = await this.resolveBatch(client, batchParams);
 
       // Step 4: Calculate new quantity
       const previousQty = new Decimal(batch.remaining_quantity);

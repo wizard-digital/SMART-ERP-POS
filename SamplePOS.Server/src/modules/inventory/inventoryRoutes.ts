@@ -20,7 +20,7 @@ import { storeLocationRoutes } from './warehouse/storeLocationRoutes.js';
 import { productStoreDistributionService } from './warehouse/productStoreDistributionService.js';
 import { productDistributionService } from './warehouse/productDistributionService.js';
 import { asyncHandler } from '../../middleware/errorHandler.js';
-import { BatchAdjustmentSchema } from '../../../../shared/zod/inventory.js';
+import { AdjustmentExpiryDateSchema, BatchAdjustmentSchema } from '../../../../shared/zod/inventory.js';
 import { INVENTORY_STOCK_ADJUST_PERMISSIONS } from '../../../../shared/authorization/inventoryAdjustPermissions.js';
 import { POS_ACCESS_PERMISSIONS, POS_CATALOG_PERMISSIONS } from '../../../../shared/authorization/accessGroups.js';
 
@@ -77,6 +77,7 @@ const AdjustInventorySchema = z
       }),
     reason: z.string().min(5, 'Reason must be at least 5 characters'),
     userId: z.string().uuid('Invalid user ID'),
+    expiryDate: AdjustmentExpiryDateSchema.optional(),
   })
   .strict();
 
@@ -335,7 +336,8 @@ export const inventoryController = {
       validatedData.productId,
       validatedData.adjustment,
       validatedData.reason,
-      validatedData.userId
+      validatedData.userId,
+      { expiryDate: validatedData.expiryDate },
     );
 
     res.json({
@@ -365,6 +367,7 @@ export const inventoryController = {
       unitCost: validated.unitCost,        // optional — service auto-looks up product cost for ADJUSTMENT_IN
       storeLocationId: validated.storeLocationId,
       productLotId: validated.productLotId,
+      expiryDate: validated.expiryDate,
     });
 
     res.json({

@@ -177,6 +177,7 @@ export interface BatchAdjustmentInput {
   notes: string;
   userId: string;
   documentId?: string;
+  expiryDate?: string;
 }
 
 export interface RecordStockMovementInput {

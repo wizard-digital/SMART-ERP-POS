@@ -13,6 +13,9 @@ import { handleApiError } from '../../utils/errorHandler';
 import SlideDrawer from '../ui/SlideDrawer';
 import { ResponsiveGrid } from '../ui/ResponsiveGrid';
 import apiClient from '../../utils/api';
+import { datePickerBoundary, getBusinessDate } from '../../utils/businessDate';
+import { DatePicker } from '../ui/date-picker';
+import { isDatePickerKeyEvent } from '../../hooks/useSubmitOnEnter';
 
 export type AdjustInventoryLotOption = {
   /** Stable select key */
@@ -37,6 +40,7 @@ export type AdjustInventoryTarget = {
   storeLabel?: string;
   /** FEFO-ordered lot/batch choices for smart pick in the drawer */
   lotOptions?: AdjustInventoryLotOption[];
+  trackExpiry?: boolean;
 };
 
 export type AdjustInventoryMovementCategory = 'ADJUSTMENT' | 'DAMAGE' | 'EXPIRY';
@@ -144,6 +148,10 @@ export async function resolveAdjustInventoryTarget(input: {
   const hadExplicitQty =
     input.currentQuantity != null && Number.isFinite(input.currentQuantity);
   let lotOptions: AdjustInventoryLotOption[] = [];
+  const trackExpiryPromise = apiClient
+    .get(`/products/${input.productId}`)
+    .then((res) => Boolean(res.data?.data?.trackExpiry ?? res.data?.data?.track_expiry))
+    .catch(() => false);
 
   // Multistore: FEFO store lots + batch coupling (inventoryBatchId)
   if (storeLocationId) {
@@ -273,6 +281,7 @@ export async function resolveAdjustInventoryTarget(input: {
     storeLocationId,
     storeLabel,
     lotOptions: lotOptions.length > 0 ? lotOptions : undefined,
+    trackExpiry: await trackExpiryPromise,
   };
 }
 
@@ -296,6 +305,9 @@ export function AdjustInventoryDrawer({
   const [workingBatchId, setWorkingBatchId] = useState<string | undefined>();
   const [workingProductLotId, setWorkingProductLotId] = useState<string | undefined>();
   const [workingBatchNumber, setWorkingBatchNumber] = useState('MAIN');
+  const [expiryDate, setExpiryDate] = useState('');
+  const [useNewBatch, setUseNewBatch] = useState(false);
+  const [expiryForced, setExpiryForced] = useState(false);
 
   // Reset form + bind FEFO / preferred lot whenever a new target opens
   useEffect(() => {
@@ -305,6 +317,9 @@ export function AdjustInventoryDrawer({
     setAdjustmentType(cat === 'DAMAGE' || cat === 'EXPIRY' ? 'decrease' : 'increase');
     setAdjustmentQuantity('');
     setAdjustmentReason('');
+    setExpiryDate('');
+    setUseNewBatch(false);
+    setExpiryForced(false);
 
     const options = target.lotOptions ?? [];
     const preferred = pickLotOption(options, {
@@ -335,11 +350,32 @@ export function AdjustInventoryDrawer({
     setWorkingBatchId(opt.batchId);
     setWorkingProductLotId(opt.productLotId);
     setWorkingBatchNumber(opt.batchNumber);
+    setUseNewBatch(false);
   }, []);
+
+  const today = getBusinessDate();
+  const selectedLot = target?.lotOptions?.find((o) => o.key === selectedLotKey);
+  const selectedExpiry = selectedLot?.expiryDate ? selectedLot.expiryDate.slice(0, 10) : null;
+  const tracksExpiry = Boolean(target?.trackExpiry) || expiryForced;
+  const isTrackedIncrease =
+    tracksExpiry && movementCategory === 'ADJUSTMENT' && adjustmentType === 'increase';
+  const canReuseBatch = Boolean(selectedLot?.batchId && selectedExpiry && selectedExpiry >= today);
+  const needsExpiry = isTrackedIncrease && (useNewBatch || !canReuseBatch);
+  const expiryError = !needsExpiry
+    ? null
+    : !expiryDate
+      ? 'Enter the expiry date of the stock being added'
+      : expiryDate < today
+        ? 'Expiry date cannot be in the past'
+        : null;
+  const matchingLot = needsExpiry && expiryDate
+    ? target?.lotOptions?.find((o) => o.expiryDate?.slice(0, 10) === expiryDate)
+    : undefined;
+  const increaseBaseQty = needsExpiry ? (matchingLot?.availableQuantity ?? 0) : workingQty;
 
   const previewNewQuantity = useMemo(() => {
     if (!target || !adjustmentQuantity) return null;
-    const current = new Decimal(workingQty);
+    const current = new Decimal(increaseBaseQty);
     const adjustment = new Decimal(adjustmentQuantity || 0);
 
     if (movementCategory === 'DAMAGE' || movementCategory === 'EXPIRY') {
@@ -352,7 +388,7 @@ export function AdjustInventoryDrawer({
     return (
       adjustmentType === 'increase' ? current.plus(adjustment) : current.minus(adjustment)
     ).toNumber();
-  }, [target, adjustmentQuantity, adjustmentType, movementCategory, workingQty]);
+  }, [target, adjustmentQuantity, adjustmentType, movementCategory, increaseBaseQty]);
 
   const quarantinePreviewHint = useMemo(() => {
     if (
@@ -384,9 +420,10 @@ export function AdjustInventoryDrawer({
     }
     return {
       errors,
-      isValid: Object.keys(errors).length === 0 && !!adjustmentQuantity && !!adjustmentReason,
+      isValid:
+        Object.keys(errors).length === 0 && !!adjustmentQuantity && !!adjustmentReason && !expiryError,
     };
-  }, [adjustmentQuantity, adjustmentReason, previewNewQuantity]);
+  }, [adjustmentQuantity, adjustmentReason, previewNewQuantity, expiryError]);
 
   const handleSubmit = useCallback(async () => {
     if (!target) {
@@ -419,10 +456,20 @@ export function AdjustInventoryDrawer({
           ? 'IN'
           : 'OUT';
 
+    if (expiryError) {
+      alert(expiryError);
+      return;
+    }
+
     try {
       const validatedData = BatchAdjustmentSchema.parse({
-        batchId: workingBatchId,
-        productLotId: workingProductLotId,
+        batchId: needsExpiry ? undefined : workingBatchId,
+        productLotId: needsExpiry ? undefined : workingProductLotId,
+        expiryDate: needsExpiry
+          ? expiryDate
+          : isTrackedIncrease && selectedExpiry
+            ? selectedExpiry
+            : undefined,
         productId: target.productId,
         storeLocationId: target.storeLocationId,
         quantity: qty,
@@ -477,6 +524,12 @@ export function AdjustInventoryDrawer({
       };
       const errorCode = apiErr?.response?.data?.error_code;
       const details = apiErr?.response?.data?.details;
+      if (errorCode === 'ERR_INVENTORY_EXPIRY_REQUIRED') {
+        setExpiryForced(true);
+        setUseNewBatch(true);
+        alert(apiErr?.response?.data?.error ?? 'Enter an expiry date for this stock.');
+        return;
+      }
       if (errorCode === 'INSUFFICIENT_BATCH_QTY') {
         alert(
           `Cannot reduce stock.\nBatch has ${details?.remaining ?? 0} unit(s) remaining, but ${details?.requested ?? qty} unit(s) were requested.`,
@@ -519,11 +572,17 @@ export function AdjustInventoryDrawer({
     workingBatchId,
     workingProductLotId,
     workingQty,
+    needsExpiry,
+    isTrackedIncrease,
+    selectedExpiry,
+    expiryDate,
+    expiryError,
   ]);
 
   useEffect(() => {
     if (!open) return;
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (isDatePickerKeyEvent(e)) return;
       if (e.key === 'Enter' && !e.shiftKey && e.target !== reasonInputRef.current) {
         e.preventDefault();
         if (adjustmentQuantity && adjustmentReason && !adjustBatchMutation.isPending) {
@@ -724,6 +783,50 @@ export function AdjustInventoryDrawer({
                 ➖ Decrease
               </button>
             </div>
+          </div>
+        )}
+
+        {isTrackedIncrease && (
+          <div className="space-y-2" data-adjust-expiry="true">
+            {canReuseBatch && (
+              <label className="flex items-center gap-2 text-sm text-gray-700">
+                <input
+                  type="checkbox"
+                  checked={useNewBatch}
+                  onChange={(e) => setUseNewBatch(e.target.checked)}
+                />
+                Add as a new batch with a different expiry date
+              </label>
+            )}
+            {needsExpiry ? (
+              <div>
+                <label htmlFor="adj-expiry" className="block text-sm font-medium text-gray-700 mb-1">
+                  Expiry Date *
+                </label>
+                <DatePicker
+                  id="adj-expiry"
+                  aria-label="Expiry date"
+                  placeholder="Select expiry date"
+                  required
+                  minDate={datePickerBoundary(today)}
+                  value={expiryDate}
+                  onChange={setExpiryDate}
+                />
+                <p className={`text-xs mt-1 ${expiryDate && expiryError ? 'text-red-600' : 'text-gray-500'}`}>
+                  {expiryDate && expiryError
+                    ? expiryError
+                    : matchingLot
+                      ? `Stock will be added to batch ${matchingLot.batchNumber}, which has this expiry date.`
+                      : selectedLot && !selectedExpiry
+                        ? `Batch ${selectedLot.batchNumber} has no expiry date, so this stock goes into a new batch. Set the existing batch's expiry in Batch Management.`
+                        : 'This product tracks expiry. The stock will be added to a batch with this expiry date.'}
+                </p>
+              </div>
+            ) : (
+              <p className="text-sm text-gray-600">
+                Stock will be added to batch {workingBatchNumber}, expiring {selectedExpiry}.
+              </p>
+            )}
           </div>
         )}
 

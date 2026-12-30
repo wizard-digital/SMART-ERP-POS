@@ -529,6 +529,7 @@ export const stockCountService = {
               notes,
               userId: data.validatedById,
               documentId: data.stockCountId,
+              enforceExpiry: isIncrease,
             });
 
             if ('movementId' in result) {
@@ -582,6 +583,7 @@ export const stockCountService = {
             referenceType: 'STOCK_COUNT',
             referenceId: data.stockCountId,
             userId: data.validatedById,
+            enforceExpiry: isIncrease,
           }, client);
 
           movementIds.push(result.movementId);

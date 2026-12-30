@@ -158,6 +158,7 @@ export function useAdjustBatch() {
       storeLocationId?: string;
       productLotId?: string;
       unitCost?: number;
+      expiryDate?: string;
     }) => {
       const response = await api.inventory.adjustBatch(data);
       return response.data;

@@ -382,7 +382,8 @@ export async function deductFromCostLayers(
   quantity: number,
   costingMethod: 'FIFO' | 'AVCO' | 'STANDARD',
   dbPool?: pg.Pool,
-  txClient?: pg.PoolClient
+  txClient?: pg.PoolClient,
+  preferredBatchNumber?: string
 ): Promise<void> {
   if (costingMethod !== 'FIFO') {
     // AVCO and STANDARD don't need layer deduction
@@ -392,7 +393,7 @@ export async function deductFromCostLayers(
   // If a transaction client is provided, run all queries on it directly
   // (no separate connection, no nested BEGIN/COMMIT)
   if (txClient) {
-    await _deductFromCostLayersOnClient(txClient, productId, quantity);
+    await _deductFromCostLayersOnClient(txClient, productId, quantity, preferredBatchNumber);
     return;
   }
 
@@ -400,7 +401,7 @@ export async function deductFromCostLayers(
   const pool = dbPool || globalPool;
 
   await UnitOfWork.run(pool, async (client) => {
-    await _deductFromCostLayersOnClient(client, productId, quantity);
+    await _deductFromCostLayersOnClient(client, productId, quantity, preferredBatchNumber);
 
     logger.info('Cost layers deducted (standalone)', {
       productId,
@@ -416,18 +417,19 @@ export async function deductFromCostLayers(
 async function _deductFromCostLayersOnClient(
   client: pg.PoolClient | pg.Pool,
   productId: string,
-  quantity: number
+  quantity: number,
+  preferredBatchNumber?: string
 ): Promise<void> {
   const requestedQty = new Decimal(quantity);
   let remainingToDeduct = requestedQty;
 
-  // Get layers in FIFO order
+  // Get layers in FIFO order, consuming a named batch's own layers first when given
   const result = await client.query<CostLayerRow>(
     `SELECT * FROM cost_layers 
      WHERE product_id = $1 AND is_active = TRUE AND remaining_quantity > 0
-     ORDER BY received_date ASC, created_at ASC
+     ORDER BY COALESCE(batch_number = $2, false) DESC, received_date ASC, created_at ASC
      FOR UPDATE`, // Lock rows for update
-    [productId]
+    [productId, preferredBatchNumber ?? null]
   );
 
   const layers = result.rows;

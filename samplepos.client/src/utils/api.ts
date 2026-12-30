@@ -869,6 +869,7 @@ export const api = {
       storeLocationId?: string;
       productLotId?: string;
       unitCost?: number;
+      expiryDate?: string;
     }) => apiClient.post<ApiResponse>('inventory/adjust-batch', data),
     quarantineAging: (params?: {
       minAgeDays?: number;
