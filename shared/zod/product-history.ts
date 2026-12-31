@@ -45,6 +45,7 @@ export const ProductHistoryReferenceSchema = z.object({
 
   customerId: z.string().uuid().optional(),
   customerName: z.string().optional(),
+  soldBy: z.string().optional(),
   soldByName: z.string().optional(),
   paymentMethod: z.string().optional(),
   paymentReceived: z.number().optional(),
@@ -97,7 +98,7 @@ export const ProductHistorySummarySchema = z.object({
   totalInQuantity: z.number(),
   totalOutQuantity: z.number(),
   netQuantityChange: z.number(),
-  totalInValue: z.number(),
+  totalInValue: z.number().optional(),
   totalOutValue: z.number(),
   currentValuation: z.number().optional(),
 }).strict();

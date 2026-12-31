@@ -46,6 +46,8 @@ export const MIGRATION_POSTCONDITION_FILES = [
     '652_store_transfer_line_uom.sql',
     '653_store_transfer_uom_label_integrity.sql',
     '673_store_stock_import.sql',
+    '674_rbac_steward_distributor.sql',
+    '675_rbac_steward_order_to_payment.sql',
 ] as const;
 
 export type MigrationPostconditionFile = (typeof MIGRATION_POSTCONDITION_FILES)[number];
@@ -698,6 +700,74 @@ export async function verifyMigrationPostcondition(
                     )
                     AND EXISTS (
                       SELECT 1 FROM schema_version WHERE version = 673
+                    )
+                ) AS ok`,
+            );
+            return rows[0]?.ok === true;
+        }
+        case '674_rbac_steward_distributor.sql': {
+            const { rows } = await pool.query<{ ok: boolean }>(
+                `SELECT (
+                    EXISTS (
+                      SELECT 1 FROM rbac_permissions_catalog WHERE key = 'inventory.cost_view'
+                    )
+                    AND EXISTS (
+                      SELECT 1 FROM rbac_roles WHERE name = 'Steward / Distributor' AND is_system_role = true
+                    )
+                    AND EXISTS (
+                      SELECT 1
+                      FROM rbac_role_permissions rp
+                      JOIN rbac_roles r ON r.id = rp.role_id
+                      WHERE r.name = 'Steward / Distributor'
+                        AND rp.permission_key = 'inventory.read'
+                    )
+                    AND NOT EXISTS (
+                      SELECT 1
+                      FROM rbac_role_permissions rp
+                      JOIN rbac_roles r ON r.id = rp.role_id
+                      WHERE r.name = 'Steward / Distributor'
+                        AND rp.permission_key IN ('sales.read', 'inventory.cost_view')
+                    )
+                    AND EXISTS (
+                      SELECT 1 FROM schema_version WHERE version = 674
+                    )
+                ) AS ok`,
+            );
+            return rows[0]?.ok === true;
+        }
+        case '675_rbac_steward_order_to_payment.sql': {
+            const { rows } = await pool.query<{ ok: boolean }>(
+                `SELECT (
+                    EXISTS (
+                      SELECT 1
+                      FROM rbac_role_permissions rp
+                      JOIN rbac_roles r ON r.id = rp.role_id
+                      WHERE r.name = 'Steward / Distributor'
+                        AND rp.permission_key = 'orders.create'
+                    )
+                    AND EXISTS (
+                      SELECT 1
+                      FROM rbac_role_permissions rp
+                      JOIN rbac_roles r ON r.id = rp.role_id
+                      WHERE r.name = 'Steward / Distributor'
+                        AND rp.permission_key = 'orders.pay'
+                    )
+                    AND EXISTS (
+                      SELECT 1
+                      FROM rbac_role_permissions rp
+                      JOIN rbac_roles r ON r.id = rp.role_id
+                      WHERE r.name = 'Steward / Distributor'
+                        AND rp.permission_key = 'orders.read'
+                    )
+                    AND NOT EXISTS (
+                      SELECT 1
+                      FROM rbac_role_permissions rp
+                      JOIN rbac_roles r ON r.id = rp.role_id
+                      WHERE r.name = 'Steward / Distributor'
+                        AND rp.permission_key IN ('sales.read', 'inventory.cost_view')
+                    )
+                    AND EXISTS (
+                      SELECT 1 FROM schema_version WHERE version = 675
                     )
                 ) AS ok`,
             );

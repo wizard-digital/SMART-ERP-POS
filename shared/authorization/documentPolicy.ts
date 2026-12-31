@@ -42,7 +42,7 @@ export const DOCUMENT_TYPE_PERMISSIONS: Record<string, readonly string[]> = {
 /** Document flow entity types → permissions */
 export const ENTITY_FLOW_PERMISSIONS: Record<string, readonly string[]> = {
   QUOTATION: ['quotations.read'],
-  SALE: ['sales.read'],
+  SALE: ['sales.read', 'sales.create', 'pos.create', 'sales.reprint', 'orders.pay', 'restaurant.pay'],
   DELIVERY_ORDER: ['delivery.read'],
   DELIVERY_NOTE: ['delivery.read', 'delivery.create', 'delivery.update', 'quotations.read', 'distribution.read'],
   INVOICE: ['invoices.read', 'accounting.read', 'customers.read'],

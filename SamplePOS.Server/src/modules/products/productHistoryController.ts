@@ -7,6 +7,7 @@ import { ProductHistoryTypeEnum } from '../../../../shared/zod/product-history.j
 import { productHistoryService } from './productHistoryService.js';
 import { asyncHandler } from '../../middleware/errorHandler.js';
 import { pool as globalPool } from '../../db/pool.js';
+import { shouldRestrictSalesToOwnUser } from '@shared/authorization/salesPolicy.js';
 
 /** HTTP query parser — type enum must stay aligned with ProductHistoryTypeEnum. */
 export const ProductHistoryHttpQuerySchema = z
@@ -30,6 +31,12 @@ export const getProductHistory = asyncHandler(async (req: Request, res: Response
   const { id } = req.params;
   const q = ProductHistoryHttpQuerySchema.parse(req.query);
 
+  const permissions = req.authContext?.permissions;
+  const ownSalesOnlyUserId =
+    permissions && shouldRestrictSalesToOwnUser(permissions) && req.user?.id
+      ? req.user.id
+      : undefined;
+
   const result = await productHistoryService.getProductHistory(
     id,
     {
@@ -38,6 +45,7 @@ export const getProductHistory = asyncHandler(async (req: Request, res: Response
       startDate: q.startDate,
       endDate: q.endDate,
       type: q.type,
+      ownSalesOnlyUserId,
     },
     pool
   );

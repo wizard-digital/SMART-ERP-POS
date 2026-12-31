@@ -70,6 +70,12 @@ export const PERMISSIONS: Record<string, Permission> = {
   ),
 
   INVENTORY_READ: p('inventory.read', 'inventory', 'read', 'View inventory levels'),
+  INVENTORY_COST_VIEW: p(
+    'inventory.cost_view',
+    'inventory',
+    'read',
+    'View product cost, margin, and inventory valuation',
+  ),
   INVENTORY_CREATE: p('inventory.create', 'inventory', 'create', 'Create inventory items'),
   INVENTORY_UPDATE: p('inventory.update', 'inventory', 'update', 'Modify inventory items'),
   INVENTORY_DELETE: p('inventory.delete', 'inventory', 'delete', 'Delete inventory items'),

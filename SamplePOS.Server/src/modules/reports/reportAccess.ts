@@ -5,6 +5,8 @@ import {
   REPORT_VIEW_PERMISSIONS,
   reportPathPermissions,
   reportTypePermission,
+  canViewReportPath,
+  canViewReportType,
 } from '@shared/authorization/reportPermissions.js';
 
 const requireExport = requirePermission('reports.export');
@@ -29,7 +31,18 @@ export const requireAnyReportView = requireAnyPermission([...REPORT_VIEW_PERMISS
 
 export function requireReportPath(path: string) {
   const alwaysExport = path.endsWith('/pdf') || path.endsWith('/csv');
-  return withExportCheck(requireAnyPermission(reportPathPermissions(path)), (req) => req.query.format, alwaysExport);
+  const permissionGuard = requireAnyPermission(reportPathPermissions(path));
+  const scopedGuard = (req: Request, res: Response, next: NextFunction) =>
+    permissionGuard(req, res, (err?: unknown) => {
+      if (err) return next(err);
+      const permissions = req.authContext?.permissions ?? new Set<string>();
+      if (!canViewReportPath(permissions, path)) {
+        res.status(403).json({ success: false, error: 'You do not have permission to view this report.' });
+        return;
+      }
+      next();
+    });
+  return withExportCheck(scopedGuard, (req) => req.query.format, alwaysExport);
 }
 
 export async function requireGeneratedReport(req: Request, res: Response, next: NextFunction): Promise<void> {
@@ -40,5 +53,13 @@ export async function requireGeneratedReport(req: Request, res: Response, next: 
     await requireAnyReportView(req, res, next);
     return;
   }
-  await withExportCheck(requirePermission(key), (r) => r.body?.format)(req, res, next);
+  await withExportCheck(requirePermission(key), (r) => r.body?.format)(req, res, (err?: unknown) => {
+    if (err) return next(err);
+    const permissions = req.authContext?.permissions ?? new Set<string>();
+    if (typeof reportType === 'string' && !canViewReportType(permissions, reportType)) {
+      res.status(403).json({ success: false, error: 'You do not have permission to view this report.' });
+      return;
+    }
+    next();
+  });
 }

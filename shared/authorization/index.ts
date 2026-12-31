@@ -5,3 +5,4 @@ export * from './permissionEvaluation.js';
 export * from './discountPolicy.js';
 export * from './salesPolicy.js';
 export * from './documentPolicy.js';
+export * from './costVisibility.js';

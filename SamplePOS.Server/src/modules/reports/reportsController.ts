@@ -28,6 +28,13 @@ import {
   type ExpiryBandFilter,
 } from '../../../../shared/reports/expiringItemsSsot.js';
 import { LOT_WRITE_DOWN_MAX_DAYS } from '../../../../shared/inventory-lot/lotWriteDown.js';
+import { scopedReportCashierId } from './reportSalesScope.js';
+import {
+  canViewReportPath,
+  REPORT_PATH_PERMISSIONS,
+  reportPathPermissions,
+} from '@shared/authorization/reportPermissions.js';
+import { canViewProductCost } from '@shared/authorization/costVisibility.js';
 
 /** Map SSOT column ids → PDF defs; never returns empty (fail-closed to defaults / order #). */
 function buildOrdersPdfColumns(
@@ -494,6 +501,7 @@ export const reportsController = {
       groupBy: params.group_by,
       customerId: params.customer_id,
       sessionId: params.session_id,
+      cashierId: scopedReportCashierId(req),
       format: params.format,
       userId,
     });
@@ -865,6 +873,7 @@ export const reportsController = {
       endDate: params.end_date,
       limit: params.limit || 10,
       categoryId: params.category_id,
+      cashierId: scopedReportCashierId(req),
       format: params.format,
       userId,
     });
@@ -3194,7 +3203,24 @@ export const reportsController = {
       },
     ];
 
-    res.json({ success: true, data: reportTypes });
+    const permissions = req.authContext?.permissions ?? new Set<string>();
+    const visible = reportTypes.filter((type) => {
+      const path = `/${type.id}`;
+      if (Object.prototype.hasOwnProperty.call(REPORT_PATH_PERMISSIONS, path)) {
+        const keys = reportPathPermissions(path);
+        if (!keys.some((key) => permissions.has(key))) return false;
+        return canViewReportPath(permissions, path);
+      }
+      if (
+        !canViewProductCost(permissions) &&
+        /profit|cost|valuation|margin/i.test(`${type.id} ${type.name}`)
+      ) {
+        return false;
+      }
+      return true;
+    });
+
+    res.json({ success: true, data: visible });
   },
 
   /**
@@ -3209,6 +3235,7 @@ export const reportsController = {
       startDate: params.start_date,
       endDate: params.end_date,
       category: params.category,
+      cashierId: scopedReportCashierId(req),
       format: params.format,
       userId,
     });
@@ -3419,6 +3446,7 @@ export const reportsController = {
     const report = await reportsService.generateSalesByPaymentMethod(pool, {
       startDate: params.start_date,
       endDate: params.end_date,
+      cashierId: scopedReportCashierId(req),
       format: params.format,
       userId,
     });
@@ -3524,6 +3552,7 @@ export const reportsController = {
     const report = await reportsService.generateHourlySalesAnalysis(pool, {
       startDate: params.start_date,
       endDate: params.end_date,
+      cashierId: scopedReportCashierId(req),
       format: params.format,
       userId,
     });
@@ -3871,6 +3900,8 @@ export const reportsController = {
     const filters: Record<string, string | number | Date | undefined> = {};
     if (start_date) filters.startDate = start_date;
     if (end_date) filters.endDate = end_date;
+    const scopedCashierId = scopedReportCashierId(req);
+    if (scopedCashierId) filters.cashierId = scopedCashierId;
 
     // Import salesService
     const { salesService } = await import('../sales/salesService.js');
@@ -4069,6 +4100,8 @@ export const reportsController = {
     if (start_date) filters.startDate = start_date;
     if (end_date) filters.endDate = end_date;
     if (product_id) filters.productId = product_id;
+    const scopedCashierId = scopedReportCashierId(req);
+    if (scopedCashierId) filters.cashierId = scopedCashierId;
 
     // Import salesService
     const { salesService } = await import('../sales/salesService.js');
@@ -4233,7 +4266,9 @@ export const reportsController = {
     const filters: Record<string, string | undefined> = {};
     if (start_date) filters.startDate = start_date;
     if (end_date) filters.endDate = end_date;
-    if (cashier_id) filters.cashierId = cashier_id;
+    const scopedCashierId = scopedReportCashierId(req);
+    if (scopedCashierId) filters.cashierId = scopedCashierId;
+    else if (cashier_id) filters.cashierId = cashier_id;
     else if (user_id) filters.userId = user_id;   // legacy compat
     if (ordered_by_id) filters.orderedById = ordered_by_id;
     if (product_id) filters.productId = product_id;
@@ -4365,6 +4400,7 @@ export const reportsController = {
     const report = await reportsService.generateVoidSalesReport(pool, {
       startDate: params.start_date,
       endDate: params.end_date,
+      cashierId: scopedReportCashierId(req),
       format: params.format as 'json' | 'pdf' | 'csv' | undefined,
       userId,
     });
@@ -4450,6 +4486,7 @@ export const reportsController = {
     const report = await reportsService.generateRefundReport(pool, {
       startDate: params.start_date,
       endDate: params.end_date,
+      cashierId: scopedReportCashierId(req),
       format: params.format as 'json' | 'pdf' | 'csv' | undefined,
       userId,
     });

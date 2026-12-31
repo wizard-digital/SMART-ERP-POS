@@ -8,6 +8,8 @@ import {
   isSystemCashierPermission,
   isSystemManagerPermission,
   isSystemWaiterPermission,
+  isSystemStewardPermission,
+  SYSTEM_STEWARD_PERMISSION_KEYS,
 } from '@shared/authorization/systemRoleGrants.js';
 import { LEGACY_MANAGER_MODULES } from '@shared/authorization/legacyRoleFallback.js';
 
@@ -122,5 +124,17 @@ describe('systemRoleGrants SSOT', () => {
     expect(
       isSystemAccountantPermission({ key: 'restaurant.order', module: 'restaurant' }),
     ).toBe(true);
+  });
+
+  it('Steward / Distributor sells and searches stock without cost or org-wide sales', () => {
+    expect(SYSTEM_STEWARD_PERMISSION_KEYS).toContain('pos.create');
+    expect(SYSTEM_STEWARD_PERMISSION_KEYS).toContain('inventory.read');
+    expect(SYSTEM_STEWARD_PERMISSION_KEYS).toContain('sales.create');
+    expect(SYSTEM_STEWARD_PERMISSION_KEYS).toContain('orders.create');
+    expect(SYSTEM_STEWARD_PERMISSION_KEYS).toContain('orders.pay');
+    expect(SYSTEM_STEWARD_PERMISSION_KEYS).not.toContain('sales.read');
+    expect(SYSTEM_STEWARD_PERMISSION_KEYS).not.toContain('inventory.cost_view');
+    expect(isSystemStewardPermission({ key: 'reports.sales_view', module: 'reports' })).toBe(true);
+    expect(isSystemStewardPermission({ key: 'inventory.cost_view', module: 'inventory' })).toBe(false);
   });
 });

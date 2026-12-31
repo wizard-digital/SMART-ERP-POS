@@ -99,7 +99,7 @@ export interface ProductHistorySummary {
   totalInQuantity: number;
   totalOutQuantity: number;
   netQuantityChange: number;
-  totalInValue: number;
+  totalInValue?: number;
   totalOutValue: number;
   currentValuation?: number;
 }

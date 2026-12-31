@@ -174,4 +174,70 @@ describe('productHistoryService — type filter preserves full-ledger balances &
     expect(result.summary.totalOutValue).toBe(42000);
     expect(result.summary.currentValuation).toBe(84000);
   });
+
+  it('hides other cashiers’ SALE cards and sale-value totals when ownSalesOnlyUserId is set', async () => {
+    findProductById.mockResolvedValue({
+      id: 'prod-own-sales',
+      name: 'Abchlor',
+      costPrice: 2000,
+    } as never);
+
+    getGoodsReceiptEvents.mockResolvedValue([
+      {
+        event_date: '2026-12-01T10:00:00.000Z',
+        quantity_change: 4,
+        received_quantity: 4,
+        unit_cost: 2000,
+        total_cost: 8000,
+        gr_id: 'gr-1',
+        gr_number: 'GR-1',
+      },
+    ] as never);
+
+    getSaleEvents.mockResolvedValue([
+      {
+        event_date: '2026-12-02T10:00:00.000Z',
+        quantity_change: -1,
+        quantity: 1,
+        unit_price: 4200,
+        line_total: 4200,
+        cost_price: 2000,
+        sale_id: 'sale-own',
+        sale_number: 'SALE-OWN',
+        sold_by: 'user-steward',
+        sold_by_name: 'Steward Proof',
+      },
+      {
+        event_date: '2026-12-03T10:00:00.000Z',
+        quantity_change: -1,
+        quantity: 1,
+        unit_price: 4200,
+        line_total: 4200,
+        cost_price: 2000,
+        sale_id: 'sale-other',
+        sale_number: 'SALE-OTHER',
+        sold_by: 'user-admin',
+        sold_by_name: 'System Administrator',
+      },
+    ] as never);
+
+    getStockMovementEvents.mockResolvedValue([] as never);
+
+    const result = await productHistoryService.getProductHistory('prod-own-sales', {
+      ownSalesOnlyUserId: 'user-steward',
+    });
+
+    const saleNumbers = result.items
+      .filter((item) => item.type === 'SALE')
+      .map((item) => item.reference?.saleNumber);
+    expect(saleNumbers).toEqual(['SALE-OWN']);
+    expect(result.items.some((item) => item.reference?.soldByName === 'System Administrator')).toBe(
+      false,
+    );
+    expect(result.summary.totalOutQuantity).toBe(2);
+    expect(result.summary.totalOutValue).toBe(4200);
+    expect(result.summary.netQuantityChange).toBe(2);
+    expect(result.items[0].type).toBe('SALE');
+    expect(result.items[0].runningQuantity).toBe(3);
+  });
 });

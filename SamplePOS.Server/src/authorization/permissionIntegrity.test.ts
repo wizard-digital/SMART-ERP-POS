@@ -66,7 +66,10 @@ describe('permission integrity', () => {
   });
 
   it('migration 672 carries the full catalog', () => {
-    const sql = repo('shared/sql/672_rbac_explicit_permissions.sql');
+    const sql = [
+      repo('shared/sql/672_rbac_explicit_permissions.sql'),
+      repo('shared/sql/674_rbac_steward_distributor.sql'),
+    ].join('\n');
     const rows = new Map(
       [...sql.matchAll(/\('([\w.]+)', '(\w+)', '(\w+)', '((?:[^']|'')*)'\)/g)].map((m) => [
         m[1],

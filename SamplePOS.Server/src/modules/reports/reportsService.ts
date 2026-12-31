@@ -293,6 +293,7 @@ export const reportsService = {
       groupBy?: 'day' | 'week' | 'month' | 'product' | 'customer' | 'payment_method' | 'cashier' | 'category';
       customerId?: string;
       sessionId?: string;
+      cashierId?: string;
       format?: 'json' | 'pdf' | 'csv';
       userId?: string;
     }
@@ -308,6 +309,7 @@ export const reportsService = {
       groupBy: options.groupBy,
       customerId: options.customerId,
       sessionId: options.sessionId,
+      cashierId: options.cashierId,
     });
 
     // Summary already computed in SQL — no JS .reduce() needed
@@ -483,6 +485,7 @@ export const reportsService = {
       endDate: string;
       limit: number;
       categoryId?: string;
+      cashierId?: string;
       format?: 'json' | 'pdf' | 'csv';
       userId?: string;
     }
@@ -494,6 +497,7 @@ export const reportsService = {
       endDate: options.endDate,
       limit: options.limit,
       categoryId: options.categoryId,
+      cashierId: options.cashierId,
     });
 
     // Calculate summary
@@ -2047,6 +2051,7 @@ export const reportsService = {
       startDate: string;
       endDate: string;
       category?: string;
+      cashierId?: string;
       format?: 'pdf' | 'csv' | 'json';
       userId?: string;
     }
@@ -2099,6 +2104,7 @@ export const reportsService = {
     options: {
       startDate: string;
       endDate: string;
+      cashierId?: string;
       format?: 'pdf' | 'csv' | 'json';
       userId?: string;
     }
@@ -2147,6 +2153,7 @@ export const reportsService = {
     options: {
       startDate: string;
       endDate: string;
+      cashierId?: string;
       format?: 'pdf' | 'csv' | 'json';
       userId?: string;
     }
@@ -2790,6 +2797,7 @@ export const reportsService = {
     options: {
       startDate: string;
       endDate: string;
+      cashierId?: string;
       format?: 'json' | 'pdf' | 'csv';
       userId?: string;
     }
@@ -2800,6 +2808,7 @@ export const reportsService = {
     const { rows: data, summary, byReason } = await reportsRepository.getVoidSalesReport(pool, {
       startDate: options.startDate,
       endDate: options.endDate,
+      cashierId: options.cashierId,
     });
 
     const executionTime = Date.now() - startTime;
@@ -2852,6 +2861,7 @@ export const reportsService = {
     options: {
       startDate: string;
       endDate: string;
+      cashierId?: string;
       format?: 'json' | 'pdf' | 'csv';
       userId?: string;
     }
@@ -2862,6 +2872,7 @@ export const reportsService = {
     const { headers, lines, summary, topRefundedProducts } = await reportsRepository.getRefundReport(pool, {
       startDate: options.startDate,
       endDate: options.endDate,
+      cashierId: options.cashierId,
     });
 
     const executionTime = Date.now() - startTime;

@@ -225,6 +225,7 @@ export default function ProductsPage() {
   const { isOnline } = useOfflineContext();
   const { isMultistoreEnabled } = useMultistoreEnabled();
   const { permissions } = useAuth();
+  const canViewCost = permissions.has('inventory.cost_view');
   const { data: restaurantEnabled = false } = useRestaurantEnabled();
   const canUseStoreFilter = useMemo(() => {
     if (!isMultistoreEnabled) return false;
@@ -750,7 +751,7 @@ export default function ProductsPage() {
     { value: 'category', label: 'Sort by Category' },
     { value: 'sku', label: 'Sort by SKU/Barcode' },
     { value: 'pricing', label: 'Sort by Price' },
-    { value: 'margin', label: 'Sort by Margin' },
+    ...(canViewCost ? [{ value: 'margin', label: 'Sort by Margin' }] : []),
     { value: 'stock', label: 'Sort by Stock' },
     { value: 'expiry', label: 'Sort by Expiry' },
     { value: 'status', label: 'Sort by Status' },
@@ -775,7 +776,7 @@ export default function ProductsPage() {
       'category',
       'sku',
       'pricing',
-      'margin',
+      ...(canViewCost ? (['margin'] as const) : []),
       ...(byStoreView ? (['store'] as const) : []),
       'stock',
       'expiry',
@@ -783,7 +784,7 @@ export default function ProductsPage() {
       'actions',
     ];
     return ids.filter((id) => showCol(id)).length;
-  }, [byStoreView, showCol]);
+  }, [byStoreView, showCol, canViewCost]);
 
   // Paginated products
   const totalPages = Math.max(1, Math.ceil(sortedProducts.length / ITEMS_PER_PAGE));
@@ -1638,8 +1639,12 @@ export default function ProductsPage() {
                       <p className="text-xs text-gray-600 leading-snug">
                         <span>
                           Sell {formatCurrency(parseCurrency(product.sellingPrice))}
-                          <span className="text-gray-400"> · </span>
-                          {margin}% margin
+                          {canViewCost ? (
+                            <>
+                              <span className="text-gray-400"> · </span>
+                              {`${margin}% margin`}
+                            </>
+                          ) : null}
                         </span>
                         <span className="text-gray-300"> · </span>
                         <span className="tabular-nums text-gray-700" data-product-stock="true">
@@ -1709,7 +1714,7 @@ export default function ProductsPage() {
                 {showCol('pricing') ? (
                   <SortableTableHeader label="Pricing" field="pricing" activeField={sortField} direction={sortOrder} onSort={handleColumnSort} className={`px-3 ${INVENTORY_COL_FIT_CLASS}`} />
                 ) : null}
-                {showCol('margin') ? (
+                {canViewCost && showCol('margin') ? (
                   <SortableTableHeader label="Margin" field="margin" activeField={sortField} direction={sortOrder} onSort={handleColumnSort} className={`px-3 ${INVENTORY_COL_FIT_CLASS}`} />
                 ) : null}
                 {byStoreView && showCol('store') ? (
@@ -1780,15 +1785,17 @@ export default function ProductsPage() {
                       ) : null}
                       {showCol('pricing') ? (
                       <td className={`px-3 py-2 align-middle ${INVENTORY_COL_FIT_CLASS}`}>
+                        {canViewCost ? (
                         <div className="text-xs text-gray-600 tabular-nums">
                           {formatCurrency(parseCurrency(product.costPrice))}
                         </div>
+                        ) : null}
                         <div className="text-sm font-medium text-gray-900 tabular-nums">
                           {formatCurrency(parseCurrency(product.sellingPrice))}
                         </div>
                       </td>
                       ) : null}
-                      {showCol('margin') ? (
+                      {canViewCost && showCol('margin') ? (
                       <td className={`px-3 py-2 align-middle ${INVENTORY_COL_FIT_CLASS}`}>
                         <span className={`text-sm font-medium tabular-nums ${parseFloat(margin) >= 30 ? 'text-green-600' :
                           parseFloat(margin) >= 15 ? 'text-amber-600' : 'text-red-600'
@@ -2303,7 +2310,7 @@ export default function ProductsPage() {
               <ProductStockDetailCards
                 productId={selectedProductForHistory ?? ''}
                 enabled={!!selectedProductForHistory}
-                unitCost={selectedProductUnitCost}
+                unitCost={canViewCost ? selectedProductUnitCost : 0}
               />
             </MultistoreGate>
 
@@ -2400,9 +2407,11 @@ export default function ProductsPage() {
                     <div className="text-lg font-bold text-green-600">
                       {formatQuantityChange(historyData.summary.totalInQuantity).replace(/^\+/, '')}
                     </div>
+                    {canViewCost ? (
                     <div className="text-xs text-gray-500">
-                      {formatCurrency(historyData.summary.totalInValue)}
+                      {formatCurrency(historyData.summary.totalInValue ?? 0)}
                     </div>
+                    ) : null}
                   </div>
                   <div>
                     <div className="text-xs text-gray-600 font-medium">Total OUT</div>
@@ -2420,12 +2429,14 @@ export default function ProductsPage() {
                       {formatQuantityChange(historyData.summary.netQuantityChange)}
                     </div>
                   </div>
+                  {canViewCost ? (
                   <div>
                     <div className="text-xs text-gray-600 font-medium">Current Valuation</div>
                     <div className="text-lg font-bold text-blue-600">
                       {formatCurrency(historyData.summary.currentValuation || 0)}
                     </div>
                   </div>
+                  ) : null}
                 </div>
               </div>
             )}
@@ -2515,16 +2526,16 @@ export default function ProductsPage() {
 
                             {/* Financial Details */}
                             <div className="flex flex-wrap gap-4 text-xs text-gray-500">
-                              {item.unitCost !== undefined && (
+                              {canViewCost && item.unitCost !== undefined && (
                                 <div>Cost: {formatCurrency(item.unitCost)}</div>
                               )}
                               {item.unitPrice !== undefined && (
                                 <div>Price: {formatCurrency(item.unitPrice)}</div>
                               )}
-                              {item.averageCost !== undefined && (
+                              {canViewCost && item.averageCost !== undefined && (
                                 <div>Avg Cost: {formatCurrency(item.averageCost)}</div>
                               )}
-                              {item.runningValuation !== undefined && (
+                              {canViewCost && item.runningValuation !== undefined && (
                                 <div>Valuation: {formatCurrency(item.runningValuation)}</div>
                               )}
                             </div>
@@ -2553,10 +2564,10 @@ export default function ProductsPage() {
                                   {typeof item.quantityChange === 'number' && (
                                     <div><span className="text-gray-500">Received:</span> {formatQuantityChange(item.quantityChange).replace(/^\+/, '')} {baseUom}</div>
                                   )}
-                                  {typeof item.reference.poUnitPrice === 'number' && (
+                                  {canViewCost && typeof item.reference.poUnitPrice === 'number' && (
                                     <div><span className="text-gray-500">PO Unit:</span> {formatCurrency(item.reference.poUnitPrice)}</div>
                                   )}
-                                  {typeof item.unitCost === 'number' && (
+                                  {canViewCost && typeof item.unitCost === 'number' && (
                                     <div><span className="text-gray-500">GR Unit:</span> {formatCurrency(item.unitCost)}</div>
                                   )}
                                   {typeof item.reference.qtyVariance === 'number' && item.reference.qtyVariance !== 0 && (
@@ -2564,7 +2575,7 @@ export default function ProductsPage() {
                                       <span className="text-gray-500">Qty Var:</span> {formatQuantityChange(item.reference.qtyVariance)} {baseUom}
                                     </div>
                                   )}
-                                  {typeof item.reference.costVariance === 'number' && item.reference.costVariance !== 0 && (
+                                  {canViewCost && typeof item.reference.costVariance === 'number' && item.reference.costVariance !== 0 && (
                                     <div className={`${item.reference.costVariance > 0 ? 'text-orange-700' : 'text-green-700'}`}>
                                       <span className="text-gray-500">Cost Var:</span> {formatCurrency(item.reference.costVariance)}
                                     </div>

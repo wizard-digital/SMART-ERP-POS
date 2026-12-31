@@ -2,6 +2,7 @@ import { describe, expect, it } from '@jest/globals';
 import {
   canProcessRefundType,
   shouldRestrictSalesToOwnUser,
+  saleOwnerUserId,
   sanitizeSaleFinancialFields,
   canViewSaleFinancials,
 } from '@shared/authorization/salesPolicy.js';
@@ -22,6 +23,16 @@ describe('sales RBAC policy helpers', () => {
 
     it('does not restrict viewers with sales.read regardless of legacy role', () => {
       expect(shouldRestrictSalesToOwnUser(['sales.read'], 'STAFF')).toBe(false);
+    });
+  });
+
+  describe('saleOwnerUserId', () => {
+    it('reads cashier_id from a raw sales row', () => {
+      expect(saleOwnerUserId({ cashier_id: 'steward-1' })).toBe('steward-1');
+    });
+
+    it('prefers soldBy when present', () => {
+      expect(saleOwnerUserId({ soldBy: 'seller-1', cashier_id: 'other' })).toBe('seller-1');
     });
   });
 

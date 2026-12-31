@@ -356,7 +356,7 @@ export const ordersRepository = {
   /**
    * List pending orders (orders queue). Supports filtering by date.
    */
-  async listPending(pool: Pool, filters?: { orderDate?: string }): Promise<OrderRecord[]> {
+  async listPending(pool: Pool, filters?: { orderDate?: string; createdBy?: string }): Promise<OrderRecord[]> {
     const conditions = [`o.status = 'PENDING'`];
     const values: unknown[] = [];
     let idx = 1;
@@ -364,6 +364,10 @@ export const ordersRepository = {
     if (filters?.orderDate) {
       conditions.push(`o.order_date = $${idx++}`);
       values.push(filters.orderDate);
+    }
+    if (filters?.createdBy) {
+      conditions.push(`o.created_by = $${idx++}`);
+      values.push(filters.createdBy);
     }
 
     const result = await pool.query(
@@ -404,7 +408,7 @@ export const ordersRepository = {
    */
   async list(
     pool: Pool,
-    filters: { status?: OrderStatus; startDate?: string; endDate?: string; page?: number; limit?: number }
+    filters: { status?: OrderStatus; startDate?: string; endDate?: string; page?: number; limit?: number; createdBy?: string }
   ): Promise<{ rows: OrderRecord[]; total: number }> {
     const conditions: string[] = [];
     const values: unknown[] = [];
@@ -421,6 +425,10 @@ export const ordersRepository = {
     if (filters.endDate) {
       conditions.push(`o.order_date <= $${idx++}`);
       values.push(filters.endDate);
+    }
+    if (filters.createdBy) {
+      conditions.push(`o.created_by = $${idx++}`);
+      values.push(filters.createdBy);
     }
 
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
@@ -505,10 +513,13 @@ export const ordersRepository = {
   /**
    * Get the count of pending orders (for badge display).
    */
-  async getPendingCount(pool: Pool): Promise<number> {
-    const result = await pool.query(
-      `SELECT COUNT(*) FROM pos_orders WHERE status = 'PENDING'`
-    );
+  async getPendingCount(pool: Pool, createdBy?: string): Promise<number> {
+    const result = createdBy
+      ? await pool.query(
+          `SELECT COUNT(*) FROM pos_orders WHERE status = 'PENDING' AND created_by = $1`,
+          [createdBy],
+        )
+      : await pool.query(`SELECT COUNT(*) FROM pos_orders WHERE status = 'PENDING'`);
     return parseInt(result.rows[0].count);
   },
 };

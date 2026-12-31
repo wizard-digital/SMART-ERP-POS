@@ -14,6 +14,7 @@ import { useState, useCallback } from 'react';
 import Layout from '../../components/Layout';
 import BarcodeScannerIndicator from '../../components/barcode/BarcodeScannerIndicator';
 import { useBarcodeScanner } from '../../hooks/useBarcodeScanner';
+import { useHasPermission } from '../../hooks/useRbac';
 import { formatCurrency } from '../../utils/currency';
 import { BUSINESS_TIMEZONE } from '../../utils/businessDate';
 import apiClient from '../../utils/api';
@@ -46,6 +47,7 @@ interface ScanHistoryEntry {
 }
 
 export default function BarcodeLookupPage() {
+  const canViewCost = useHasPermission('inventory.cost_view');
   const [scannerEnabled, setScannerEnabled] = useState(true);
   const [manualBarcode, setManualBarcode] = useState('');
   const [currentResult, setCurrentResult] = useState<LookupResult | null>(null);
@@ -260,10 +262,12 @@ export default function BarcodeLookupPage() {
                     <p className="text-xs text-gray-500">Selling Price</p>
                     <p className="text-lg font-bold text-gray-900">{formatCurrency(currentResult.sellingPrice)}</p>
                   </div>
+                  {canViewCost ? (
                   <div>
                     <p className="text-xs text-gray-500">Cost Price</p>
                     <p className="text-lg font-bold text-gray-900">{formatCurrency(currentResult.costPrice)}</p>
                   </div>
+                  ) : null}
                   <div>
                     <p className="text-xs text-gray-500">Stock on Hand</p>
                     <p className={`text-lg font-bold ${currentResult.stockOnHand > 0 ? 'text-green-600' : 'text-red-600'}`}>
@@ -287,7 +291,9 @@ export default function BarcodeLookupPage() {
                             <th className="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase">Batch</th>
                             <th className="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase">Expiry</th>
                             <th className="px-3 py-2 text-right text-xs font-medium text-gray-500 uppercase">Qty</th>
+                            {canViewCost ? (
                             <th className="px-3 py-2 text-right text-xs font-medium text-gray-500 uppercase">Unit Cost</th>
+                            ) : null}
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-gray-100">
@@ -301,7 +307,9 @@ export default function BarcodeLookupPage() {
                                   {isExpired && <span className="ml-1 text-xs text-red-600">(expired)</span>}
                                 </td>
                                 <td className="px-3 py-2 text-sm text-right">{batch.remainingQuantity}</td>
+                                {canViewCost ? (
                                 <td className="px-3 py-2 text-sm text-right">{formatCurrency(batch.unitCost)}</td>
+                                ) : null}
                               </tr>
                             );
                           })}

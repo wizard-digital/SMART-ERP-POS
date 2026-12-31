@@ -10,6 +10,9 @@ import { authenticate } from '../../middleware/auth.js';
 import { requireEntityFlowPermission } from '../../authorization/documentPermissionMiddleware.js';
 import * as documentFlowService from './documentFlowService.js';
 import type { EntityType } from './documentFlowRepository.js';
+import { pool as globalPool } from '../../db/pool.js';
+import { salesService } from '../sales/salesService.js';
+import { saleOwnerUserId, shouldRestrictSalesToOwnUser } from '@shared/authorization/salesPolicy.js';
 
 const VALID_ENTITY_TYPES = new Set<string>([
   'QUOTATION', 'SALE', 'DELIVERY_ORDER', 'DELIVERY_NOTE',
@@ -36,7 +39,17 @@ router.get(
       throw new ValidationError('entityId must be a valid UUID');
     }
 
-    const pool = req.app.get('pool');
+    const pool = req.tenantPool || req.app.get('pool') || globalPool;
+    if (entityType === 'SALE') {
+      const permissions = req.authContext?.permissions ?? new Set<string>();
+      if (shouldRestrictSalesToOwnUser(permissions)) {
+        const { sale } = await salesService.getSaleById(pool, entityId);
+        if (saleOwnerUserId(sale) !== req.user?.id) {
+          res.status(403).json({ success: false, error: 'You can only view your own sales.' });
+          return;
+        }
+      }
+    }
     const nodes = await documentFlowService.getDocumentFlow(
       pool,
       entityType as EntityType,

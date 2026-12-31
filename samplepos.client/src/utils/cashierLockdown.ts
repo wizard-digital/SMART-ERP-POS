@@ -18,6 +18,11 @@ import { shouldHideRetailPos } from './retailPosVisibility';
 import { canOpenNavPath } from '../authorization/navAccess';
 import { isInactivePermission } from '@shared/authorization/inactivePermissions';
 import { REPORT_HUB_PERMISSIONS } from '@shared/authorization/reportPermissions';
+import {
+  isStewardAllowedPath,
+  isStewardLockdownActive,
+  STEWARD_HOME_PATH,
+} from './stewardLockdown';
 
 export const CASHIER_HOME_PATH = '/pos';
 export const CASHIER_RESTAURANT_HOME_PATH = '/restaurant';
@@ -196,6 +201,13 @@ export function resolvePostLoginPath(
       return intendedPath;
     }
     return WAITER_HOME_PATH;
+  }
+
+  if (isStewardLockdownActive(opts)) {
+    if (intendedPath && intendedRoute && isStewardAllowedPath(intendedRoute)) {
+      return intendedPath;
+    }
+    return STEWARD_HOME_PATH;
   }
 
   return intendedPath || '/dashboard';

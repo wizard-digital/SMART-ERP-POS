@@ -5,6 +5,7 @@ import { RbacService, RbacError } from './service.js';
 import { isValidPermissionKey } from './permissions.js';
 import type { AuthorizationContext } from './types.js';
 import logger from '../utils/logger.js';
+import { attachCostRedaction } from '../authorization/costRedaction.js';
 
 declare global {
   // eslint-disable-next-line @typescript-eslint/no-namespace -- Express Request augmentation requires namespace
@@ -96,6 +97,7 @@ export async function loadAuthorizationContext(
   if (!service) {
     logger.error('RBAC service not available, authorization context left empty');
     req.authContext = { userId: req.user.id, permissions: new Set(), scopedPermissions: new Map() };
+    attachCostRedaction(req, res);
     next();
     return;
   }
@@ -103,6 +105,7 @@ export async function loadAuthorizationContext(
   try {
     req.authContext = await service.buildAuthorizationContext(req.user.id);
     req.authorizationService = new AuthorizationService(service);
+    attachCostRedaction(req, res);
     next();
   } catch (error) {
     logger.error('Failed to load authorization context', {

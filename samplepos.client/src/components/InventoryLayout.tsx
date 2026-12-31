@@ -22,6 +22,12 @@ import {
   resolveCashierHomePath,
 } from '../utils/cashierLockdown';
 
+import {
+  isStewardAllowedPath,
+  isStewardLockdownActive,
+  STEWARD_HOME_PATH,
+} from '../utils/stewardLockdown';
+
 import { useRestaurantModeForRouting } from '../hooks/useRestaurantEnabled';
 import { RestaurantModeBoot } from './auth/RestaurantModeBoot';
 import { usePlanFeatures } from '../hooks/useFeatureAccess';
@@ -109,9 +115,11 @@ export default function InventoryLayout({ children }: InventoryLayoutProps) {
 
 
 
+  const stewardLockdown = isStewardLockdownActive({ permissions });
+
   const primaryTabs = useMemo(
-    () =>
-      filterInventoryNavByPermissions(
+    () => {
+      const tabs = filterInventoryNavByPermissions(
         filterInventoryNavByPlanFeatures(
           filterInventoryNavByTenantFlags(resolveStoreNetworkEntry(
             INVENTORY_PRIMARY_NAV,
@@ -131,7 +139,10 @@ export default function InventoryLayout({ children }: InventoryLayoutProps) {
           planFeatures,
         ),
         permissions,
-      ),
+      );
+      if (!stewardLockdown) return tabs;
+      return tabs.filter((tab) => tab.path !== '/inventory' && isStewardAllowedPath(tab.path));
+    },
     [
       isMultistoreEnabled,
       planFeatures,
@@ -139,12 +150,13 @@ export default function InventoryLayout({ children }: InventoryLayoutProps) {
       requisitionEngineEnabled,
       internalIssueEngineEnabled,
       permissions,
+      stewardLockdown,
     ],
   );
 
   const staticMoreTabs = useMemo(
-    () =>
-      filterInventoryNavByPermissions(
+    () => {
+      const tabs = filterInventoryNavByPermissions(
         filterInventoryNavByPlanFeatures(
           filterInventoryNavByTenantFlags(INVENTORY_MORE_NAV, {
             isMultistoreEnabled,
@@ -155,7 +167,10 @@ export default function InventoryLayout({ children }: InventoryLayoutProps) {
           planFeatures,
         ),
         permissions,
-      ),
+      );
+      if (!stewardLockdown) return tabs;
+      return tabs.filter((tab) => isStewardAllowedPath(tab.path));
+    },
     [
       isMultistoreEnabled,
       planFeatures,
@@ -163,6 +178,7 @@ export default function InventoryLayout({ children }: InventoryLayoutProps) {
       requisitionEngineEnabled,
       internalIssueEngineEnabled,
       permissions,
+      stewardLockdown,
     ],
   );
 
@@ -244,6 +260,15 @@ export default function InventoryLayout({ children }: InventoryLayoutProps) {
       })
     ) {
       return <Navigate to={resolveCashierHomePath(restaurantEnabled)} replace />;
+    }
+  }
+
+  if (isStewardLockdownActive({ permissions })) {
+    if (location.pathname === '/inventory') {
+      return <Navigate to="/inventory/stock-levels" replace />;
+    }
+    if (!isStewardAllowedPath(location.pathname)) {
+      return <Navigate to={STEWARD_HOME_PATH} replace />;
     }
   }
 

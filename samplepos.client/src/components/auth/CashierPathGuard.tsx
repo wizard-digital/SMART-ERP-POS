@@ -12,6 +12,11 @@ import {
   WAITER_HOME_PATH,
 } from '../../utils/restaurantWaiterLockdown';
 import { shouldHideRetailPos } from '../../utils/retailPosVisibility';
+import {
+  isStewardAllowedPath,
+  isStewardLockdownActive,
+  STEWARD_HOME_PATH,
+} from '../../utils/stewardLockdown';
 import { RestaurantModeBoot } from './RestaurantModeBoot';
 
 /**
@@ -52,6 +57,10 @@ export function CashierPathGuard() {
     !isWaiterAllowedPath(location.pathname)
   ) {
     return <Navigate to={WAITER_HOME_PATH} replace />;
+  }
+
+  if (isStewardLockdownActive({ permissions }) && !isStewardAllowedPath(location.pathname)) {
+    return <Navigate to={STEWARD_HOME_PATH} replace />;
   }
 
   // Restaurant tenant: do not leave anyone on retail POS.

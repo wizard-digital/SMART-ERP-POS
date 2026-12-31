@@ -5,6 +5,8 @@
 
 import { Can } from '../../authorization/Can';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useAuth } from '../../contexts/AuthContext';
+import { shouldRestrictSalesToOwnUser } from '@shared/authorization/salesPolicy';
 import Layout from '../../components/Layout';
 import { api, apiClient } from '../../utils/api';
 import type { ApiResponse } from '../../utils/api';
@@ -140,6 +142,7 @@ type EnrichedRow = SalesRow & {
 };
 
 const STORAGE_KEY = 'sales-analysis-layout-v2';
+const COST_COLUMN_IDS = new Set(['totalCost', 'grossProfit', 'profitMargin']);
 
 const DIMENSIONS: Array<{
   id: GroupBy;
@@ -307,6 +310,9 @@ function marginTone(margin: number): string {
 }
 
 export default function SalesAnalysisReportPage() {
+  const { permissions } = useAuth();
+  const canViewCost = permissions.has('inventory.cost_view');
+  const ownSalesOnly = shouldRestrictSalesToOwnUser(permissions);
   const today = getBusinessDate();
   const saved = useMemo(() => loadLayout(), []);
   const [startDate, setStartDate] = useState(() => monthStart(today));
@@ -339,8 +345,13 @@ export default function SalesAnalysisReportPage() {
   }, [groupBy, selectedColumns, sortKey, topN]);
 
   const availableCols = useMemo(
-    () => COLUMN_DEFS.filter((c) => !c.productOnly || groupBy === 'product'),
-    [groupBy],
+    () =>
+      COLUMN_DEFS.filter(
+        (c) =>
+          (!c.productOnly || groupBy === 'product') &&
+          (canViewCost || !COST_COLUMN_IDS.has(String(c.id))),
+      ),
+    [groupBy, canViewCost],
   );
   const visibleCols = useMemo(
     () => availableCols.filter((c) => selectedColumns.includes(c.id)),
@@ -404,19 +415,22 @@ export default function SalesAnalysisReportPage() {
       setSummary(null);
     }
 
-    try {
-      const receiptsRes = await api.reports.customerReceiptsByDay({
-        start_date: startDate,
-        end_date: endDate,
-      });
-      setReceipts((receiptsRes.data?.data ?? null) as ReceiptsBreakdown | null);
-    } catch {
-      // Additive panel only — never block sales analysis if receipts fail
+    if (!ownSalesOnly) {
+      try {
+        const receiptsRes = await api.reports.customerReceiptsByDay({
+          start_date: startDate,
+          end_date: endDate,
+        });
+        setReceipts((receiptsRes.data?.data ?? null) as ReceiptsBreakdown | null);
+      } catch {
+        // Additive panel only — never block sales analysis if receipts fail
+        setReceipts(null);
+      }
+    } else {
       setReceipts(null);
-    } finally {
-      setLoading(false);
     }
-  }, [startDate, endDate, groupBy]);
+    setLoading(false);
+  }, [startDate, endDate, groupBy, ownSalesOnly]);
 
   useEffect(() => {
     void load();
@@ -488,12 +502,14 @@ export default function SalesAnalysisReportPage() {
         text: `Top ${dimension.periodLabel.toLowerCase()}: ${top.period} · ${fmtPct(share)} of net (${formatCurrency(top.netRevenue)})`,
       });
     }
-    const lowMargin = rows.filter((r) => Number(r.profitMargin) < LOW_MARGIN_PCT && Number(r.netRevenue) > 0);
-    if (lowMargin.length > 0) {
-      tips.push({
-        tone: 'warn',
-        text: `${lowMargin.length} group${lowMargin.length === 1 ? '' : 's'} below ${LOW_MARGIN_PCT}% margin — review pricing or mix`,
-      });
+    if (canViewCost) {
+      const lowMargin = rows.filter((r) => Number(r.profitMargin) < LOW_MARGIN_PCT && Number(r.netRevenue) > 0);
+      if (lowMargin.length > 0) {
+        tips.push({
+          tone: 'warn',
+          text: `${lowMargin.length} group${lowMargin.length === 1 ? '' : 's'} below ${LOW_MARGIN_PCT}% margin — review pricing or mix`,
+        });
+      }
     }
     if (Number(summary.averageDiscountRate) > 5) {
       tips.push({
@@ -507,7 +523,7 @@ export default function SalesAnalysisReportPage() {
       });
     }
     return tips.slice(0, 3);
-  }, [rows, summary, dimension.periodLabel]);
+  }, [rows, summary, dimension.periodLabel, canViewCost]);
 
   const buildExportPath = (format: 'pdf' | 'csv') => {
     const params = new URLSearchParams();
@@ -550,21 +566,25 @@ export default function SalesAnalysisReportPage() {
         accent: true,
         priority: 'primary',
       },
-      {
-        id: 'gp',
-        label: 'Gross profit',
-        value: formatCurrency(summary.grossProfit),
-        sub: `Cost ${formatCurrency(summary.totalCost)}`,
-        priority: 'primary',
-      },
-      {
-        id: 'margin',
-        label: 'Margin',
-        value: fmtPct(summary.profitMargin),
-        sub: Number(summary.profitMargin) < LOW_MARGIN_PCT ? 'Below target' : 'Healthy',
-        toneClassName: marginTone(summary.profitMargin),
-        priority: 'primary',
-      },
+      ...(canViewCost
+        ? [
+            {
+              id: 'gp',
+              label: 'Gross profit',
+              value: formatCurrency(summary.grossProfit),
+              sub: `Cost ${formatCurrency(summary.totalCost)}`,
+              priority: 'primary' as const,
+            },
+            {
+              id: 'margin',
+              label: 'Margin',
+              value: fmtPct(summary.profitMargin),
+              sub: Number(summary.profitMargin) < LOW_MARGIN_PCT ? 'Below target' : 'Healthy',
+              toneClassName: marginTone(summary.profitMargin),
+              priority: 'primary' as const,
+            },
+          ]
+        : []),
       {
         id: 'discounts',
         label: 'Discounts',
@@ -590,7 +610,7 @@ export default function SalesAnalysisReportPage() {
         priority: 'secondary',
       },
     ];
-  }, [summary, dimension.short]);
+  }, [summary, dimension.short, canViewCost]);
 
   const printOnScreen = async () => {
     if (!summary) return;
@@ -605,8 +625,8 @@ export default function SalesAnalysisReportPage() {
               <td>${escapeHtml(String(row.rank))}</td>
               <td>${escapeHtml(String(row.period))}</td>
               <td style="text-align:right">${escapeHtml(formatCurrency(row.netRevenue))}</td>
-              <td style="text-align:right">${escapeHtml(formatCurrency(row.grossProfit))}</td>
-              <td style="text-align:right">${escapeHtml(fmtPct(row.profitMargin))}</td>
+              ${canViewCost ? `<td style="text-align:right">${escapeHtml(formatCurrency(row.grossProfit))}</td>
+              <td style="text-align:right">${escapeHtml(fmtPct(row.profitMargin))}</td>` : ''}
             </tr>`,
         )
         .join('');
@@ -626,10 +646,10 @@ export default function SalesAnalysisReportPage() {
         <div class="meta">${escapeHtml(startDate)} → ${escapeHtml(endDate)} · ${escapeHtml(dimension.label)}</div>
         <div class="kpis">
           <div class="kpi"><div class="l">Net revenue</div><div class="v">${escapeHtml(formatCurrency(summary.netRevenue))}</div></div>
-          <div class="kpi"><div class="l">Gross profit</div><div class="v">${escapeHtml(formatCurrency(summary.grossProfit))}</div></div>
-          <div class="kpi"><div class="l">Margin</div><div class="v">${escapeHtml(fmtPct(summary.profitMargin))}</div></div>
+          ${canViewCost ? `<div class="kpi"><div class="l">Gross profit</div><div class="v">${escapeHtml(formatCurrency(summary.grossProfit))}</div></div>
+          <div class="kpi"><div class="l">Margin</div><div class="v">${escapeHtml(fmtPct(summary.profitMargin))}</div></div>` : ''}
         </div>
-        <table><thead><tr><th>#</th><th>${escapeHtml(dimension.periodLabel)}</th><th style="text-align:right">Net</th><th style="text-align:right">GP</th><th style="text-align:right">Margin</th></tr></thead>
+        <table><thead><tr><th>#</th><th>${escapeHtml(dimension.periodLabel)}</th><th style="text-align:right">Net</th>${canViewCost ? '<th style="text-align:right">GP</th><th style="text-align:right">Margin</th>' : ''}</tr></thead>
         <tbody>${rowsHtml || '<tr><td colspan="5">No rows</td></tr>'}</tbody></table>
         <p style="margin-top:12px;font-size:11px;color:#64748b">Printed via PrintService (bridge or browser). Archival PDF: Export PDF.</p>
         </body></html>`;
@@ -661,15 +681,30 @@ export default function SalesAnalysisReportPage() {
     return String(v ?? '');
   };
 
+  useEffect(() => {
+    if (ownSalesOnly && groupBy === 'cashier') {
+      setGroupBy('day');
+    }
+    if (!canViewCost && (sortKey === 'grossProfit' || sortKey === 'profitMargin')) {
+      setSortKey('netRevenue');
+    }
+  }, [ownSalesOnly, groupBy, canViewCost, sortKey]);
+
+  const visiblePresets = useMemo(
+    () => PRESETS.filter((p) => !ownSalesOnly || p.groupBy !== 'cashier'),
+    [ownSalesOnly],
+  );
+
   const groups = useMemo(() => {
     const map = new Map<string, typeof DIMENSIONS>();
     for (const d of DIMENSIONS) {
+      if (ownSalesOnly && d.id === 'cashier') continue;
       const list = map.get(d.group) || [];
       list.push(d);
       map.set(d.group, list);
     }
     return [...map.entries()];
-  }, []);
+  }, [ownSalesOnly]);
 
   return (
     <Layout>
@@ -685,9 +720,9 @@ export default function SalesAnalysisReportPage() {
               Sales Analysis
             </h1>
             <p className="mt-1 max-w-2xl text-sm text-slate-500">
-              Slice sales by time, team, payment, category, or product — with share of net, ranking,
-              and margin health. Day breakdown also shows receivable collections and customer
-              deposits received.
+              {ownSalesOnly
+                ? 'Your sales by time, payment, category, product, or customer — with share of net and ranking.'
+                : 'Slice sales by time, team, payment, category, or product — with share of net, ranking, and margin health. Day breakdown also shows receivable collections and customer deposits received.'}
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -764,7 +799,7 @@ export default function SalesAnalysisReportPage() {
                 <select
                   id="sales-smart-view"
                   value={
-                    PRESETS.find((p) => p.groupBy === groupBy && p.topN === topN)?.id ?? 'custom'
+                    visiblePresets.find((p) => p.groupBy === groupBy && p.topN === topN)?.id ?? 'custom'
                   }
                   onChange={(e) => {
                     const v = e.target.value;
@@ -774,7 +809,7 @@ export default function SalesAnalysisReportPage() {
                   className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-800 shadow-sm focus:border-indigo-300 focus:outline-none focus:ring-2 focus:ring-indigo-100 sm:max-w-xs"
                   aria-label="Select smart view"
                 >
-                  {PRESETS.map((p) => (
+                  {visiblePresets.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.label}
                     </option>
@@ -783,7 +818,7 @@ export default function SalesAnalysisReportPage() {
                 </select>
                 <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 sm:h-10">
                   <span className="truncate text-sm font-medium text-slate-700">
-                    {PRESETS.find((p) => p.groupBy === groupBy && p.topN === topN)?.label ??
+                    {visiblePresets.find((p) => p.groupBy === groupBy && p.topN === topN)?.label ??
                       `${dimension.label}${topN !== 'all' ? ` · Top ${topN}` : ''}`}
                   </span>
                 </div>
@@ -866,8 +901,12 @@ export default function SalesAnalysisReportPage() {
                   {(
                     [
                       ['netRevenue', 'Net revenue'],
-                      ['grossProfit', 'Gross profit'],
-                      ['profitMargin', 'Margin %'],
+                      ...(canViewCost
+                        ? ([
+                            ['grossProfit', 'Gross profit'],
+                            ['profitMargin', 'Margin %'],
+                          ] as Array<[SortKey, string]>)
+                        : []),
                       ['totalQuantitySold', 'Quantity'],
                       ['transactionCount', 'Tickets'],
                       ['period', dimension.periodLabel],
@@ -1079,8 +1118,12 @@ export default function SalesAnalysisReportPage() {
                         <th className="px-3 py-2.5 text-left">#</th>
                         <th className="px-3 py-2.5 text-left">{dimension.periodLabel}</th>
                         <th className="px-3 py-2.5 text-right">Net</th>
-                        <th className="px-3 py-2.5 text-right">GP</th>
-                        <th className="px-3 py-2.5 text-right">Margin</th>
+                        {canViewCost ? (
+                          <>
+                            <th className="px-3 py-2.5 text-right">GP</th>
+                            <th className="px-3 py-2.5 text-right">Margin</th>
+                          </>
+                        ) : null}
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -1089,10 +1132,14 @@ export default function SalesAnalysisReportPage() {
                           <td className="px-3 py-2 tabular-nums text-slate-500">{row.rank}</td>
                           <td className="px-3 py-2 font-medium">{row.period}</td>
                           <td className="px-3 py-2 text-right tabular-nums">{formatCurrency(row.netRevenue)}</td>
-                          <td className="px-3 py-2 text-right tabular-nums">{formatCurrency(row.grossProfit)}</td>
-                          <td className={`px-3 py-2 text-right tabular-nums ${marginTone(row.profitMargin)}`}>
-                            {fmtPct(row.profitMargin)}
-                          </td>
+                          {canViewCost ? (
+                            <>
+                              <td className="px-3 py-2 text-right tabular-nums">{formatCurrency(row.grossProfit)}</td>
+                              <td className={`px-3 py-2 text-right tabular-nums ${marginTone(row.profitMargin)}`}>
+                                {fmtPct(row.profitMargin)}
+                              </td>
+                            </>
+                          ) : null}
                         </tr>
                       ))}
                     </tbody>
@@ -1137,23 +1184,27 @@ export default function SalesAnalysisReportPage() {
                         <div className="text-[11px] text-slate-500">{fmtPct(row.shareOfNet)} of net</div>
                       </div>
                     </div>
-                    <div className="mt-3 grid grid-cols-3 gap-2 border-t border-slate-100 pt-2 text-xs">
+                    <div className={`mt-3 grid gap-2 border-t border-slate-100 pt-2 text-xs ${canViewCost ? 'grid-cols-3' : 'grid-cols-1'}`}>
                       <div>
                         <div className="text-slate-400">Qty</div>
                         <div className="font-medium tabular-nums">{fmtQty(row.totalQuantitySold)}</div>
                       </div>
-                      <div>
-                        <div className="text-slate-400">GP</div>
-                        <div className="font-medium tabular-nums">
-                          {formatCurrency(row.grossProfit)}
-                        </div>
-                      </div>
-                      <div>
-                        <div className="text-slate-400">Margin</div>
-                        <div className={`font-medium tabular-nums ${marginTone(row.profitMargin)}`}>
-                          {fmtPct(row.profitMargin)}
-                        </div>
-                      </div>
+                      {canViewCost ? (
+                        <>
+                          <div>
+                            <div className="text-slate-400">GP</div>
+                            <div className="font-medium tabular-nums">
+                              {formatCurrency(row.grossProfit)}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-slate-400">Margin</div>
+                            <div className={`font-medium tabular-nums ${marginTone(row.profitMargin)}`}>
+                              {fmtPct(row.profitMargin)}
+                            </div>
+                          </div>
+                        </>
+                      ) : null}
                     </div>
                     <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-100">
                       <div

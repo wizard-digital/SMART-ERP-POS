@@ -67,6 +67,7 @@ export const SYSTEM_ACCOUNTANT_EXTRA_KEYS = [
   'restaurant.order',
   'restaurant.kitchen',
   'restaurant.pay',
+  'inventory.cost_view',
 ] as const;
 
 /**
@@ -109,6 +110,25 @@ export const SYSTEM_WAITER_PERMISSION_KEYS = [
   'customers.create',
 ] as const;
 
+/**
+ * Steward / Distributor — sell, search stock, own sales and own sales reports.
+ * Never sales.read (org-wide sales) and never inventory.cost_view.
+ * orders.* lets Order-to-Payment POS save and settle the steward's own tickets.
+ */
+export const SYSTEM_STEWARD_PERMISSION_KEYS = [
+  'pos.read',
+  'pos.create',
+  'sales.create',
+  'orders.create',
+  'orders.read',
+  'orders.pay',
+  'customers.read',
+  'customers.create',
+  'inventory.read',
+  'settings.read',
+  'reports.sales_view',
+] as const;
+
 export type CatalogPermission = { key: string; module: string; action?: string };
 
 export function isSystemManagerPermission(permission: CatalogPermission): boolean {
@@ -140,4 +160,8 @@ export function isSystemAuditorPermission(permission: CatalogPermission): boolea
 
 export function isSystemWaiterPermission(permission: CatalogPermission): boolean {
   return (SYSTEM_WAITER_PERMISSION_KEYS as readonly string[]).includes(permission.key);
+}
+
+export function isSystemStewardPermission(permission: CatalogPermission): boolean {
+  return (SYSTEM_STEWARD_PERMISSION_KEYS as readonly string[]).includes(permission.key);
 }

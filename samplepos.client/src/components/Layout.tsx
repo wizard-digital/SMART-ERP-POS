@@ -9,6 +9,7 @@ import ServerClock from './ServerClock';
 import NotificationCenter from './notifications/NotificationCenter';
 import ErrorBoundary from './ErrorBoundary';
 import { cashierDashboardRedirect, isCashierLockdownActive, resolveCashierNavItems } from '../utils/cashierLockdown';
+import { isStewardLockdownActive, resolveStewardNavItems } from '../utils/stewardLockdown';
 import {
   isRestaurantWaiterProfile,
   WAITER_NAV_ITEMS,
@@ -149,7 +150,7 @@ function LayoutChrome({ children }: LayoutProps) {
     { name: 'Inventory', path: '/inventory', icon: '📦', color: 'text-purple-600', permissions: ['inventory.read'], feature: 'inventory' },
     { name: 'Customers', path: '/customers', icon: '👥', color: 'text-yellow-600', permissions: ['customers.read'], feature: 'customers' },
     { name: 'Suppliers', path: '/suppliers', icon: '🏢', color: 'text-indigo-600', permissions: ['suppliers.read'], feature: 'suppliers' },
-    { name: 'Sales', path: '/sales', icon: '💰', color: 'text-emerald-600', permissions: ['sales.read'], feature: 'sales' },
+    { name: 'Sales', path: '/sales', icon: '💰', color: 'text-emerald-600', permissions: ['sales.read', 'sales.create', 'pos.create', 'sales.reprint', 'orders.pay', 'restaurant.pay'], feature: 'sales' },
     /** Manage-only + tenant flag; cashiers see progress on Sales when enabled */
     {
       name: 'Sales Targets',
@@ -236,6 +237,15 @@ function LayoutChrome({ children }: LayoutProps) {
         }
         return true;
       }).map((item) => ({
+        name: item.name,
+        path: item.path,
+        icon: item.icon,
+        color: 'text-gray-700',
+      }));
+    }
+
+    if (isStewardLockdownActive({ permissions })) {
+      return resolveStewardNavItems(permissions).map((item) => ({
         name: item.name,
         path: item.path,
         icon: item.icon,

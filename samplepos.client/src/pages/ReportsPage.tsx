@@ -79,6 +79,9 @@ import { useRestaurantEnabled } from '../hooks/useRestaurantEnabled';
 import { useInternalIssueEngineEnabled } from '../hooks/useInternalIssueEngineEnabled';
 import { useReportHubAllows, useReportPathAllows } from '../hooks/useReportAccess';
 import { canViewReportPage, canViewReportType } from '@shared/authorization/reportPermissions';
+import { shouldRestrictSalesToOwnUser } from '@shared/authorization/salesPolicy';
+import { isCostSensitiveField } from '@shared/authorization/costVisibility';
+
 /** Inclusive equal-length window immediately before [start, end] (YYYY-MM-DD). */
 function equalLengthPriorRange(startYmd: string, endYmd: string): { start: string; end: string } {
   const parse = (s: string) => {
@@ -1147,6 +1150,8 @@ export default function ReportsPage() {
   /** Clearance markdown requires admin.update — UI mirrors server. */
   const canClearanceMarkdown = canPerformLotWriteDown(permissions);
   const canExportReports = permissions.has('reports.export');
+  const ownSalesOnly = shouldRestrictSalesToOwnUser(permissions);
+  const canViewCost = permissions.has('inventory.cost_view');
   const [selectedReport, setSelectedReport] = useState<ReportType | null>(null);
   const [startDate, setStartDate] = useState<string>('');
   const [endDate, setEndDate] = useState<string>('');
@@ -2216,7 +2221,7 @@ export default function ReportsPage() {
         )}
 
         {/* Sales by Cashier — Cashier filter */}
-        {selectedReportOption?.supportsFilters.includes('cashierId') && (
+        {selectedReportOption?.supportsFilters.includes('cashierId') && !ownSalesOnly && (
           <div>
             <label htmlFor="sbcCashier" className="block text-sm font-semibold text-gray-700 mb-2">
               Cashier (received payment)
@@ -2599,7 +2604,9 @@ export default function ReportsPage() {
               </div>
               <div className="p-4 sm:p-6">
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-                  {Object.entries(reportData.summary).map(([key, value]) => (
+                  {Object.entries(reportData.summary)
+                    .filter(([key]) => canViewCost || !isCostSensitiveField(key))
+                    .map(([key, value]) => (
                     <div key={key} className="bg-gradient-to-br from-gray-50 to-gray-100 border border-gray-200 rounded-lg p-3 sm:p-4 hover:shadow-md transition-shadow">
                       <p className="text-xs font-medium text-gray-500 uppercase tracking-wide mb-1 sm:mb-2">
                         {key.replace(/([A-Z])/g, ' $1').trim().replace(/^\w/, c => c.toUpperCase())}
@@ -5334,6 +5341,7 @@ export default function ReportsPage() {
                           if (header === 'movementId') return false; // Stock movement IDs are internal
                           if (header === 'movement_id') return false; // Stock movement IDs are internal
                           if (header === 'id' && (reportData.data[0].orderNumber || reportData.data[0].poNumber)) return false;
+                          if (!canViewCost && isCostSensitiveField(header)) return false;
                           return true;
                         })
                         .map((header) => (
@@ -5366,6 +5374,7 @@ export default function ReportsPage() {
                             if (key === 'movementId') return false; // Stock movement IDs are internal
                             if (key === 'movement_id') return false; // Stock movement IDs are internal
                             if (key === 'id' && (row.orderNumber || row.poNumber)) return false;
+                            if (!canViewCost && isCostSensitiveField(key)) return false;
                             return true;
                           })
                           .map(([key, value], colIdx) => {

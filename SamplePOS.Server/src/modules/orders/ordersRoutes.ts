@@ -7,7 +7,8 @@ import { salesService, CreateSaleInput, SaleItemInput } from '../sales/salesServ
 import { restaurantService } from '../restaurant/restaurantService.js';
 import { authenticate } from '../../middleware/auth.js';
 import { requirePermission, requireAnyPermission } from '../../rbac/middleware.js';
-import { asyncHandler, BusinessError } from '../../middleware/errorHandler.js';
+import { asyncHandler, BusinessError, ForbiddenError } from '../../middleware/errorHandler.js';
+import type { Pool } from 'pg';
 import { Money } from '../../utils/money.js';
 import logger from '../../utils/logger.js';
 import { DocumentTaxService } from '../../services/documentTaxService.js';
@@ -16,6 +17,24 @@ import {
   findSaleByIdempotencyKey,
   resolveExistingCompleteSale,
 } from './orderCompleteIdempotency.js';
+import { shouldRestrictSalesToOwnUser } from '@shared/authorization/salesPolicy.js';
+
+function scopedOrderCreatorId(req: Request): string | undefined {
+  const permissions = req.authContext?.permissions;
+  if (permissions && shouldRestrictSalesToOwnUser(permissions) && req.user?.id) {
+    return req.user.id;
+  }
+  return undefined;
+}
+
+async function loadOrderForViewer(req: Request, pool: Pool, orderId: string) {
+  const order = await ordersService.getOrder(pool, orderId);
+  const ownCreatorId = scopedOrderCreatorId(req);
+  if (ownCreatorId && order.createdBy !== ownCreatorId) {
+    throw new ForbiddenError('You can only access your own orders.');
+  }
+  return order;
+}
 
 // ── Validation Schemas ────────────────────────────────────────────────
 
@@ -93,7 +112,10 @@ router.get(
   asyncHandler(async (req: Request, res: Response) => {
     const pool = req.tenantPool || globalPool;
     const orderDate = typeof req.query.orderDate === 'string' ? req.query.orderDate : undefined;
-    const orders = await ordersService.listPendingOrders(pool, { orderDate });
+    const orders = await ordersService.listPendingOrders(pool, {
+      orderDate,
+      createdBy: scopedOrderCreatorId(req),
+    });
     res.json({ success: true, data: orders });
   })
 );
@@ -107,7 +129,7 @@ router.get(
   requireAnyPermission(['orders.read', 'orders.pay', 'orders.create']),
   asyncHandler(async (req: Request, res: Response) => {
     const pool = req.tenantPool || globalPool;
-    const count = await ordersService.getPendingCount(pool);
+    const count = await ordersService.getPendingCount(pool, scopedOrderCreatorId(req));
     res.json({ success: true, data: { count } });
   })
 );
@@ -146,7 +168,10 @@ router.get(
   asyncHandler(async (req: Request, res: Response) => {
     const pool = req.tenantPool || globalPool;
     const filters = ListOrdersQuerySchema.parse(req.query);
-    const { rows, total } = await ordersService.listOrders(pool, filters);
+    const { rows, total } = await ordersService.listOrders(pool, {
+      ...filters,
+      createdBy: scopedOrderCreatorId(req),
+    });
 
     const page = filters.page || 1;
     const limit = filters.limit || 50;
@@ -173,6 +198,7 @@ router.get(
   requirePermission('orders.pay'),
   asyncHandler(async (req: Request, res: Response) => {
     const pool = req.tenantPool || globalPool;
+    await loadOrderForViewer(req, pool, req.params.id);
     const order = await ordersService.prepareOrderForPayment(pool, req.params.id);
     const customerId =
       typeof req.query.customerId === 'string' && req.query.customerId.length > 0
@@ -228,7 +254,7 @@ router.get(
   requireAnyPermission(['orders.read', 'orders.pay', 'orders.create']),
   asyncHandler(async (req: Request, res: Response) => {
     const pool = req.tenantPool || globalPool;
-    const order = await ordersService.getOrder(pool, req.params.id);
+    const order = await loadOrderForViewer(req, pool, req.params.id);
     res.json({ success: true, data: order });
   })
 );
@@ -258,6 +284,7 @@ router.post(
     });
     const userId = req.user!.id;
     const orderId = req.params.id;
+    await loadOrderForViewer(req, pool, orderId);
     const idempotencyKey = paymentData.idempotencyKey;
 
     // 0. Idempotent replay: same key already produced a sale
@@ -458,6 +485,7 @@ router.post(
     const pool = req.tenantPool || globalPool;
     const { reason } = CancelOrderSchema.parse(req.body);
     const userId = req.user!.id;
+    await loadOrderForViewer(req, pool, req.params.id);
 
     const order = await ordersService.cancelOrder(pool, req.params.id, userId, reason);
 

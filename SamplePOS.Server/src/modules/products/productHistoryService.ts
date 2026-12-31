@@ -25,6 +25,8 @@ export interface HistoryServiceFilters {
   type?: string;
   page?: number;
   limit?: number;
+  /** When set, SALE cards and sale-value totals show only this cashier. */
+  ownSalesOnlyUserId?: string;
 }
 
 export const productHistoryService = {
@@ -121,6 +123,7 @@ export const productHistoryService = {
           saleStatus: r.sale_status ?? undefined,
           customerId: r.customer_id ?? undefined,
           customerName: r.customer_name ?? undefined,
+          soldBy: r.sold_by ?? undefined,
           soldByName: r.sold_by_name ?? undefined,
           paymentMethod: r.payment_method ?? undefined,
           paymentReceived: toOptionalNum(r.payment_received),
@@ -181,7 +184,24 @@ export const productHistoryService = {
       ).getTime();
       withBalanceDesc = withBalanceDesc.filter((x) => new Date(x.eventDate).getTime() < endMs);
     }
-    const summary: ProductHistorySummary = balanced.summary;
+    const summary: ProductHistorySummary = { ...balanced.summary };
+    if (filters.ownSalesOnlyUserId) {
+      withBalanceDesc = withBalanceDesc.filter((item) => {
+        if (item.type !== 'SALE') return true;
+        return item.reference?.soldBy === filters.ownSalesOnlyUserId;
+      });
+      let ownOutValue = 0;
+      for (const item of fullWithBalanceDesc) {
+        if (
+          item.type === 'SALE' &&
+          item.reference?.soldBy === filters.ownSalesOnlyUserId &&
+          item.lineTotal != null
+        ) {
+          ownOutValue += Number(item.lineTotal) || 0;
+        }
+      }
+      summary.totalOutValue = Math.round((ownOutValue + Number.EPSILON) * 100) / 100;
+    }
 
     const total = withBalanceDesc.length;
     const totalPages = Math.ceil(total / limit) || 1;

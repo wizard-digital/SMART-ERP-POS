@@ -484,6 +484,7 @@ export default function POSPage() {
   const canTaxOverride = useHasPermission('sales.tax_override');
   const canApproveSales = useHasPermission('sales.approve');
   const canGiftPerm = useHasPermission(GIFT_PERMISSION);
+  const canViewCost = useHasPermission('inventory.cost_view');
   const canGift = canGiftPerm && hasAdminOverridePerm;
   const { data: assignedStore } = usePosAssignedStore();
   const [showNavDrawer, setShowNavDrawer] = useState(false);
@@ -1132,7 +1133,9 @@ export default function POSPage() {
             const isAtCostRule = price.appliedRule.scope === 'at_cost';
             const isAtCostIssuePrice =
               isAtCostRule || selectedCustomer?.pricingMode === 'AT_COST';
-            const layers = (price.atCostLayers ?? price.allocatedLayers ?? []) as AtCostLayerSegment[];
+            const layers = canViewCost
+              ? ((price.atCostLayers ?? price.allocatedLayers ?? []) as AtCostLayerSegment[])
+              : [];
             const pricingRule =
               price.appliedRule.scope !== 'base'
                 ? {
@@ -1180,11 +1183,16 @@ export default function POSPage() {
               pricingRule,
               isAtCostIssuePrice,
             ) as LineItem;
-            const withCost = applyAllocatedCarryingToCartLine(blended, allocatedSelling);
+            const withCost = applyAllocatedCarryingToCartLine(
+              blended,
+              canViewCost ? allocatedSelling : null,
+            );
             const withLayers: LineItem = {
               ...withCost,
+              costPrice: canViewCost ? withCost.costPrice : 0,
+              marginPct: canViewCost ? withCost.marginPct : 0,
               atCostLayers:
-                isAtCostRule && layers.length > 1 ? layers : undefined,
+                canViewCost && isAtCostRule && layers.length > 1 ? layers : undefined,
               unitPriceManuallySet: group.hasManualUnitPrice,
             };
             if (atCostCartGroupNeedsUpdate(oldLines, [withLayers], isAtCostRule)) changed = true;
@@ -1600,14 +1608,14 @@ export default function POSPage() {
       const availableUoms = (product.uoms || []).map(resolveCatalogUom);
 
       // Handle case where UoM already has price/cost (from inventory API)
-      if (uom && uom.price && uom.cost) {
+      if (uom && uom.price) {
         // For AT_COST customers, always start at the UoM's cost price — no async reprice flash.
         // The pricing engine will confirm the same value on the next repriceCart run.
         const isAtCost = selectedCustomer?.pricingMode === 'AT_COST';
         // Catalog uom.cost ≠ FEFO carrying after write-down. Walk-in keeps catalog selling
         // price; repriceCart sets costPrice from allocatedCostPerBase. AT_COST also reprices selling.
         const effectiveUnitPrice = uom.price;
-        const lineCost = isAtCost ? uom.price : uom.cost;
+        const lineCost = canViewCost ? (isAtCost ? uom.price : uom.cost) : 0;
 
         // Use pre-calculated prices from inventory API
         const newItem: LineItem = {
@@ -1619,7 +1627,7 @@ export default function POSPage() {
           unitPrice: effectiveUnitPrice,
           costPrice: lineCost,
           marginPct:
-            effectiveUnitPrice > 0
+            canViewCost && effectiveUnitPrice > 0
               ? new Decimal(effectiveUnitPrice).minus(lineCost).dividedBy(effectiveUnitPrice).times(100).toNumber()
               : 0,
           subtotal: effectiveUnitPrice,
@@ -1629,7 +1637,9 @@ export default function POSPage() {
           taxRate: product.taxRate || 0,
           availableUoms,
           selectedUomId: uom.uomId,
-          baseCost: product.costPrice || product.averageCost || product.average_cost || 0,
+          baseCost: canViewCost
+            ? product.costPrice || product.averageCost || product.average_cost || 0
+            : 0,
         };
         setItems((prev) => {
           // If already exists with same product + UoM, increment quantity
@@ -1654,8 +1664,12 @@ export default function POSPage() {
 
       // Fallback: compute prices if not provided
       const baseCost = product.costPrice || product.averageCost || product.average_cost || 0;
-      if (baseCost === 0) {
+      if (baseCost === 0 && canViewCost) {
         alert('Product cost is not available. Please set product cost first.');
+        return;
+      }
+      if (baseCost === 0 && !(Number(product.sellingPrice) > 0)) {
+        alert('Selling price is not available for this product.');
         return;
       }
 
@@ -1671,30 +1685,32 @@ export default function POSPage() {
         roundingMode: 'ROUND_HALF_UP',
       });
       const row = pricing.rows[0];
+      const sellingUnitPrice =
+        baseCost > 0 ? row.sellingPrice : Number(product.sellingPrice) || Number(uom?.price) || 0;
       const newItem: LineItem = {
         id: product.id,
         name: product.name,
         sku: product.sku,
         uom: uom?.symbol || uom?.name || product.unitOfMeasure || 'PIECE',
         quantity: 1,
-        unitPrice: row.sellingPrice,
-        costPrice: row.unitCost,
+        unitPrice: sellingUnitPrice,
+        costPrice: canViewCost ? row.unitCost : 0,
         marginPct:
-          row.unitCost > 0 && row.sellingPrice > 0
+          canViewCost && row.unitCost > 0 && row.sellingPrice > 0
             ? new Decimal(row.sellingPrice)
               .minus(row.unitCost)
               .dividedBy(row.sellingPrice)
               .times(100)
               .toNumber()
             : 0,
-        subtotal: row.sellingPrice,
+        subtotal: sellingUnitPrice,
         productType: product.productType,
         stockOnHand: product.stockOnHand,
         isTaxable: product.isTaxable ?? false,
         taxRate: product.taxRate || 0,
         availableUoms,
         selectedUomId: uom?.uomId,
-        baseCost: baseCost,
+        baseCost: canViewCost ? baseCost : 0,
       };
       // Validate with Zod
       const validation = ProductCreateSchema.safeParse({
@@ -1750,7 +1766,7 @@ export default function POSPage() {
         productSearchRef.current?.focusSearch();
       }, 50);
     },
-    [] // no stale-closure dependency on items — all setItems calls use functional updaters
+    [canViewCost]
   ); // Handle UoM change for existing cart item
   const handleUomChange = (itemIndex: number, newUomId: string) => {
     setItems((prev) => {
@@ -1778,7 +1794,7 @@ export default function POSPage() {
         baseSellingPrice = Number(item.unitPrice || 0) / (Number(currentUom?.conversionFactor) || 1);
       }
       const newUnitPrice = resolveUomValue(baseSellingPrice, newFactor, newUom.price);
-      const newCostPrice = resolveUomValue(item.baseCost, newFactor, newUom.cost);
+      const newCostPrice = canViewCost ? resolveUomValue(item.baseCost, newFactor, newUom.cost) : 0;
 
       const recalc = recalcPosCartLineFields({
         quantity: convertedQty,
@@ -2138,9 +2154,9 @@ export default function POSPage() {
             uom: item.uomName,
             quantity: item.quantity,
             unitPrice: item.unitPrice,
-            costPrice: item.costPrice,
+            costPrice: canViewCost ? item.costPrice : 0,
             marginPct:
-              item.unitPrice > 0
+              canViewCost && item.unitPrice > 0
                 ? new Decimal(item.unitPrice)
                   .minus(item.costPrice)
                   .dividedBy(item.unitPrice)
@@ -2409,7 +2425,7 @@ export default function POSPage() {
         const productType = isServiceItem ? 'service' : item.productType || 'inventory';
 
         const unitPrice = Number(item.unitPrice);
-        const costPrice = item.unitCost ? Number(item.unitCost) : 0;
+        const costPrice = canViewCost && item.unitCost ? Number(item.unitCost) : 0;
         const quantity = Number(item.quantity);
         const discount =
           item.discountAmount && Number(item.discountAmount) > 0
@@ -4362,7 +4378,9 @@ export default function POSPage() {
                     <th className="px-2 py-2 text-right whitespace-nowrap">Qty</th>
                     <th className="px-2 py-2 text-right whitespace-nowrap">Unit Price</th>
                     <th className="px-2 py-2 text-right whitespace-nowrap">Subtotal</th>
+                    {canViewCost ? (
                     <th className={`px-2 py-2 text-right whitespace-nowrap ${POS_ADAPTIVE_CLASSES.cartMarginCol}`}>Margin</th>
+                    ) : null}
                     <th className="px-2 py-2 text-center whitespace-nowrap">Actions</th>
                   </tr>
                 </thead>
@@ -4405,9 +4423,11 @@ export default function POSPage() {
                                 SKU: {item.sku}
                               </div>
                               <AtCostFifoHint item={item} />
+                              {canViewCost ? (
                               <div className={`text-xs text-gray-500 ${POS_ADAPTIVE_CLASSES.cartMarginInline}`}>
                                 Margin: {item.marginPct.toFixed(1)}%
                               </div>
+                              ) : null}
                             </div>
                             {item.productType === 'service' && <ServiceBadge />}
                           </div>
@@ -4485,6 +4505,7 @@ export default function POSPage() {
                             formatCurrency(item.subtotal)
                           )}
                         </td>
+                        {canViewCost ? (
                         <td
                           className={
                             `px-2 py-2 text-right align-top whitespace-nowrap tabular-nums text-xs sm:text-sm ${POS_ADAPTIVE_CLASSES.cartMarginCol} ` +
@@ -4505,6 +4526,7 @@ export default function POSPage() {
                             `${item.marginPct.toFixed(1)}%`
                           )}
                         </td>
+                        ) : null}
                         <td className={POS_ADAPTIVE_CLASSES.cartColActions}>
                           <div className="flex flex-col items-center justify-center gap-0.5">
                             {item.discount ? (
@@ -4616,6 +4638,7 @@ export default function POSPage() {
                 <span>Grand Total:</span>
                 <span>{formatCurrency(grandTotal)}</span>
               </div>
+              {canViewCost ? (
               <div className="flex justify-between text-xs sm:text-sm">
                 <span>Avg Margin:</span>
                 <span
@@ -4630,6 +4653,7 @@ export default function POSPage() {
                   {avgMargin.toFixed(1)}%
                 </span>
               </div>
+              ) : null}
             </div>
           </div>
 
@@ -5660,10 +5684,9 @@ export default function POSPage() {
             </div>
             <p id="below-cost-dialog-desc" className="text-sm text-gray-700 mb-3">
               The following item{belowCostItems.length > 1 ? 's are' : ' is'} priced{' '}
-              <strong className="text-red-700">below catalog / inventory cost</strong> (unit price
+              <strong className="text-red-700">below the allowed minimum</strong> (unit price
               and/or discount). This sale is <strong>blocked with no override</strong>. Edit the{' '}
-              <strong>Unit Price</strong> column to at least the cost shown (per selected UoM),
-              reduce discounts, or remove the line.
+              <strong>Unit Price</strong> column, reduce discounts, or remove the line.
             </p>
             <div className="bg-red-50 border border-red-200 rounded-lg p-3 mb-4 space-y-2 max-h-48 overflow-y-auto">
               {belowCostItems.map((item, i) => (
@@ -5673,19 +5696,23 @@ export default function POSPage() {
                     <span className="text-red-700">
                       Selling price: <strong>{formatCurrency(item.unitPrice)}</strong>
                     </span>
+                    {canViewCost ? (
                     <span className="text-gray-600">
                       Cost price: <strong>{formatCurrency(item.costPrice)}</strong>
                     </span>
+                    ) : null}
                   </div>
+                  {canViewCost ? (
                   <div className="text-red-600 font-medium">
                     Loss per unit: {formatCurrency(item.costPrice - item.unitPrice)}
                   </div>
+                  ) : null}
                 </div>
               ))}
             </div>
             <div className="bg-amber-50 border border-amber-300 rounded-lg p-3 text-xs text-amber-800 mb-4">
               <strong>Action required:</strong> Go back and correct the selling price of each
-              blocked item to at least its cost price, or remove those items from the cart.
+              blocked item{canViewCost ? ' to at least its cost price' : ''}, or remove those items from the cart.
             </div>
             <div className="flex gap-3">
               <button

@@ -669,6 +669,11 @@ export const salesRepository = {
     );
 
     const sale = saleResult.rows[0] as SaleRecord & Record<string, unknown>;
+    const ownerId = String(sale.cashier_id ?? sale.cashierId ?? sale.soldBy ?? sale.sold_by ?? '');
+    if (ownerId) {
+      sale.soldBy = ownerId;
+      sale.cashierId = ownerId;
+    }
     const refundedChargedTotal = await this.getRefundedChargedTotal(pool, id);
     sale.refundedChargedTotal = refundedChargedTotal;
     sale.refunded_charged_total = refundedChargedTotal;
@@ -1280,6 +1285,11 @@ export const salesRepository = {
     if (filters.productId) {
       whereClauses.push(`p.id = $${paramIndex++}`);
       values.push(filters.productId);
+    }
+
+    if (filters.cashierId) {
+      whereClauses.push(`s.cashier_id = $${paramIndex++}`);
+      values.push(filters.cashierId);
     }
 
     const query = `

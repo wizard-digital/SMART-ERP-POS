@@ -159,7 +159,10 @@ describe('explicit permissions on the client', () => {
 
   it('every gating key in the client is an active catalog permission', () => {
     const catalog = new Set(
-      [...src('../../shared/sql/672_rbac_explicit_permissions.sql').matchAll(/\('([a-z_.]+)', '[a-z_]+'/g)].map((m) => m[1]),
+      [
+        ...src('../../shared/sql/672_rbac_explicit_permissions.sql').matchAll(/\('([a-z_.]+)', '[a-z_]+'/g),
+        ...src('../../shared/sql/674_rbac_steward_distributor.sql').matchAll(/\('([a-z_.]+)', '[a-z_]+'/g),
+      ].map((m) => m[1]),
     );
     const inactive = new Set<string>(INACTIVE_PERMISSION_KEYS);
     const files: string[] = [];

@@ -17,6 +17,7 @@ import {
   isSystemCashierPermission,
   isSystemManagerPermission,
   isSystemWaiterPermission,
+  isSystemStewardPermission,
 } from '@shared/authorization/systemRoleGrants.js';
 import { normalizeTenant, PLAN_LIMITS } from '../../../../shared/types/tenant.js';
 import type {
@@ -982,7 +983,7 @@ export const tenantService = {
       );
     }
 
-    // 2. Seed all 9 system roles matching production
+    // 2. Seed all 10 system roles matching production
     const roleConfigs: Array<{
       name: string;
       desc: string;
@@ -1012,6 +1013,11 @@ export const tenantService = {
           name: 'Waiter',
           desc: 'Restaurant floor service — open checks, KOT, and bill (no kitchen config or payment)',
           filter: (p) => isSystemWaiterPermission(p),
+        },
+        {
+          name: 'Steward / Distributor',
+          desc: 'Sell and search inventory. Own sales only. No cost, margin, or other users\' sales.',
+          filter: (p) => isSystemStewardPermission(p),
         },
         {
           name: 'Auditor',

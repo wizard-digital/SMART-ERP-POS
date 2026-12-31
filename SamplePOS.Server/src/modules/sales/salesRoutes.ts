@@ -11,6 +11,7 @@ import { asyncHandler } from '../../middleware/errorHandler.js';
 import { isZodError } from '../../utils/isZodError.js';
 import {
   shouldRestrictSalesToOwnUser,
+  saleOwnerUserId,
   canProcessRefundType,
   sanitizeSaleFinancialFields,
   SALES_ACCESS_PERMISSIONS,
@@ -366,7 +367,10 @@ export const salesController = {
     const result = await salesService.getSaleById(pool, id);
 
     const permissionKeys = await getEffectivePermissionKeys(req);
-    if (shouldRestrictSalesToOwnUser(permissionKeys, req.user?.role) && result.sale.soldBy !== req.user?.id) {
+    if (
+      shouldRestrictSalesToOwnUser(permissionKeys, req.user?.role) &&
+      saleOwnerUserId(result.sale) !== req.user?.id
+    ) {
       res.status(403).json({ success: false, error: 'Forbidden' });
       return;
     }
@@ -772,7 +776,7 @@ export const salesController = {
     const permissionKeys = await getEffectivePermissionKeys(req);
     if (shouldRestrictSalesToOwnUser(permissionKeys)) {
       const { sale } = await salesService.getSaleById(pool, id);
-      if (sale.soldBy !== req.user?.id) {
+      if (saleOwnerUserId(sale) !== req.user?.id) {
         res.status(403).json({ success: false, error: 'Forbidden' });
         return;
       }

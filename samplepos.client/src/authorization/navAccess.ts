@@ -13,6 +13,7 @@ import {
 } from '@shared/authorization/accessGroups';
 import { INTERNAL_SUPPLY_ACCESS_PERMISSIONS, INTERNAL_SUPPLY_ISSUE_PERMISSIONS } from '@shared/domain/internalSupplyWorkbenchSsot';
 import { REPORT_HUB_PERMISSIONS, REPORT_PAGE_PERMISSIONS } from '@shared/authorization/reportPermissions';
+import { SALES_ACCESS_PERMISSIONS } from '@shared/authorization/salesPolicy';
 
 /** Permissions that unlock each main navigation destination. Mirrors App routes. */
 export const NAV_PATH_PERMISSIONS: Record<string, readonly string[]> = {
@@ -35,7 +36,7 @@ export const NAV_PATH_PERMISSIONS: Record<string, readonly string[]> = {
   '/inventory/goods-receipts': ['purchasing.read'],
   '/customers': ['customers.read'],
   '/suppliers': ['suppliers.read'],
-  '/sales': ['sales.read'],
+  '/sales': [...SALES_ACCESS_PERMISSIONS],
   '/sales/targets': ['targets.manage', 'targets.approve'],
   '/invoices': INVOICE_READ_PERMISSIONS,
   '/quotations': ['quotations.read'],

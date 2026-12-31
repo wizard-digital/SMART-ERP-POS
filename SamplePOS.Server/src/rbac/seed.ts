@@ -6,6 +6,7 @@ import {
   isSystemCashierPermission,
   isSystemManagerPermission,
   isSystemWaiterPermission,
+  isSystemStewardPermission,
 } from '@shared/authorization/systemRoleGrants.js';
 
 export async function seedRbacTables(pool: Pool): Promise<void> {
@@ -222,6 +223,31 @@ export async function seedRbacTables(pool: Pool): Promise<void> {
          VALUES ($1, $2, $3)
          ON CONFLICT (role_id, permission_key) DO NOTHING`,
         [cashierRoleId, permKey, systemUserId]
+      );
+    }
+
+    // ----- Steward / Distributor (POS + inventory search, own sales, no cost) -----
+    const stewardResult = await client.query(
+      `INSERT INTO rbac_roles (name, description, is_system_role, created_by, updated_by)
+       VALUES ($1, $2, true, $3, $3)
+       ON CONFLICT (name) DO UPDATE SET description = EXCLUDED.description
+       RETURNING id`,
+      [
+        'Steward / Distributor',
+        'Sell and search inventory. Own sales only. No cost, margin, or other users\' sales.',
+        systemUserId,
+      ]
+    );
+    const stewardRoleId = stewardResult.rows[0].id;
+    const stewardPermissions = permissions
+      .filter((p) => isSystemStewardPermission(p))
+      .map((p) => p.key);
+    for (const permKey of stewardPermissions) {
+      await client.query(
+        `INSERT INTO rbac_role_permissions (role_id, permission_key, granted_by)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (role_id, permission_key) DO NOTHING`,
+        [stewardRoleId, permKey, systemUserId]
       );
     }
 

@@ -2,6 +2,9 @@
  * Which RBAC permission unlocks each report. Shared by the reports API and UI.
  */
 
+import { canViewProductCost } from './costVisibility.js';
+import { shouldRestrictSalesToOwnUser } from './salesPolicy.js';
+
 export const REPORT_VIEW_PERMISSIONS = [
   'reports.sales_view',
   'reports.inventory_view',
@@ -231,9 +234,78 @@ function toSet(permissions: Iterable<string>): ReadonlySet<string> {
   return permissions instanceof Set ? permissions : new Set(permissions);
 }
 
+/** Reports whose figures are cost, margin, or valuation. */
+export const COST_SENSITIVE_REPORT_TYPES = new Set([
+  'DEPARTMENT_PROFITABILITY',
+  'INVENTORY_VALUATION',
+  'PROFIT_LOSS',
+  'PROFIT_MARGIN_BY_PRODUCT',
+  'SUPPLIER_COST_ANALYSIS',
+  'CATEGORY_INTELLIGENCE',
+]);
+
+/** Sales reports an own-sales user may run. Each is scoped to that user on the server. */
+export const OWN_SALES_REPORT_TYPES = new Set([
+  'SALES_REPORT',
+  'BEST_SELLING_PRODUCTS',
+  'SALES_BY_CATEGORY',
+  'SALES_BY_PAYMENT_METHOD',
+  'HOURLY_SALES_ANALYSIS',
+  'SALES_SUMMARY_BY_DATE',
+  'SALES_DETAILS_REPORT',
+  'SALES_BY_CASHIER',
+  'VOID_SALES_REPORT',
+  'REFUND_REPORT',
+]);
+
+export function reportTypeRequiresCostView(reportType: string): boolean {
+  return COST_SENSITIVE_REPORT_TYPES.has(reportType);
+}
+
+export function reportPathRequiresCostView(path: string): boolean {
+  return (
+    path === '/inventory-valuation' ||
+    path === '/inventory/valuation' ||
+    path === '/inventory/margins' ||
+    path === '/department-profitability' ||
+    path === '/profit-loss' ||
+    path === '/profit-margin' ||
+    path === '/supplier-cost' ||
+    path === '/category-intelligence'
+  );
+}
+
+const OWN_SALES_REPORT_PATHS = new Set([
+  '/sales',
+  '/best-selling',
+  '/sales-by-category',
+  '/sales-by-payment-method',
+  '/hourly-sales-analysis',
+  '/sales-summary-by-date',
+  '/sales-details',
+  '/sales-by-cashier',
+  '/void-sales',
+  '/refunds',
+]);
+
 export function canViewReportType(permissions: Iterable<string>, reportType: string): boolean {
   const key = reportTypePermission(reportType);
-  return key !== null && toSet(permissions).has(key);
+  const set = toSet(permissions);
+  if (key === null || !set.has(key)) return false;
+  if (reportTypeRequiresCostView(reportType) && !canViewProductCost(set)) return false;
+  if (shouldRestrictSalesToOwnUser(set) && key === 'reports.sales_view' && !OWN_SALES_REPORT_TYPES.has(reportType)) {
+    return false;
+  }
+  return true;
+}
+
+export function canViewReportPath(permissions: Iterable<string>, path: string): boolean {
+  const set = toSet(permissions);
+  if (reportPathRequiresCostView(path) && !canViewProductCost(set)) return false;
+  if (shouldRestrictSalesToOwnUser(set) && REPORT_PATH_PERMISSIONS[path] === 'reports.sales_view') {
+    return OWN_SALES_REPORT_PATHS.has(path);
+  }
+  return true;
 }
 
 export function canViewReportPage(permissions: Iterable<string>, page: string): boolean {

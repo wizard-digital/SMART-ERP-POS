@@ -68,6 +68,23 @@ export function shouldRestrictSalesToOwnUser(
   return !keys.has('sales.read');
 }
 
+/** Resolve the seller id from camelCase, snake_case, or cashier_id sale rows. */
+export function saleOwnerUserId(
+  sale:
+    | {
+        soldBy?: string | null;
+        sold_by?: string | null;
+        cashierId?: string | null;
+        cashier_id?: string | null;
+      }
+    | null
+    | undefined,
+): string | null {
+  if (!sale) return null;
+  const owner = sale.soldBy || sale.sold_by || sale.cashierId || sale.cashier_id;
+  return typeof owner === 'string' && owner.length > 0 ? owner : null;
+}
+
 /**
  * Cashiers may browse today's sales only — not change the date range to another day.
  * Managers/admins/accountants keep full date filters.

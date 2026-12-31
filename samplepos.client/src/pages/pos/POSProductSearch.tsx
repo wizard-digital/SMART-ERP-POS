@@ -18,6 +18,7 @@ import {
   CATALOG_STALE_MS,
 } from '../../services/offlineCatalogService';
 import type { CachedProduct } from '../../services/offlineCatalogService';
+import { useHasPermission } from '../../hooks/useRbac';
 
 const formatDisplayDate = (dateString: string | null | undefined): string => {
   if (!dateString) return 'N/A';
@@ -109,6 +110,7 @@ const POS_SEARCH_FILTER_DEBOUNCE_MS = 120;
 
 const POSProductSearch = forwardRef<POSProductSearchHandle, POSProductSearchProps>(
   ({ onSelect, isOnline = true }, ref) => {
+    const canViewCost = useHasPermission('inventory.cost_view');
     const [search, setSearch] = useState('');
     const filterQuery = useDebouncedValue(search, POS_SEARCH_FILTER_DEBOUNCE_MS);
     const [selected, setSelected] = useState<ProductSearchResult | null>(null);
@@ -415,12 +417,14 @@ const POSProductSearch = forwardRef<POSProductSearchHandle, POSProductSearchProp
                         {p.stockOnHand}
                       </span>
                     </span>
+                    {canViewCost ? (
                     <span>
                       Margin:{' '}
                       <span className={`tabular-nums ${marginToneClass(p.marginPct)}`}>
                         {p.marginPct.toFixed(1)}%
                       </span>
                     </span>
+                    ) : null}
                     {p.expiryDate && (
                       <span
                         className={
@@ -472,12 +476,14 @@ const POSProductSearch = forwardRef<POSProductSearchHandle, POSProductSearchProp
                 Expiring: {formatDisplayDate(selected.expiryDate)}
               </div>
             )}
+            {canViewCost ? (
             <div className="mb-2 text-sm text-gray-600">
               Margin:{' '}
               <span className={marginToneClass(selected.marginPct)}>
                 {selected.marginPct.toFixed(1)}%
               </span>
             </div>
+            ) : null}
             <div className="mb-4">
               <div className="font-medium text-gray-700 mb-1">Select Unit of Measure</div>
               <div className="flex flex-col gap-2">

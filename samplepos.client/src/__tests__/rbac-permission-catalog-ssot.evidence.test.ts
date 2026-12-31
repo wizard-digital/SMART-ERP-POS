@@ -74,7 +74,8 @@ describe('EVIDENCE — RBAC permission catalog SSOT', () => {
 
     const missing = sqlKeys.filter((k) => !permissionKeys.includes(k));
     expect(missing).toEqual([]);
-  });
+    // Scans every shared/sql migration; the full parallel suite can push this past the 10s default.
+  }, 60_000);
 
   it('UpdateRoleSchema validates against PERMISSION_KEYS with named invalid keys', () => {
     const validation = readRepo('SamplePOS.Server/src/rbac/validation.ts');

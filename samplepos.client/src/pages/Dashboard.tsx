@@ -24,6 +24,7 @@ import { useNeedingReorder, useStockLevels } from '../hooks/useInventory';
 import ExpiryAlertsWidget from '../components/ExpiryAlertsWidget';
 import { SalesTargetProgressStrip } from '../components/sales/SalesTargetProgressStrip';
 import { cashierDashboardRedirect } from '../utils/cashierLockdown';
+import { stewardDashboardRedirect } from '../utils/stewardLockdown';
 import {
   isRestaurantWaiterProfile,
   WAITER_HOME_PATH,
@@ -215,6 +216,10 @@ export default function Dashboard() {
     })
   ) {
     return <Navigate to={WAITER_HOME_PATH} replace />;
+  }
+  const stewardHome = stewardDashboardRedirect({ permissions });
+  if (stewardHome) {
+    return <Navigate to={stewardHome} replace />;
   }
   return <DashboardContent />;
 }

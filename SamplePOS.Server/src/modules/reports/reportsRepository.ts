@@ -683,6 +683,7 @@ export const reportsRepository = {
       groupBy?: 'day' | 'week' | 'month' | 'product' | 'customer' | 'payment_method' | 'cashier' | 'category';
       customerId?: string;
       sessionId?: string;
+      cashierId?: string;
     }
   ): Promise<{
     rows: SalesReportRow[];
@@ -719,11 +720,18 @@ export const reportsRepository = {
       }
     }
 
+    let cashierFilter = '';
+    if (options.cashierId) {
+      cashierFilter = `AND s.cashier_id = $${params.length + 1}`;
+      params.push(options.cashierId);
+    }
+
     const dateStatusFilter = `
           s.sale_date >= ($1::timestamptz AT TIME ZONE '${TZ}')::date AND s.sale_date < ($2::timestamptz AT TIME ZONE '${TZ}')::date
           AND s.status NOT IN ('VOID', 'REFUNDED', 'VOIDED_BY_RETURN')
           ${customerFilter}
-          ${sessionFilter}`;
+          ${sessionFilter}
+          ${cashierFilter}`;
     const billedShareSql = `(${billedRevenueSql('s')} / NULLIF(s.total_amount, 0))`;
 
     // ── SQL summary (single row, no grouping overhead) ──
@@ -736,6 +744,7 @@ export const reportsRepository = {
           AND s.status NOT IN ('VOID', 'REFUNDED', 'VOIDED_BY_RETURN')
           ${customerFilter}
           ${sessionFilter}
+          ${cashierFilter}
       ),
       sale_line_agg AS (
         SELECT si.sale_id,
@@ -1157,6 +1166,7 @@ export const reportsRepository = {
       endDate: string;
       limit: number;
       categoryId?: string;
+      cashierId?: string;
     }
   ): Promise<BestSellingProductRow[]> {
     const [startUtc, endUtc] = toUtcParams(options.startDate, options.endDate);
@@ -1164,8 +1174,14 @@ export const reportsRepository = {
     let categoryFilter = '';
 
     if (options.categoryId) {
-      categoryFilter = 'AND p.category = $4';
+      categoryFilter = `AND p.category = $${params.length + 1}`;
       params.push(options.categoryId);
+    }
+
+    let cashierFilter = '';
+    if (options.cashierId) {
+      cashierFilter = `AND s.cashier_id = $${params.length + 1}`;
+      params.push(options.cashierId);
     }
 
     const query = `
@@ -1184,6 +1200,7 @@ export const reportsRepository = {
       WHERE s.sale_date >= ($1::timestamptz AT TIME ZONE '${TZ}')::date AND s.sale_date < ($2::timestamptz AT TIME ZONE '${TZ}')::date
         AND s.status NOT IN ('VOID', 'REFUNDED', 'VOIDED_BY_RETURN')
         ${categoryFilter}
+        ${cashierFilter}
       GROUP BY p.id, COALESCE(p.name, si.product_name, 'Custom Item'), p.sku
       ORDER BY quantity_sold DESC
       LIMIT $3
@@ -3838,6 +3855,7 @@ export const reportsRepository = {
       endDate: string;
       category?: string;
       paymentMethod?: string;
+      cashierId?: string;
     }
   ): Promise<SalesByCategoryRow[]> {
     const [startUtc, endUtc] = toUtcParams(options.startDate, options.endDate);
@@ -3872,6 +3890,12 @@ export const reportsRepository = {
     const billedFilter =
       options.paymentMethod === 'GIFT' ? '' : `AND ${billedSalesSql('s')}`;
 
+    let cashierFilter = '';
+    if (options.cashierId) {
+      params.push(options.cashierId);
+      cashierFilter = `AND s.cashier_id = $${params.length}`;
+    }
+
     const query = `
       SELECT 
         ${categoryExpr} as category,
@@ -3890,6 +3914,7 @@ export const reportsRepository = {
         ${billedFilter}
         ${categoryFilter}
         ${paymentFilter}
+        ${cashierFilter}
       GROUP BY ${categoryExpr}
       ORDER BY total_revenue DESC
     `;
@@ -4395,10 +4420,16 @@ export const reportsRepository = {
     options: {
       startDate: string;
       endDate: string;
+      cashierId?: string;
     }
   ): Promise<SalesByPaymentMethodRow[]> {
     const [startUtc, endUtc] = toUtcParams(options.startDate, options.endDate);
     const params: unknown[] = [startUtc, endUtc];
+    let cashierFilter = '';
+    if (options.cashierId) {
+      cashierFilter = `AND s.cashier_id = $${params.length + 1}`;
+      params.push(options.cashierId);
+    }
 
     const query = `
       WITH payment_totals AS (
@@ -4411,6 +4442,7 @@ export const reportsRepository = {
         FROM sales s
         WHERE s.sale_date >= ($1::timestamptz AT TIME ZONE '${TZ}')::date AND s.sale_date < ($2::timestamptz AT TIME ZONE '${TZ}')::date
           AND s.status NOT IN ('VOID', 'REFUNDED', 'VOIDED_BY_RETURN')
+          ${cashierFilter}
         GROUP BY s.payment_method
       ),
       grand_total AS (
@@ -4451,10 +4483,16 @@ export const reportsRepository = {
     options: {
       startDate: string;
       endDate: string;
+      cashierId?: string;
     }
   ): Promise<HourlySalesAnalysisRow[]> {
     const [startUtc, endUtc] = toUtcParams(options.startDate, options.endDate);
     const params: unknown[] = [startUtc, endUtc];
+    let cashierFilter = '';
+    if (options.cashierId) {
+      cashierFilter = `AND s.cashier_id = $${params.length + 1}`;
+      params.push(options.cashierId);
+    }
 
     const query = `
       SELECT 
@@ -4467,6 +4505,7 @@ export const reportsRepository = {
       WHERE s.sale_date >= ($1::timestamptz AT TIME ZONE '${TZ}')::date AND s.sale_date < ($2::timestamptz AT TIME ZONE '${TZ}')::date
         AND s.status NOT IN ('VOID', 'REFUNDED', 'VOIDED_BY_RETURN')
         AND ${billedSalesSql('s')}
+        ${cashierFilter}
       GROUP BY EXTRACT(HOUR FROM s.sale_date AT TIME ZONE '${TZ}')
       ORDER BY hour
     `;
@@ -5776,6 +5815,7 @@ export const reportsRepository = {
     options: {
       startDate: string;
       endDate: string;
+      cashierId?: string;
     }
   ): Promise<{
     rows: VoidSalesReportRow[];
@@ -5790,6 +5830,12 @@ export const reportsRepository = {
     byReason: Array<{ reason: string; count: number; totalAmount: number }>;
   }> {
     const [startUtc, endUtc] = toUtcParams(options.startDate, options.endDate);
+    const voidParams: unknown[] = [startUtc, endUtc];
+    let voidCashierFilter = '';
+    if (options.cashierId) {
+      voidCashierFilter = `AND s.cashier_id = $${voidParams.length + 1}`;
+      voidParams.push(options.cashierId);
+    }
 
     // Event date = when the void posted (fallback for legacy rows missing voided_at).
     // One row per sale — accounting docs aggregated (a void may reverse SALE + SALE_COGS).
@@ -5837,6 +5883,7 @@ export const reportsRepository = {
       WHERE s.status = 'VOID'
         AND COALESCE(s.voided_at, s.created_at) >= $1
         AND COALESCE(s.voided_at, s.created_at) < $2
+        ${voidCashierFilter}
       ORDER BY COALESCE(s.voided_at, s.created_at) DESC
     `;
 
@@ -5863,6 +5910,7 @@ export const reportsRepository = {
       WHERE s.status = 'VOID'
         AND COALESCE(s.voided_at, s.created_at) >= $1
         AND COALESCE(s.voided_at, s.created_at) < $2
+        ${voidCashierFilter}
     `;
 
     // By-reason breakdown
@@ -5875,14 +5923,15 @@ export const reportsRepository = {
       WHERE s.status = 'VOID'
         AND COALESCE(s.voided_at, s.created_at) >= $1
         AND COALESCE(s.voided_at, s.created_at) < $2
+        ${voidCashierFilter}
       GROUP BY COALESCE(NULLIF(TRIM(s.void_reason), ''), 'No reason specified')
       ORDER BY total_amount DESC
     `;
 
     const [rowResult, summaryResult, reasonResult] = await Promise.all([
-      pool.query(rowQuery, [startUtc, endUtc]),
-      pool.query(summaryQuery, [startUtc, endUtc]),
-      pool.query(reasonQuery, [startUtc, endUtc]),
+      pool.query(rowQuery, voidParams),
+      pool.query(summaryQuery, voidParams),
+      pool.query(reasonQuery, voidParams),
     ]);
 
     const sr = summaryResult.rows[0];
@@ -5928,6 +5977,7 @@ export const reportsRepository = {
     options: {
       startDate: string;
       endDate: string;
+      cashierId?: string;
     }
   ): Promise<{
     headers: RefundReportHeader[];
@@ -5945,6 +5995,12 @@ export const reportsRepository = {
     topRefundedProducts: Array<{ productName: string; timesRefunded: number; totalQty: number; totalAmount: number }>;
   }> {
     const [startUtc, endUtc] = toUtcParams(options.startDate, options.endDate);
+    const refundParams: unknown[] = [startUtc, endUtc];
+    let refundCashierFilter = '';
+    if (options.cashierId) {
+      refundCashierFilter = `AND s.cashier_id = $${refundParams.length + 1}`;
+      refundParams.push(options.cashierId);
+    }
 
     // ── 1. Header query: one row per refund document (never multiply by GL postings) ──
     // Accounting docs aggregated — a refund may post multiple ledger transactions.
@@ -5977,6 +6033,7 @@ export const reportsRepository = {
       LEFT JOIN customers c ON c.id = s.customer_id
       WHERE sr.created_at >= $1 AND sr.created_at < $2
         AND sr.status = 'COMPLETED'
+        ${refundCashierFilter}
       ORDER BY sr.created_at DESC
     `;
 
@@ -6017,6 +6074,7 @@ export const reportsRepository = {
       ) sm ON true
       WHERE sr.created_at >= $1 AND sr.created_at < $2
         AND sr.status = 'COMPLETED'
+        ${refundCashierFilter}
       ORDER BY sr.created_at DESC, ri.created_at
     `;
 
@@ -6033,6 +6091,7 @@ export const reportsRepository = {
       JOIN sales s ON s.id = sr.sale_id
       WHERE sr.created_at >= $1 AND sr.created_at < $2
         AND sr.status = 'COMPLETED'
+        ${refundCashierFilter}
     `;
 
     // ── 4. Stock return stats (line-level) ──
@@ -6042,6 +6101,7 @@ export const reportsRepository = {
         COUNT(*) FILTER (WHERE sm.id IS NOT NULL)::integer AS lines_with_return
       FROM sale_refund_items ri
       JOIN sale_refunds sr ON sr.id = ri.refund_id
+      JOIN sales s ON s.id = sr.sale_id
       LEFT JOIN LATERAL (
         SELECT sm2.id
         FROM stock_movements sm2
@@ -6053,6 +6113,7 @@ export const reportsRepository = {
       ) sm ON true
       WHERE sr.created_at >= $1 AND sr.created_at < $2
         AND sr.status = 'COMPLETED'
+        ${refundCashierFilter}
     `;
 
     // ── 5. Top refunded products ──
@@ -6064,20 +6125,22 @@ export const reportsRepository = {
         SUM(ri.line_total)::numeric AS total_amount
       FROM sale_refund_items ri
       JOIN sale_refunds sr ON sr.id = ri.refund_id
+      JOIN sales s ON s.id = sr.sale_id
       LEFT JOIN products p ON p.id = ri.product_id
       WHERE sr.created_at >= $1 AND sr.created_at < $2
         AND sr.status = 'COMPLETED'
+        ${refundCashierFilter}
       GROUP BY COALESCE(p.name, 'Unknown Product')
       ORDER BY total_amount DESC
       LIMIT 10
     `;
 
     const [headerResult, lineResult, summaryResult, stockStatsResult, topProductsResult] = await Promise.all([
-      pool.query(headerQuery, [startUtc, endUtc]),
-      pool.query(lineQuery, [startUtc, endUtc]),
-      pool.query(summaryQuery, [startUtc, endUtc]),
-      pool.query(stockStatsQuery, [startUtc, endUtc]),
-      pool.query(topProductsQuery, [startUtc, endUtc]),
+      pool.query(headerQuery, refundParams),
+      pool.query(lineQuery, refundParams),
+      pool.query(summaryQuery, refundParams),
+      pool.query(stockStatsQuery, refundParams),
+      pool.query(topProductsQuery, refundParams),
     ]);
 
     const sr = summaryResult.rows[0];

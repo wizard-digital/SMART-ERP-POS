@@ -249,15 +249,15 @@ export const ordersService = {
   /**
    * List pending orders for the queue screen.
    */
-  async listPendingOrders(pool: Pool, filters?: { orderDate?: string }): Promise<OrderRecord[]> {
+  async listPendingOrders(pool: Pool, filters?: { orderDate?: string; createdBy?: string }): Promise<OrderRecord[]> {
     return ordersRepository.listPending(pool, filters);
   },
 
   /**
    * Get pending order count (for nav badge).
    */
-  async getPendingCount(pool: Pool): Promise<number> {
-    return ordersRepository.getPendingCount(pool);
+  async getPendingCount(pool: Pool, createdBy?: string): Promise<number> {
+    return ordersRepository.getPendingCount(pool, createdBy);
   },
 
   /**
@@ -265,7 +265,7 @@ export const ordersService = {
    */
   async listOrders(
     pool: Pool,
-    filters: { status?: 'PENDING' | 'COMPLETED' | 'CANCELLED'; startDate?: string; endDate?: string; page?: number; limit?: number }
+    filters: { status?: 'PENDING' | 'COMPLETED' | 'CANCELLED'; startDate?: string; endDate?: string; page?: number; limit?: number; createdBy?: string }
   ) {
     return ordersRepository.list(pool, filters);
   },

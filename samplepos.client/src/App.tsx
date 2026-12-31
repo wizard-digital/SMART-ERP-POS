@@ -689,7 +689,7 @@ function App() {
                   <Route
                     path="/sales"
                     element={
-                      <ProtectedRoute requiredPermissions={['sales.read']} requiredFeature="sales">
+                      <ProtectedRoute requiredPermissions={['sales.read', 'sales.create', 'pos.create', 'sales.reprint', 'orders.pay', 'restaurant.pay']} requiredFeature="sales">
                         <SalesPage />
                       </ProtectedRoute>
                     }
