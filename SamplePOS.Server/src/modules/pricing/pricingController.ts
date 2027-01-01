@@ -21,11 +21,17 @@ import {
 import { PRICING_LIST_MAX_LIMIT } from '../../../../shared/pricing/listLimit.js';
 import * as pricingEngine from './pricingEngineService.js';
 import {
+    assertAlternativeListUnitPrice,
     getSellingUnit,
+    listPricesForSellingUnit,
     loadSellingUomContext,
     priceSellingUnit,
     sellingUnitBaseQuantity,
 } from './sellingUomPricing.js';
+import * as priceListService from './sellingPriceListService.js';
+import * as priceListRepo from './sellingPriceListRepository.js';
+import { getMultiPriceSettings } from './multiPriceSettings.js';
+import { invalidatePricingEngineCache } from './pricingEngineService.js';
 
 // ---- Param / Query schemas ----
 const UuidParamSchema = z.object({ id: z.string().uuid() });
@@ -43,7 +49,7 @@ const PaginationQuerySchema = z.object({
  */
 export const getPrice = asyncHandler(async (req: Request, res: Response) => {
     const pool = req.tenantPool || globalPool;
-    const { productId, customerId, customerGroupId, quantity } =
+    const { productId, customerId, customerGroupId, quantity, priceListId } =
         GetPriceRequestSchema.parse(req.query);
 
     const result = await pricingEngine.getFinalPrice(
@@ -52,6 +58,8 @@ export const getPrice = asyncHandler(async (req: Request, res: Response) => {
         customerGroupId,
         quantity,
         pool,
+        undefined,
+        { priceListId },
     );
 
     res.json({ success: true, data: result });
@@ -62,7 +70,18 @@ export const getPrice = asyncHandler(async (req: Request, res: Response) => {
  */
 export const getBulkPrices = asyncHandler(async (req: Request, res: Response) => {
     const pool = req.tenantPool || globalPool;
-    const { items, customerId, customerGroupId } = BulkPriceRequestSchema.parse(req.body);
+    const { items, customerId, customerGroupId, priceListId } = BulkPriceRequestSchema.parse(req.body);
+    const saleList = await priceListService.resolveSalePriceList(pool, customerId, priceListId);
+    const alternativeListId = saleList.enabled && saleList.list && !saleList.list.isRetail
+        ? saleList.list.id
+        : null;
+    const listItemMap = alternativeListId
+        ? await priceListRepo.getListItemPricesForProducts(
+            pool,
+            alternativeListId,
+            items.map((item) => item.productId),
+        )
+        : new Map();
 
     const unitProductIds = items
         .filter((item) => item.uomId !== undefined)
@@ -98,18 +117,40 @@ export const getBulkPrices = asyncHandler(async (req: Request, res: Response) =>
         customerId,
         customerGroupId,
         pool,
+        { priceListId },
     );
 
     // C2: Array is index-aligned with input — handles duplicate productIds at different quantities
     const data = items.map((item, index) => {
         const unit = units[index];
         const resolved = resultsArray[index];
+        const listItems = listItemMap.get(item.productId);
+        if (alternativeListId && resolved) {
+            assertAlternativeListUnitPrice({
+                missingPolicy: saleList.missingPolicy,
+                listName: saleList.list?.name ?? 'price list',
+                engine: resolved,
+                listItems,
+                uomId: unit?.uomId ?? item.uomId ?? null,
+            });
+        }
+        const sellingUom = unit && resolved
+            ? priceSellingUnit(
+                unit,
+                resolved,
+                item.uomId ?? null,
+                listPricesForSellingUnit(resolved, listItems, unit.uomId),
+            )
+            : undefined;
         return {
             productId: item.productId,
             quantity: item.quantity,
             ...resolved,
-            ...(unit && resolved
-                ? { sellingUom: priceSellingUnit(unit, resolved, item.uomId ?? null) }
+            ...(sellingUom ? { sellingUom } : {}),
+            ...(sellingUom?.priceSource === 'explicit'
+                || sellingUom?.priceSource === 'calculated'
+                || sellingUom?.priceSource === 'list_rule'
+                ? { priceWarning: null, priceSource: sellingUom.priceSource }
                 : {}),
         };
     });
@@ -318,4 +359,128 @@ export const deletePriceGroup = asyncHandler(async (req: Request, res: Response)
     const { id } = UuidParamSchema.parse(req.params);
     await pricingEngine.deletePriceGroup(pool, id);
     res.json({ success: true, message: 'Price group deactivated' });
+});
+
+// ============================================================================
+// COMMERCIAL PRICE LISTS
+// ============================================================================
+
+const CreatePriceListSchema = z.object({
+    code: z.string().trim().min(1).max(40),
+    name: z.string().trim().min(1).max(255),
+    description: z.string().max(1000).optional().nullable(),
+}).strict();
+
+const UpdatePriceListSchema = z.object({
+    name: z.string().min(1).max(255).optional(),
+    description: z.string().max(1000).optional().nullable(),
+    isActive: z.boolean().optional(),
+    defaultMethod: z.enum(['NONE', 'DISCOUNT_PERCENT']).optional(),
+    adjustmentValue: z.number().min(0).max(99.99).finite().nullable().optional(),
+    roundingPolicy: z.enum(['HALF_UP', 'UP', 'DOWN', 'HALF_EVEN']).optional(),
+    missingPricePolicy: z.enum(['FALLBACK_RETAIL', 'STRICT']).nullable().optional(),
+}).strict();
+
+const PriceListExclusionSchema = z.object({
+    productId: z.string().uuid(),
+}).strict();
+
+const UpsertPriceListItemSchema = z.object({
+    productId: z.string().uuid(),
+    uomId: z.string().uuid().nullable().optional(),
+    unitPrice: z.number().nonnegative().finite(),
+}).strict();
+
+/** GET /api/pricing/multi-price/enabled — cashier-safe flag read */
+export const getMultiPriceEnabled = asyncHandler(async (req: Request, res: Response) => {
+    const pool = req.tenantPool || globalPool;
+    const settings = await getMultiPriceSettings(pool);
+    res.json({
+        success: true,
+        data: {
+            enabled: settings.enabled,
+            missingPolicy: settings.missingPolicy,
+        },
+    });
+});
+
+/** GET /api/pricing/price-lists */
+export const listSellingPriceLists = asyncHandler(async (req: Request, res: Response) => {
+    const pool = req.tenantPool || globalPool;
+    const settings = await getMultiPriceSettings(pool);
+    if (!settings.enabled) {
+        res.json({ success: true, data: [] });
+        return;
+    }
+    const isActive = req.query.isActive === 'true' ? true
+        : req.query.isActive === 'false' ? false
+            : undefined;
+    const data = await priceListService.listPriceLists(pool, isActive);
+    res.json({ success: true, data });
+});
+
+export const createSellingPriceList = asyncHandler(async (req: Request, res: Response) => {
+    const pool = req.tenantPool || globalPool;
+    const body = CreatePriceListSchema.parse(req.body);
+    const data = await priceListService.createPriceList(pool, body);
+    res.status(201).json({ success: true, data, message: 'Price list created' });
+});
+
+export const updateSellingPriceList = asyncHandler(async (req: Request, res: Response) => {
+    const pool = req.tenantPool || globalPool;
+    const { id } = UuidParamSchema.parse(req.params);
+    const body = UpdatePriceListSchema.parse(req.body);
+    const data = await priceListService.updatePriceList(pool, id, body);
+    invalidatePricingEngineCache();
+    res.json({ success: true, data, message: 'Price list updated' });
+});
+
+export const listSellingPriceListItems = asyncHandler(async (req: Request, res: Response) => {
+    const pool = req.tenantPool || globalPool;
+    const { id } = UuidParamSchema.parse(req.params);
+    const { page, limit } = PaginationQuerySchema.parse(req.query);
+    const search = typeof req.query.search === 'string' ? req.query.search : undefined;
+    const result = await priceListService.listPriceListItems(pool, id, { search, page, limit });
+    res.json({ success: true, ...result });
+});
+
+export const upsertSellingPriceListItem = asyncHandler(async (req: Request, res: Response) => {
+    const pool = req.tenantPool || globalPool;
+    const { id } = UuidParamSchema.parse(req.params);
+    const body = UpsertPriceListItemSchema.parse(req.body);
+    const data = await priceListService.upsertPriceListItem(pool, id, body);
+    invalidatePricingEngineCache();
+    res.json({ success: true, data, message: 'Price list item saved' });
+});
+
+export const deleteSellingPriceListItem = asyncHandler(async (req: Request, res: Response) => {
+    const pool = req.tenantPool || globalPool;
+    const { id } = UuidParamSchema.parse(req.params);
+    await priceListService.deletePriceListItem(pool, id);
+    invalidatePricingEngineCache();
+    res.json({ success: true, message: 'Price list item deleted' });
+});
+
+export const listSellingPriceListExclusions = asyncHandler(async (req: Request, res: Response) => {
+    const pool = req.tenantPool || globalPool;
+    const { id } = UuidParamSchema.parse(req.params);
+    const data = await priceListService.listPriceListExclusions(pool, id);
+    res.json({ success: true, data });
+});
+
+export const addSellingPriceListExclusion = asyncHandler(async (req: Request, res: Response) => {
+    const pool = req.tenantPool || globalPool;
+    const { id } = UuidParamSchema.parse(req.params);
+    const body = PriceListExclusionSchema.parse(req.body);
+    const data = await priceListService.addPriceListExclusion(pool, id, body.productId);
+    invalidatePricingEngineCache();
+    res.json({ success: true, data, message: 'Product excluded from the list rule' });
+});
+
+export const deleteSellingPriceListExclusion = asyncHandler(async (req: Request, res: Response) => {
+    const pool = req.tenantPool || globalPool;
+    const { id } = UuidParamSchema.parse(req.params);
+    await priceListService.deletePriceListExclusion(pool, id);
+    invalidatePricingEngineCache();
+    res.json({ success: true, message: 'Product exclusion removed' });
 });

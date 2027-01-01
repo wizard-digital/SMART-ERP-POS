@@ -48,6 +48,8 @@ export const MIGRATION_POSTCONDITION_FILES = [
     '673_store_stock_import.sql',
     '674_rbac_steward_distributor.sql',
     '675_rbac_steward_order_to_payment.sql',
+    '676_multi_price.sql',
+    '677_price_list_rules.sql',
 ] as const;
 
 export type MigrationPostconditionFile = (typeof MIGRATION_POSTCONDITION_FILES)[number];
@@ -730,6 +732,56 @@ export async function verifyMigrationPostcondition(
                     )
                     AND EXISTS (
                       SELECT 1 FROM schema_version WHERE version = 674
+                    )
+                ) AS ok`,
+            );
+            return rows[0]?.ok === true;
+        }
+        case '677_price_list_rules.sql': {
+            const { rows } = await pool.query<{ ok: boolean }>(
+                `SELECT (
+                    EXISTS (
+                      SELECT 1 FROM information_schema.columns
+                      WHERE table_schema = 'public'
+                        AND table_name = 'selling_price_lists'
+                        AND column_name = 'default_method'
+                    )
+                    AND EXISTS (
+                      SELECT 1 FROM information_schema.tables
+                      WHERE table_schema = 'public'
+                        AND table_name = 'selling_price_list_exclusions'
+                    )
+                    AND EXISTS (
+                      SELECT 1 FROM schema_version WHERE version = 677
+                    )
+                ) AS ok`,
+            );
+            return rows[0]?.ok === true;
+        }
+        case '676_multi_price.sql': {
+            const { rows } = await pool.query<{ ok: boolean }>(
+                `SELECT (
+                    EXISTS (
+                      SELECT 1 FROM information_schema.columns
+                      WHERE table_schema = 'public'
+                        AND table_name = 'system_settings'
+                        AND column_name = 'multi_price_enabled'
+                    )
+                    AND EXISTS (
+                      SELECT 1 FROM information_schema.tables
+                      WHERE table_schema = 'public'
+                        AND table_name = 'selling_price_lists'
+                    )
+                    AND EXISTS (
+                      SELECT 1 FROM information_schema.tables
+                      WHERE table_schema = 'public'
+                        AND table_name = 'selling_price_list_items'
+                    )
+                    AND EXISTS (
+                      SELECT 1 FROM selling_price_lists WHERE code = 'RETAIL' AND is_retail = TRUE
+                    )
+                    AND EXISTS (
+                      SELECT 1 FROM schema_version WHERE version = 676
                     )
                 ) AS ok`,
             );

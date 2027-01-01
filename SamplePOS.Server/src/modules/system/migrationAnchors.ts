@@ -285,6 +285,17 @@ export const MIGRATION_COLUMN_ANCHORS: Readonly<
         bank_categories: ['code', 'name', 'direction'],
         accounts: ['AccountCode', 'AllowedSources', 'SystemAccountTag', 'IsPostingAccount', 'IsActive'],
     },
+    '676_multi_price.sql': {
+        system_settings: ['multi_price_enabled', 'multi_price_missing_policy'],
+        selling_price_lists: ['code', 'name', 'is_retail', 'is_system', 'is_active'],
+        selling_price_list_items: ['price_list_id', 'product_id', 'uom_id', 'unit_price'],
+        customers: ['default_price_list_id'],
+        sales: ['price_list_id'],
+    },
+    '677_price_list_rules.sql': {
+        selling_price_lists: ['default_method', 'adjustment_value', 'rounding_policy', 'missing_price_policy'],
+        selling_price_list_exclusions: ['price_list_id', 'product_id'],
+    },
 };
 
 export type TableColumnMap = ReadonlyMap<string, ReadonlySet<string>>;

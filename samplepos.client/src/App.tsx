@@ -238,6 +238,7 @@ const TransferApprovalsPage = lazyWithRetry(() => import('./pages/inventory/Tran
 const CRMPage = lazyWithRetry(() => import('./pages/crm/CRMPage'));
 const HRPage = lazyWithRetry(() => import('./pages/hr/HRPage'));
 const PriceGroupsPage = lazyWithRetry(() => import('./pages/pricing/PriceGroupsPage'));
+const PriceListsPage = lazyWithRetry(() => import('./pages/pricing/PriceListsPage'));
 const PriceRulesPage = lazyWithRetry(() => import('./pages/pricing/PriceRulesPage'));
 const CategoriesPage = lazyWithRetry(() => import('./pages/pricing/CategoriesPage'));
 const PricePreviewPage = lazyWithRetry(() => import('./pages/pricing/PricePreviewPage'));
@@ -823,6 +824,14 @@ function App() {
                     element={
                       <ProtectedRoute requiredPermissions={[...PRICING_READ_PERMISSIONS]} requiredFeature="pricing">
                         <PriceGroupsPage />
+                      </ProtectedRoute>
+                    }
+                  />
+                  <Route
+                    path="/pricing/price-lists"
+                    element={
+                      <ProtectedRoute requiredPermissions={[...PRICING_READ_PERMISSIONS]} requiredFeature="pricing">
+                        <PriceListsPage />
                       </ProtectedRoute>
                     }
                   />

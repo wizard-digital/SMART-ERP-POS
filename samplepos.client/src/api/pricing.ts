@@ -20,6 +20,9 @@ import type {
   PriceRuleFilters,
   CategoryFilters,
   PaginationMeta,
+  SellingPriceList,
+  SellingPriceListExclusion,
+  SellingPriceListItem,
 } from '../types/pricing';
 
 export interface PaginatedResponse<T> {
@@ -133,6 +136,7 @@ export const pricingApi = {
     items: Array<{ productId: string; quantity?: number; baseQuantity?: number; uomId?: string | null }>,
     customerId?: string,
     customerGroupId?: string,
+    priceListId?: string,
   ): Promise<BulkPriceResult[]> {
     const response = await apiClient.post('/pricing/price/bulk', {
       items: items.map((i) => ({
@@ -143,7 +147,75 @@ export const pricingApi = {
       })),
       customerId,
       customerGroupId,
+      ...(priceListId ? { priceListId } : {}),
     });
     return response.data.data;
+  },
+
+  async getMultiPriceEnabled(): Promise<{ enabled: boolean; missingPolicy: 'FALLBACK_RETAIL' | 'STRICT' }> {
+    const response = await apiClient.get('/pricing/multi-price/enabled');
+    return response.data.data;
+  },
+
+  async listPriceLists(isActive?: boolean): Promise<SellingPriceList[]> {
+    const params: Record<string, string> = {};
+    if (isActive !== undefined) params.isActive = String(isActive);
+    const response = await apiClient.get('/pricing/price-lists', { params });
+    return response.data.data;
+  },
+
+  async createPriceList(data: { code: string; name: string; description?: string | null }): Promise<SellingPriceList> {
+    const response = await apiClient.post('/pricing/price-lists', data);
+    return response.data.data;
+  },
+
+  async updatePriceList(
+    id: string,
+    data: {
+      name?: string;
+      description?: string | null;
+      isActive?: boolean;
+      defaultMethod?: 'NONE' | 'DISCOUNT_PERCENT';
+      adjustmentValue?: number | null;
+      roundingPolicy?: 'HALF_UP' | 'UP' | 'DOWN' | 'HALF_EVEN';
+      missingPricePolicy?: 'FALLBACK_RETAIL' | 'STRICT' | null;
+    },
+  ): Promise<SellingPriceList> {
+    const response = await apiClient.put(`/pricing/price-lists/${id}`, data);
+    return response.data.data;
+  },
+
+  async listPriceListItems(
+    priceListId: string,
+    filters?: { search?: string; page?: number; limit?: number },
+  ): Promise<PaginatedResponse<SellingPriceListItem>> {
+    const response = await apiClient.get(`/pricing/price-lists/${priceListId}/items`, { params: filters });
+    return { data: response.data.data, pagination: response.data.pagination };
+  },
+
+  async upsertPriceListItem(
+    priceListId: string,
+    data: { productId: string; uomId?: string | null; unitPrice: number },
+  ): Promise<SellingPriceListItem> {
+    const response = await apiClient.put(`/pricing/price-lists/${priceListId}/items`, data);
+    return response.data.data;
+  },
+
+  async deletePriceListItem(itemId: string): Promise<void> {
+    await apiClient.delete(`/pricing/price-list-items/${itemId}`);
+  },
+
+  async listPriceListExclusions(priceListId: string): Promise<SellingPriceListExclusion[]> {
+    const response = await apiClient.get(`/pricing/price-lists/${priceListId}/exclusions`);
+    return response.data.data;
+  },
+
+  async addPriceListExclusion(priceListId: string, productId: string): Promise<SellingPriceListExclusion> {
+    const response = await apiClient.put(`/pricing/price-lists/${priceListId}/exclusions`, { productId });
+    return response.data.data;
+  },
+
+  async deletePriceListExclusion(exclusionId: string): Promise<void> {
+    await apiClient.delete(`/pricing/price-list-exclusions/${exclusionId}`);
   },
 };

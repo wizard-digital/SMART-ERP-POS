@@ -43,10 +43,14 @@ import { syncProductQuantity } from '../../utils/inventorySync.js';
 import * as documentFlowService from '../document-flow/documentFlowService.js';
 import { getFinalPricesBulk, type ResolvedPrice } from '../pricing/pricingEngineService.js';
 import {
+  assertAlternativeListUnitPrice,
   getSellingUnit,
+  listPricesForSellingUnit,
   loadSellingUomContext,
   priceSellingUnit,
 } from '../pricing/sellingUomPricing.js';
+import { resolveSalePriceList } from '../pricing/sellingPriceListService.js';
+import { getListItemPricesForProducts } from '../pricing/sellingPriceListRepository.js';
 import type { SellingUomPrice } from '../../../../shared/utils/uom-pricing.js';
 import { getCustomerPricingMode } from '../pricing/pricingRepository.js';
 import { validateAtCostSalePricing } from './atCostSalePricingGuard.js';
@@ -163,6 +167,7 @@ export interface PaymentLineInput {
 
 export interface CreateSaleInput {
   customerId?: string | null;
+  priceListId?: string | null;
   quoteId?: string | null; // Link to quotation for auto-conversion workflow
   items: SaleItemInput[];
   subtotal?: number; // Subtotal before tax
@@ -549,7 +554,19 @@ export const salesService = {
             input.customerId || undefined,
             undefined, // groupId resolved internally from customerId
             client,
+            { priceListId: input.priceListId },
           );
+          const saleList = await resolveSalePriceList(
+            client,
+            input.customerId || undefined,
+            input.priceListId,
+          );
+          const alternativeListId = saleList.enabled && saleList.list && !saleList.list.isRetail
+            ? saleList.list.id
+            : null;
+          const listItemMap = alternativeListId
+            ? await getListItemPricesForProducts(client, alternativeListId, regularProductIds)
+            : new Map();
 
           for (let i = 0; i < bulkItems.length; i++) {
             resolvedPriceMap.set(
@@ -568,9 +585,24 @@ export const salesService = {
             const enginePrice = resolved[resolvedIndex++];
             const unit = getSellingUnit(unitContext, line.productId, snap.sellingUomId, snap);
             if (enginePrice && unit) {
+              const listItems = listItemMap.get(line.productId);
+              if (alternativeListId) {
+                assertAlternativeListUnitPrice({
+                  missingPolicy: saleList.missingPolicy,
+                  listName: saleList.list?.name ?? 'price list',
+                  engine: enginePrice,
+                  listItems,
+                  uomId: unit.uomId,
+                });
+              }
               saleLineSellingPrices.set(
                 lineIdx,
-                priceSellingUnit(unit, enginePrice, snap.sellingUomId),
+                priceSellingUnit(
+                  unit,
+                  enginePrice,
+                  snap.sellingUomId,
+                  listPricesForSellingUnit(enginePrice, listItems, unit.uomId),
+                ),
               );
             }
           }
@@ -590,7 +622,7 @@ export const salesService = {
           saleLineSellingPrices.clear();
           await client.query('ROLLBACK TO SAVEPOINT before_pricing');
           await client.query('RELEASE SAVEPOINT before_pricing');
-          if (pricingError instanceof BusinessError) {
+          if (pricingError instanceof BusinessError || pricingError instanceof ValidationError) {
             throw pricingError;
           }
 
@@ -1526,6 +1558,7 @@ export const salesService = {
 
       const saleData: CreateSaleData = {
         customerId: input.customerId || null,
+        priceListId: input.priceListId || null,
         subtotal: input.subtotal
           ? Money.toNumber(Money.round(new Decimal(input.subtotal), 2))
           : Money.toNumber(subtotal),

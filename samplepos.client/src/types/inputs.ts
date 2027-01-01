@@ -48,6 +48,7 @@ export interface CreateCustomerInput {
   groupId?: string;
   customerGroupId?: string;
   priceGroupId?: string | null;
+  defaultPriceListId?: string | null;
   creditLimit?: number | string;
   /** Enterprise: no hard AR credit ceiling when true */
   unlimitedCredit?: boolean;

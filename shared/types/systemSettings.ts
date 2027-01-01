@@ -92,6 +92,12 @@ export interface SystemSettings {
     /** Sales Targets module (default false — tenants opt in) */
     salesTargetsEnabled: boolean;
 
+    /** Commercial multi-price lists (default false — tenants opt in) */
+    multiPriceEnabled: boolean;
+
+    /** Missing alternative-list price: FALLBACK_RETAIL or STRICT */
+    multiPriceMissingPolicy: 'FALLBACK_RETAIL' | 'STRICT';
+
     /**
      * Requisition & approval engine (default false).
      * Requires Multistore; fulfill via existing transfers — not a second stock engine.
@@ -220,6 +226,8 @@ export interface SystemSettingsDbRow {
     restaurant_mode_enabled?: boolean;
     restaurant_allow_oversell?: boolean;
     sales_targets_enabled?: boolean;
+    multi_price_enabled?: boolean;
+    multi_price_missing_policy?: string;
     sales_department_reporting_enabled?: boolean;
     sales_department_station_mapping_enabled?: boolean;
     sales_department_mandatory_attribution?: boolean;
@@ -287,6 +295,8 @@ export interface UpdateSystemSettingsDto {
     restaurantModeEnabled?: boolean;
     restaurantAllowOversell?: boolean;
     salesTargetsEnabled?: boolean;
+    multiPriceEnabled?: boolean;
+    multiPriceMissingPolicy?: 'FALLBACK_RETAIL' | 'STRICT';
     requisitionEngineEnabled?: boolean;
     internalIssueEngineEnabled?: boolean;
     historyProfile?: import('../inventory/historyProfileSsot.js').HistoryProfileId;
@@ -351,6 +361,9 @@ export function normalizeSystemSettings(dbRow: SystemSettingsDbRow): SystemSetti
         restaurantModeEnabled: dbRow.restaurant_mode_enabled ?? false,
         restaurantAllowOversell: dbRow.restaurant_allow_oversell ?? false,
         salesTargetsEnabled: dbRow.sales_targets_enabled ?? false,
+        multiPriceEnabled: dbRow.multi_price_enabled ?? false,
+        multiPriceMissingPolicy:
+            dbRow.multi_price_missing_policy === 'STRICT' ? 'STRICT' : 'FALLBACK_RETAIL',
         requisitionEngineEnabled: dbRow.requisition_engine_enabled ?? false,
         internalIssueEngineEnabled: dbRow.internal_issue_engine_enabled ?? false,
         historyProfile: normalizeHistoryProfileId(dbRow.history_profile),

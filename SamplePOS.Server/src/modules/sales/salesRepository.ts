@@ -13,6 +13,7 @@ import {
   giftSalesSql,
   salesDailySummaryRebuildSelectSql,
 } from '@shared/domain/saleGiftFocSsot.js';
+import { tableHasColumn } from '../../db/schemaColumnCache.js';
 
 const SALES_SORT_COLUMNS: Record<string, string> = {
   saleNumber: 's.sale_number',
@@ -168,6 +169,7 @@ export interface CreateRefundItemData {
 
 export interface CreateSaleData {
   customerId: string | null;
+  priceListId?: string | null;
   subtotal?: number; // Subtotal before discount/tax
   totalAmount: number;
   totalCost?: number;
@@ -286,11 +288,42 @@ export const salesRepository = {
       const maxAttempts = 3;
       let saleNumber = await this.generateSaleNumber(pool);
       let inserted: { rows: SaleRecord[] } | undefined;
+      const hasPriceListColumn = await tableHasColumn(pool, 'sales', 'price_list_id');
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         await pool.query('SAVEPOINT sp_sale_number_insert');
         try {
           inserted = await pool.query(
-            `INSERT INTO sales (
+            hasPriceListColumn
+              ? `INSERT INTO sales (
+        sale_number, customer_id, sale_date, subtotal, tax_amount, discount_amount, total_amount,
+        total_cost, profit, profit_margin,
+        payment_method, amount_paid, change_amount, cashier_id, quote_id,
+        idempotency_key, offline_id, cash_register_session_id,
+        tax_override_mode, tax_override_rate, tax_override_reason, tax_override_by,
+        gift_reason, gift_amount, order_channel, price_list_id
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
+                $19, $20, $21, $22, $23, $24, $25, $26)
+      RETURNING
+        id,
+        sale_number as "saleNumber",
+        customer_id as "customerId",
+        sale_date as "saleDate",
+        subtotal,
+        tax_amount as "taxAmount",
+        discount_amount as "discountAmount",
+        total_amount as "totalAmount",
+        total_cost as "totalCost",
+        profit,
+        profit_margin as "profitMargin",
+        payment_method as "paymentMethod",
+        amount_paid as "amountPaid",
+        change_amount as "changeAmount",
+        cashier_id as "cashierId",
+        quote_id as "quoteId",
+        cash_register_session_id as "cashRegisterSessionId",
+        order_channel as "orderChannel",
+        created_at as "createdAt"`
+              : `INSERT INTO sales (
         sale_number, customer_id, sale_date, subtotal, tax_amount, discount_amount, total_amount,
         total_cost, profit, profit_margin,
         payment_method, amount_paid, change_amount, cashier_id, quote_id,
@@ -345,6 +378,7 @@ export const salesRepository = {
               data.giftReason || null,
               new Decimal(data.giftAmount || 0).toFixed(2),
               data.orderChannel?.trim() || null,
+              ...(hasPriceListColumn ? [data.priceListId || null] : []),
             ],
           );
           await pool.query('RELEASE SAVEPOINT sp_sale_number_insert');

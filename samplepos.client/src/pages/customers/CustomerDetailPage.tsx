@@ -16,6 +16,7 @@ import { InvoiceSourceQuotationPanel } from '../../components/invoices/InvoiceSo
 import { DatePicker, DateTimePicker } from '../../components/ui/date-picker';
 import { getBusinessDate, formatTimestamp, formatTimestampDate } from '../../utils/businessDate';
 import { pricingApi } from '../../api/pricing';
+import { useMultiPriceEnabled } from '../../hooks/useMultiPriceEnabled';
 import { useCustomerGroupsList } from '../../hooks/useCustomerGroups';
 import {
   buildCustomerUpdatePayload,
@@ -25,6 +26,11 @@ import {
   customerIsActive,
   priceGroupLabel as resolvePriceGroupLabel,
 } from '../../utils/customerPriceGroupEdit';
+import {
+  customerDefaultPriceListListsReady,
+  customerDefaultPriceListSavePatch,
+  customerDefaultPriceListViewLabel,
+} from '../../utils/customerDefaultPriceListEdit';
 import { AdjustCustomerInvoiceModal } from '../../components/shared/AdjustCustomerInvoiceModal';
 import { useHasAnyPermission } from '../../hooks/useRbac';
 import { useCanAccess } from '../../components/auth/ProtectedRoute';
@@ -112,6 +118,7 @@ interface CustomerDetailData {
   address?: string;
   customerGroupId?: string | null;
   priceGroupId?: string | null;
+  defaultPriceListId?: string | null;
   pricingMode?: 'STANDARD' | 'AT_COST' | null;
   balance: number | string;
   creditLimit: number | string;
@@ -353,6 +360,17 @@ export default function CustomerDetailPage() {
     staleTime: 5 * 60 * 1000,
     enabled: tab === 'edit',
   });
+  const { data: multiPrice } = useMultiPriceEnabled();
+  const { data: sellingPriceLists = [], isFetched: priceListsFetched } = useQuery({
+    queryKey: ['pricing', 'price-lists', 'active'],
+    queryFn: () => pricingApi.listPriceLists(true),
+    enabled: multiPrice?.enabled === true,
+    staleTime: 30_000,
+  });
+  const priceListsReady = customerDefaultPriceListListsReady(
+    multiPrice?.enabled === true,
+    priceListsFetched,
+  );
   const { data: whtTypesRaw } = useWhtTypes();
   const customerWhtTypes = useMemo(() => {
     const items = (Array.isArray(whtTypesRaw) ? whtTypesRaw : []) as Array<{
@@ -379,6 +397,7 @@ export default function CustomerDetailPage() {
   );
 
   const [editPriceGroupId, setEditPriceGroupId] = useState('');
+  const [editDefaultPriceListId, setEditDefaultPriceListId] = useState('');
   const initialPriceGroupIdRef = useRef<string | null>(null);
   const [editWhtLiable, setEditWhtLiable] = useState(false);
   const [editDefaultWhtTypeId, setEditDefaultWhtTypeId] = useState('');
@@ -390,6 +409,7 @@ export default function CustomerDetailPage() {
       setEditPriceGroupId(editValue);
       initialPriceGroupIdRef.current = initialRef;
       const c = customer as CustomerDetailData;
+      setEditDefaultPriceListId(c.defaultPriceListId ?? '');
       setEditWhtLiable(c.whtLiable === true);
       setEditDefaultWhtTypeId(c.defaultWhtTypeId || '');
       setEditUnlimitedCredit(c.unlimitedCredit === true);
@@ -419,6 +439,11 @@ export default function CustomerDetailPage() {
         unlimitedCredit: editUnlimitedCredit,
         whtLiable: editWhtLiable,
         defaultWhtTypeId: editWhtLiable ? editDefaultWhtTypeId || null : null,
+        ...customerDefaultPriceListSavePatch({
+          multiPriceEnabled: multiPrice?.enabled === true,
+          listsReady: priceListsReady,
+          editDefaultPriceListId,
+        }),
       },
     );
     await updateCustomer.mutateAsync({ id, data: payload });
@@ -837,6 +862,18 @@ export default function CustomerDetailPage() {
                   <dt className="text-sm font-medium text-gray-500">Price group</dt>
                   <dd className="mt-1 text-sm text-gray-900 col-span-2">{priceGroupLabel}</dd>
                 </div>
+                {multiPrice?.enabled && (
+                  <div className="py-3 grid grid-cols-3 gap-4">
+                    <dt className="text-sm font-medium text-gray-500">Default price list</dt>
+                    <dd className="mt-1 text-sm text-gray-900 col-span-2">
+                      {customerDefaultPriceListViewLabel({
+                        defaultPriceListId: (customer as CustomerDetailData).defaultPriceListId,
+                        lists: sellingPriceLists,
+                        listsFetched: priceListsReady,
+                      })}
+                    </dd>
+                  </div>
+                )}
                 <div className="py-3 grid grid-cols-3 gap-4">
                   <dt className="text-sm font-medium text-gray-500">Last Purchase</dt>
                   <dd className="mt-1 text-sm text-gray-900 col-span-2">{sum?.lastPurchaseDate ? formatTimestamp(sum.lastPurchaseDate) : '-'}</dd>
@@ -1400,6 +1437,36 @@ export default function CustomerDetailPage() {
                   At Cost sells at inventory cost. Leave empty for normal retail pricing.
                 </p>
               </div>
+              {multiPrice?.enabled && (
+                <div>
+                  <label htmlFor="customerDefaultPriceList" className="block text-sm font-medium text-gray-700">Default price list</label>
+                  <select
+                    id="customerDefaultPriceList"
+                    value={priceListsReady ? editDefaultPriceListId : ''}
+                    onChange={(e) => setEditDefaultPriceListId(e.target.value)}
+                    disabled={!priceListsReady}
+                    className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 disabled:bg-gray-50"
+                  >
+                    {!priceListsReady ? (
+                      <option value="">Loading price lists…</option>
+                    ) : (
+                      <>
+                        <option value="">Retail</option>
+                        {editDefaultPriceListId &&
+                          !sellingPriceLists.some((list) => list.id === editDefaultPriceListId) && (
+                          <option value={editDefaultPriceListId}>Current list</option>
+                        )}
+                        {sellingPriceLists.filter((list) => !list.isRetail).map((list) => (
+                          <option key={list.id} value={list.id}>{list.name}</option>
+                        ))}
+                      </>
+                    )}
+                  </select>
+                  <p className="text-xs text-gray-400 mt-1">
+                    Used when this customer is selected on POS. Cashiers can still switch lists.
+                  </p>
+                </div>
+              )}
               <div className="rounded-lg border border-sky-200 bg-sky-50/60 p-4 space-y-3">
                 <div className="flex items-start gap-3">
                   <Checkbox

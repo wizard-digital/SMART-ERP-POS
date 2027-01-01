@@ -30,6 +30,7 @@ import { useMasterUoms } from '../../hooks/useMasterUoms';
 import { displayMasterUomName, pickDefaultMasterUom } from '../../utils/quotationUom';
 import { isPersistedCustomerId, resolvePosCustomerForSale } from '../../utils/resolvePosCustomerId';
 import { customerIsAtCost } from '../../utils/customerPriceGroupEdit';
+import { useDocumentEnginePricing } from '../../hooks/useDocumentEnginePricing';
 import {
   buildQuoteLineFromStockProduct,
   type StockLevelProductRow,
@@ -75,6 +76,17 @@ export default function NewQuotationPage() {
     new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toLocaleDateString('en-CA')
   );
   const [items, setItems] = useState<QuoteItem[]>([]);
+  const persistedCustomerId =
+    selectedCustomer && isPersistedCustomerId(selectedCustomer.id) ? selectedCustomer.id : undefined;
+  const {
+    blocked: documentPricingBlocked,
+    message: documentPricingMessage,
+  } = useDocumentEnginePricing({
+    lines: items,
+    setLines: setItems,
+    customerId: persistedCustomerId,
+    enabled: true,
+  });
 
   // Fulfillment mode
   const [fulfillmentMode, setFulfillmentMode] = useState<FulfillmentMode>('RETAIL');
@@ -375,6 +387,10 @@ export default function NewQuotationPage() {
       toast.error('Please add at least one item');
       return;
     }
+    if (documentPricingBlocked) {
+      toast.error(documentPricingMessage || 'Updating prices…');
+      return;
+    }
     const customMissingUom = items.find(
       (item) => !item.productId && item.itemType === 'custom' && !item.uomId
     );
@@ -454,10 +470,10 @@ export default function NewQuotationPage() {
             </button>
             <button
               type="submit"
-              disabled={createQuoteMutation.isPending}
+              disabled={createQuoteMutation.isPending || documentPricingBlocked}
               className="px-6 py-2 text-sm bg-green-600 text-white rounded-lg hover:bg-green-700 font-semibold disabled:opacity-50"
             >
-              {createQuoteMutation.isPending ? 'Creating...' : 'Add Quotation'}
+              {createQuoteMutation.isPending ? 'Creating...' : documentPricingBlocked ? (documentPricingMessage || 'Updating prices…') : 'Add Quotation'}
             </button>
           </div>
         </div>
@@ -888,10 +904,10 @@ export default function NewQuotationPage() {
               </div>
               <button
                 type="submit"
-                disabled={createQuoteMutation.isPending}
+                disabled={createQuoteMutation.isPending || documentPricingBlocked}
                 className="px-8 py-3 bg-green-600 text-white rounded-lg hover:bg-green-700 font-bold text-base shadow disabled:opacity-50"
               >
-                {createQuoteMutation.isPending ? 'Creating...' : 'Add Quotation'}
+                {createQuoteMutation.isPending ? 'Creating...' : documentPricingBlocked ? (documentPricingMessage || 'Updating prices…') : 'Add Quotation'}
               </button>
             </div>
           </div>

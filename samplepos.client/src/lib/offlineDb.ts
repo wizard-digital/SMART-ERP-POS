@@ -88,6 +88,7 @@ export interface OfflineCustomer {
   unlimitedCredit?: boolean;
   customerGroupId?: string;
   priceGroupId?: string;
+  defaultPriceListId?: string;
   pricingMode?: 'STANDARD' | 'AT_COST';
   customerNumber?: string;
   /** Customer deducts WHT from payments to us — preserved for offline→online create sync */

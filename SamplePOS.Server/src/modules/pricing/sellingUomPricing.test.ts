@@ -69,4 +69,34 @@ describe('selling unit pricing', () => {
     expect(priceSellingUnit(unit, base).price).toBe(55000);
     expect(getSellingUnit(ctx, 'p1', 'missing')).toBeNull();
   });
+
+  it('lets an explicit list UoM price win over calculated conversion', async () => {
+    const ctx = await loadSellingUomContext(db().pool, ['p1']);
+    const unit = getSellingUnit(ctx, 'p1', 'pkt')!;
+    const engine: ResolvedPrice = {
+      ...base,
+      finalPrice: 2400,
+      basePrice: 2400,
+      appliedRule: { ruleId: 'list', ruleName: 'Wholesale', ruleType: 'fixed', ruleValue: 2400, scope: 'price_list' },
+      priceSource: 'explicit',
+    };
+    const priced = priceSellingUnit(unit, engine, 'pkt', { uomPrice: 22000, basePrice: 2400 });
+    expect(priced.price).toBe(22000);
+    expect(priced.priceSource).toBe('explicit');
+  });
+
+  it('calculates a missing list UoM price from the list base and factor', async () => {
+    const ctx = await loadSellingUomContext(db().pool, ['p1']);
+    const unit = getSellingUnit(ctx, 'p1', 'pkt')!;
+    const engine: ResolvedPrice = {
+      ...base,
+      finalPrice: 2400,
+      basePrice: 2400,
+      appliedRule: { ruleId: 'list', ruleName: 'Wholesale', ruleType: 'fixed', ruleValue: 2400, scope: 'price_list' },
+      priceSource: 'explicit',
+    };
+    const priced = priceSellingUnit(unit, engine, 'pkt', { basePrice: 2400 });
+    expect(priced.price).toBe(24000);
+    expect(priced.priceSource).toBe('calculated');
+  });
 });

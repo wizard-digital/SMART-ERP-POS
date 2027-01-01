@@ -13,6 +13,8 @@ import {
   type EnterpriseListQuery,
 } from '../../utils/enterpriseListQuery.js';
 import { AR_OPEN_DOCUMENT_TYPE_IN_SQL } from '../customer-payments/arReconciliationEngine.js';
+import { tableHasColumn } from '../../db/schemaColumnCache.js';
+import { applyCustomerDefaultPriceListSelect } from './customerDefaultPriceListSql.js';
 
 export type CustomerListQuery = EnterpriseListQuery;
 
@@ -50,6 +52,7 @@ const CUSTOMER_SELECT = `
       c.id, c.customer_number as "customerNumber", c.name, c.email, c.phone, c.address,
       c.customer_group_id as "customerGroupId",
       c.price_group_id as "priceGroupId",
+      c.default_price_list_id as "defaultPriceListId",
       pg.pricing_mode as "pricingMode",
       ${CUSTOMER_OPEN_AR_SQL}::float8 as "balance",
       c.credit_limit as "creditLimit",
@@ -69,6 +72,17 @@ const CUSTOMER_SELECT = `
       c.updated_at as "updatedAt",
       c.version,
       COALESCE(dep.available_balance, 0) as "depositBalance"`;
+
+async function customerSelectSql(pool: pg.Pool | pg.PoolClient): Promise<string> {
+  const hasColumn = await tableHasColumn(pool, 'customers', 'default_price_list_id');
+  return applyCustomerDefaultPriceListSelect(CUSTOMER_SELECT, hasColumn);
+}
+
+async function customersHaveDefaultPriceListColumn(
+  pool: pg.Pool | pg.PoolClient,
+): Promise<boolean> {
+  return tableHasColumn(pool, 'customers', 'default_price_list_id');
+}
 
 const CUSTOMER_SORT_COLUMNS: Record<string, string> = {
   name: 'c.name',
@@ -119,8 +133,9 @@ export async function findAllCustomers(
   const limitParam = `$${nextParamIndex}`;
   const offsetParam = `$${nextParamIndex + 1}`;
 
+  const selectSql = await customerSelectSql(pool);
   const result = await pool.query(
-    `SELECT ${CUSTOMER_SELECT}
+    `SELECT ${selectSql}
     ${CUSTOMER_FROM_JOIN}
     WHERE ${whereClause}
     ORDER BY ${orderBy}
@@ -133,8 +148,9 @@ export async function findAllCustomers(
 
 export async function findCustomerById(id: string, dbPool?: pg.Pool | pg.PoolClient): Promise<Customer | null> {
   const pool = dbPool || globalPool;
+  const selectSql = await customerSelectSql(pool);
   const result = await pool.query(
-    `SELECT ${CUSTOMER_SELECT}
+    `SELECT ${selectSql}
      ${CUSTOMER_FROM_JOIN}
      WHERE c.id = $1`,
     [id]
@@ -145,8 +161,9 @@ export async function findCustomerById(id: string, dbPool?: pg.Pool | pg.PoolCli
 
 export async function findCustomerByEmail(email: string, dbPool?: pg.Pool | pg.PoolClient): Promise<Customer | null> {
   const pool = dbPool || globalPool;
+  const selectSql = await customerSelectSql(pool);
   const result = await pool.query(
-    `SELECT ${CUSTOMER_SELECT}
+    `SELECT ${selectSql}
      ${CUSTOMER_FROM_JOIN}
      WHERE c.email = $1`,
     [email]
@@ -185,8 +202,18 @@ export async function createCustomer(data: CreateCustomer, dbPool?: pg.Pool | pg
   const pool = dbPool || globalPool;
   const customerNumber = await generateCustomerNumber(pool);
   const tax = resolveTaxProfileWrite(data);
+  const hasDefaultPriceList = await customersHaveDefaultPriceListColumn(pool);
   const result = await pool.query(
-    `INSERT INTO customers (
+    hasDefaultPriceList
+      ? `INSERT INTO customers (
+      customer_number, name, email, phone, address, customer_group_id, price_group_id, default_price_list_id, credit_limit,
+      unlimited_credit,
+      wht_liable, default_wht_type_id,
+      vat_registered, tin, tax_profile, default_vat_rate, vat_registration_date, tax_effective_from,
+      tax_exempt, allow_tax_override
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+    RETURNING id`
+      : `INSERT INTO customers (
       customer_number, name, email, phone, address, customer_group_id, price_group_id, credit_limit,
       unlimited_credit,
       wht_liable, default_wht_type_id,
@@ -194,27 +221,50 @@ export async function createCustomer(data: CreateCustomer, dbPool?: pg.Pool | pg
       tax_exempt, allow_tax_override
     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
     RETURNING id`,
-    [
-      customerNumber,
-      data.name,
-      data.email || null,
-      data.phone || null,
-      data.address || null,
-      data.customerGroupId || null,
-      data.priceGroupId || null,
-      data.creditLimit || 0,
-      data.unlimitedCredit === true,
-      data.whtLiable === true,
-      data.whtLiable === true ? data.defaultWhtTypeId || null : null,
-      tax.vatRegistered,
-      data.tin || null,
-      tax.taxProfile,
-      data.defaultVatRate ?? null,
-      data.vatRegistrationDate || null,
-      data.taxEffectiveFrom || null,
-      tax.taxExempt,
-      data.allowTaxOverride === true,
-    ]
+    hasDefaultPriceList
+      ? [
+          customerNumber,
+          data.name,
+          data.email || null,
+          data.phone || null,
+          data.address || null,
+          data.customerGroupId || null,
+          data.priceGroupId || null,
+          data.defaultPriceListId || null,
+          data.creditLimit || 0,
+          data.unlimitedCredit === true,
+          data.whtLiable === true,
+          data.whtLiable === true ? data.defaultWhtTypeId || null : null,
+          tax.vatRegistered,
+          data.tin || null,
+          tax.taxProfile,
+          data.defaultVatRate ?? null,
+          data.vatRegistrationDate || null,
+          data.taxEffectiveFrom || null,
+          tax.taxExempt,
+          data.allowTaxOverride === true,
+        ]
+      : [
+          customerNumber,
+          data.name,
+          data.email || null,
+          data.phone || null,
+          data.address || null,
+          data.customerGroupId || null,
+          data.priceGroupId || null,
+          data.creditLimit || 0,
+          data.unlimitedCredit === true,
+          data.whtLiable === true,
+          data.whtLiable === true ? data.defaultWhtTypeId || null : null,
+          tax.vatRegistered,
+          data.tin || null,
+          tax.taxProfile,
+          data.defaultVatRate ?? null,
+          data.vatRegistrationDate || null,
+          data.taxEffectiveFrom || null,
+          tax.taxExempt,
+          data.allowTaxOverride === true,
+        ],
   );
 
   const created = await findCustomerById(result.rows[0].id, pool);
@@ -252,6 +302,10 @@ export async function updateCustomer(id: string, data: UpdateCustomer, dbPool?: 
   if (data.priceGroupId !== undefined) {
     fields.push(`price_group_id = $${paramIndex++}`);
     values.push(data.priceGroupId);
+  }
+  if (data.defaultPriceListId !== undefined && (await customersHaveDefaultPriceListColumn(pool))) {
+    fields.push(`default_price_list_id = $${paramIndex++}`);
+    values.push(data.defaultPriceListId);
   }
   if (data.creditLimit !== undefined) {
     fields.push(`credit_limit = $${paramIndex++}`);
@@ -396,8 +450,9 @@ export async function updateCustomerBalance(id: string, amount: number, dbPool?:
 
 export async function findCustomerByNumber(customerNumber: string, dbPool?: pg.Pool | pg.PoolClient): Promise<Customer | null> {
   const pool = dbPool || globalPool;
+  const selectSql = await customerSelectSql(pool);
   const result = await pool.query(
-    `SELECT ${CUSTOMER_SELECT}
+    `SELECT ${selectSql}
      ${CUSTOMER_FROM_JOIN}
      WHERE c.customer_number = $1`,
     [customerNumber]
@@ -408,8 +463,9 @@ export async function findCustomerByNumber(customerNumber: string, dbPool?: pg.P
 
 export async function searchCustomers(searchTerm: string, limit: number = 20, dbPool?: pg.Pool | pg.PoolClient): Promise<Customer[]> {
   const pool = dbPool || globalPool;
+  const selectSql = await customerSelectSql(pool);
   const result = await pool.query(
-    `SELECT ${CUSTOMER_SELECT}
+    `SELECT ${selectSql}
      ${CUSTOMER_FROM_JOIN}
      WHERE c.is_active = true
       AND (

@@ -102,7 +102,7 @@ describe('tenant schema SSOT — copy ledger cannot fake apply', () => {
   });
 
   it('CURRENT_SCHEMA_VERSION matches 621–670 MoMo/banking/targets/expense/ownership/FEFO/sale-totals/store-issue/gift/bad-debt/invoice-sync/restaurant-oversell/requisition-engine/internal-issue/history-profile/business-pack/plan-features/plan-registry/sales-departments P&L/audit entity SSOT', () => {
-    expect(CURRENT_SCHEMA_VERSION).toBe(675);
+    expect(CURRENT_SCHEMA_VERSION).toBe(677);
     const storeStockSql = fs.readFileSync(
       path.join(path.resolve(process.cwd(), '..', 'shared', 'sql'), '673_store_stock_import.sql'),
       'utf8',

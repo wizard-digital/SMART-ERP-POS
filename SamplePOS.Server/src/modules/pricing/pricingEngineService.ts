@@ -45,6 +45,12 @@ import type {
 } from '../../../../shared/zod/priceRules.js';
 import { getBusinessDate } from '../../utils/dateRange.js';
 import { getProductMinDaysBeforeExpirySale } from '../products/productExpirySaleDays.js';
+import * as priceListRepo from './sellingPriceListRepository.js';
+import {
+    resolveSalePriceList,
+    type PriceResolutionOptions,
+} from './sellingPriceListService.js';
+import { applyPriceListDefaultRule } from './priceListDefaultRule.js';
 
 // ============================================================================
 // Engine-private cache — stores full ResolvedPrice objects
@@ -57,16 +63,32 @@ const engineCache = new NodeCache({
     useClones: false,   // Immutable objects — skip clone overhead
 });
 
-function eCacheKey(productId: string, groupId: string | null, qty: number): string {
-    return `pe:${productId}:${groupId ?? 'default'}:${qty}`;
+function eCacheKey(
+    productId: string,
+    groupId: string | null,
+    qty: number,
+    priceListId?: string | null,
+): string {
+    return `pe:${productId}:${groupId ?? 'default'}:${qty}:${priceListId ?? 'retail'}`;
 }
 
-function eCacheGet(productId: string, groupId: string | null, qty: number): ResolvedPrice | null {
-    return engineCache.get<ResolvedPrice>(eCacheKey(productId, groupId, qty)) ?? null;
+function eCacheGet(
+    productId: string,
+    groupId: string | null,
+    qty: number,
+    priceListId?: string | null,
+): ResolvedPrice | null {
+    return engineCache.get<ResolvedPrice>(eCacheKey(productId, groupId, qty, priceListId)) ?? null;
 }
 
-function eCacheSet(productId: string, groupId: string | null, qty: number, result: ResolvedPrice): void {
-    engineCache.set(eCacheKey(productId, groupId, qty), result);
+function eCacheSet(
+    productId: string,
+    groupId: string | null,
+    qty: number,
+    result: ResolvedPrice,
+    priceListId?: string | null,
+): void {
+    engineCache.set(eCacheKey(productId, groupId, qty, priceListId), result);
 }
 
 function eCacheInvalidateGroup(groupId: string): void {
@@ -76,6 +98,10 @@ function eCacheInvalidateGroup(groupId: string): void {
             engineCache.del(key);
         }
     }
+}
+
+export function invalidatePricingEngineCache(): void {
+    engineCache.flushAll();
 }
 
 // ============================================================================
@@ -105,9 +131,15 @@ export interface ResolvedPrice {
         ruleName: string | null;
         ruleType: string | null;
         ruleValue: number | null;
-        scope: 'tier' | 'product' | 'category' | 'global' | 'group_discount' | 'formula' | 'base' | 'at_cost';
+        scope: 'tier' | 'product' | 'category' | 'global' | 'group_discount' | 'formula' | 'base' | 'at_cost' | 'price_list';
     };
+    priceListId?: string | null;
+    priceSource?: 'retail' | 'explicit' | 'calculated' | 'list_rule' | 'fallback' | 'at_cost';
+    priceWarning?: string | null;
+    listRoundingPolicy?: 'HALF_UP' | 'UP' | 'DOWN' | 'HALF_EVEN' | null;
 }
+
+export type { PriceResolutionOptions };
 
 /** Live FEFO carrying — not cached with selling price (write-down must be visible immediately). */
 async function attachAllocatedIssueCost(
@@ -144,6 +176,102 @@ async function attachAllocatedIssueCost(
     }
 }
 
+function stampRetailPrice(result: ResolvedPrice, priceListId?: string | null): ResolvedPrice {
+    return {
+        ...result,
+        priceListId: priceListId ?? result.priceListId ?? null,
+        priceSource: result.appliedRule.scope === 'at_cost' ? 'at_cost' : (result.priceSource ?? 'retail'),
+    };
+}
+
+async function resolveAlternativeListBasePrice(
+    pool: Pool | PoolClient,
+    productId: string,
+    saleList: Awaited<ReturnType<typeof resolveSalePriceList>>,
+    listPrices: priceListRepo.ResolvedListItemPrices | undefined,
+): Promise<ResolvedPrice> {
+    const listId = saleList.list?.id ?? null;
+    const listName = saleList.list?.name ?? 'price list';
+    if (listPrices?.basePrice != null && listPrices.basePrice >= 0) {
+        const price = Money.toNumber(Money.round(Money.parseDb(String(listPrices.basePrice))));
+        return {
+            finalPrice: price,
+            basePrice: price,
+            discount: 0,
+            appliedRule: {
+                ruleId: listId,
+                ruleName: listName,
+                ruleType: 'fixed',
+                ruleValue: price,
+                scope: 'price_list',
+            },
+            priceListId: listId,
+            priceSource: 'explicit',
+            priceWarning: null,
+        };
+    }
+
+    const product = await repo.getProductBasePrice(pool, productId);
+    if (!product) throw new NotFoundError(`Product ${productId}`);
+    const catalogRetail = Money.toNumber(Money.round(Money.parseDb(product.sellingPrice)));
+    const excluded = listId
+        ? await priceListRepo.isProductExcludedFromPriceList(pool, listId, productId)
+        : false;
+    const ruledPrice = !excluded && saleList.list
+        ? applyPriceListDefaultRule({
+            retailPrice: catalogRetail,
+            method: saleList.list.defaultMethod,
+            adjustmentValue: saleList.list.adjustmentValue,
+            roundingPolicy: saleList.list.roundingPolicy,
+        })
+        : null;
+
+    if (ruledPrice != null) {
+        const discount = Money.toNumber(Money.max(0, Money.round(Money.subtract(catalogRetail, ruledPrice))));
+        return {
+            finalPrice: ruledPrice,
+            basePrice: catalogRetail,
+            discount,
+            appliedRule: {
+                ruleId: listId,
+                ruleName: listName,
+                ruleType: 'discount',
+                ruleValue: saleList.list?.adjustmentValue ?? null,
+                scope: 'price_list',
+            },
+            priceListId: listId,
+            priceSource: 'list_rule',
+            priceWarning: null,
+            listRoundingPolicy: saleList.list?.roundingPolicy ?? 'HALF_UP',
+        };
+    }
+
+    const hasUomPrices = Boolean(listPrices && listPrices.uomPrices.size > 0);
+    if (saleList.missingPolicy === 'STRICT' && !hasUomPrices) {
+        throw new ValidationError(
+            `No ${listName} price is maintained for this product. Strict missing-price policy is on.`,
+        );
+    }
+
+    return {
+        finalPrice: catalogRetail,
+        basePrice: catalogRetail,
+        discount: 0,
+        appliedRule: {
+            ruleId: null,
+            ruleName: null,
+            ruleType: null,
+            ruleValue: null,
+            scope: 'base',
+        },
+        priceListId: listId,
+        priceSource: hasUomPrices ? 'calculated' : 'fallback',
+        priceWarning: hasUomPrices
+            ? null
+            : `${listName} price is missing; Retail price was used.`,
+    };
+}
+
 // ============================================================================
 // CORE: getFinalPrice — single product price resolution
 // ============================================================================
@@ -155,6 +283,7 @@ async function resolveSellingPrice(
     quantity: number = 1,
     dbPool?: Pool | PoolClient,
     baseQuantity?: number,
+    options?: PriceResolutionOptions,
 ): Promise<ResolvedPrice> {
     const pool = dbPool || globalPool;
 
@@ -202,25 +331,58 @@ async function resolveSellingPrice(
                     ruleValue: null,
                     scope: 'at_cost',
                 },
+                priceSource: 'at_cost',
             };
         }
     }
 
+    const saleList = await resolveSalePriceList(pool, customerId, options?.priceListId);
+    const cacheListId = saleList.enabled && saleList.list && !saleList.list.isRetail
+        ? saleList.list.id
+        : null;
+
     // C1: Engine-private cache stores full ResolvedPrice (not just a number)
-    const cached = eCacheGet(productId, groupId, quantity);
+    const cached = eCacheGet(productId, groupId, quantity, cacheListId);
     if (cached) return cached;
 
-    // Get product base price
+    if (cacheListId) {
+        const listPrices = (await priceListRepo.getListItemPricesForProducts(
+            pool,
+            cacheListId,
+            [productId],
+        )).get(productId);
+        const resolved = await resolveAlternativeListBasePrice(
+            pool,
+            productId,
+            saleList,
+            listPrices,
+        );
+        eCacheSet(productId, groupId, quantity, resolved, cacheListId);
+        return resolved;
+    }
+
+    const retail = await resolveRetailSellingPrice(pool, productId, groupId, quantity);
+    const stamped = saleList.enabled
+        ? stampRetailPrice(retail, saleList.list?.id ?? saleList.retailListId)
+        : retail;
+    eCacheSet(productId, groupId, quantity, stamped, cacheListId);
+    return stamped;
+}
+
+async function resolveRetailSellingPrice(
+    pool: Pool | PoolClient,
+    productId: string,
+    groupId: string | null,
+    quantity: number,
+): Promise<ResolvedPrice> {
     const product = await repo.getProductBasePrice(pool, productId);
     if (!product) {
         throw new NotFoundError(`Product ${productId}`);
     }
 
     const basePrice = Money.parseDb(product.sellingPrice);
-    const _costPrice = Money.parseDb(product.costPrice);
     const today = getBusinessDate(); // YYYY-MM-DD
 
-    // --- 1. Pricing Tier (direct query — bypasses old calculatePrice) ---
     const tier = await repo.findApplicableTier(pool, productId, groupId, quantity, today);
     if (tier) {
         const tierPrice = Money.parseDb(tier.calculated_price);
@@ -228,7 +390,7 @@ async function resolveSellingPrice(
             ? basePrice.minus(tierPrice)
             : Money.zero();
 
-        const result: ResolvedPrice = {
+        return {
             finalPrice: Money.toNumber(Money.round(tierPrice)),
             basePrice: Money.toNumber(Money.round(basePrice)),
             discount: Money.toNumber(Money.round(discount)),
@@ -240,11 +402,8 @@ async function resolveSellingPrice(
                 scope: 'tier',
             },
         };
-        eCacheSet(productId, groupId, quantity, result);
-        return result;
     }
 
-    // --- 2. Price Rule (product → category → global) ---
     if (groupId) {
         const rule = await repo.findApplicableRule(pool, productId, groupId, quantity, today);
 
@@ -259,7 +418,7 @@ async function resolveSellingPrice(
                 ? basePrice.minus(resolvedPrice)
                 : Money.zero();
 
-            const result: ResolvedPrice = {
+            return {
                 finalPrice: Money.toNumber(Money.round(resolvedPrice)),
                 basePrice: Money.toNumber(Money.round(basePrice)),
                 discount: Money.toNumber(Money.round(discount)),
@@ -271,12 +430,9 @@ async function resolveSellingPrice(
                     scope: rule.scope,
                 },
             };
-            eCacheSet(productId, groupId, quantity, result);
-            return result;
         }
     }
 
-    // --- 3. Customer Group Discount (flat percentage) ---
     if (groupId) {
         const discountPctStr = await repo.getGroupDiscountPercentage(pool, groupId);
         if (discountPctStr) {
@@ -285,7 +441,7 @@ async function resolveSellingPrice(
                 const discountAmt = Money.multiply(basePrice, discountPct);
                 const finalPrice = Money.subtract(basePrice, discountAmt);
 
-                const result: ResolvedPrice = {
+                return {
                     finalPrice: Money.toNumber(Money.round(finalPrice)),
                     basePrice: Money.toNumber(Money.round(basePrice)),
                     discount: Money.toNumber(Money.round(discountAmt)),
@@ -297,20 +453,17 @@ async function resolveSellingPrice(
                         scope: 'group_discount',
                     },
                 };
-                eCacheSet(productId, groupId, quantity, result);
-                return result;
             }
         }
     }
 
-    // --- 4. Product Pricing Formula (VM2 sandbox) ---
     const formula = await repo.getProductFormula(pool, productId);
     if (formula) {
         try {
             const formulaPrice = await pricingService.evaluateFormula(formula, productId, quantity, pool);
             const price = Money.parse(formulaPrice);
 
-            const result: ResolvedPrice = {
+            return {
                 finalPrice: Money.toNumber(Money.round(price)),
                 basePrice: Money.toNumber(Money.round(basePrice)),
                 discount: Money.toNumber(Money.zero()),
@@ -322,8 +475,6 @@ async function resolveSellingPrice(
                     scope: 'formula',
                 },
             };
-            eCacheSet(productId, groupId, quantity, result);
-            return result;
         } catch (error) {
             logger.warn('Formula evaluation failed, falling back to base price', {
                 productId,
@@ -333,8 +484,7 @@ async function resolveSellingPrice(
         }
     }
 
-    // --- 5. Base Selling Price Fallback ---
-    const fallback: ResolvedPrice = {
+    return {
         finalPrice: Money.toNumber(Money.round(basePrice)),
         basePrice: Money.toNumber(Money.round(basePrice)),
         discount: Money.toNumber(Money.zero()),
@@ -346,8 +496,6 @@ async function resolveSellingPrice(
             scope: 'base',
         },
     };
-    eCacheSet(productId, groupId, quantity, fallback);
-    return fallback;
 }
 
 export async function getFinalPrice(
@@ -357,6 +505,7 @@ export async function getFinalPrice(
     quantity: number = 1,
     dbPool?: Pool | PoolClient,
     baseQuantity?: number,
+    options?: PriceResolutionOptions,
 ): Promise<ResolvedPrice> {
     const pool = dbPool || globalPool;
     const price = await resolveSellingPrice(
@@ -366,6 +515,7 @@ export async function getFinalPrice(
         quantity,
         dbPool,
         baseQuantity,
+        options,
     );
     return attachAllocatedIssueCost(pool, productId, baseQuantity ?? quantity, price);
 }
@@ -379,6 +529,7 @@ async function resolveSellingPricesBulk(
     customerId: string | undefined,
     customerGroupId: string | undefined,
     dbPool?: Pool | PoolClient,
+    options?: PriceResolutionOptions,
 ): Promise<ResolvedPrice[]> {
     const pool = dbPool || globalPool;
     const results: ResolvedPrice[] = [];
@@ -430,9 +581,27 @@ async function resolveSellingPricesBulk(
                         ruleValue: null,
                         scope: 'at_cost' as const,
                     },
+                    priceSource: 'at_cost' as const,
                 };
             }));
         }
+    }
+
+    const saleList = await resolveSalePriceList(pool, customerId, options?.priceListId);
+    if (saleList.enabled && saleList.list && !saleList.list.isRetail) {
+        const resolved: ResolvedPrice[] = [];
+        for (const item of items) {
+            resolved.push(await resolveSellingPrice(
+                item.productId,
+                customerId,
+                customerGroupId,
+                item.quantity,
+                pool,
+                item.baseQuantity,
+                { priceListId: saleList.list.id },
+            ));
+        }
+        return resolved;
     }
 
     const productIds = items.map(i => i.productId);
@@ -609,6 +778,10 @@ async function resolveSellingPricesBulk(
         results.push(fallback);
     }
 
+    if (saleList.enabled) {
+        return results.map((row) => stampRetailPrice(row, saleList.list?.id ?? saleList.retailListId));
+    }
+
     return results;
 }
 
@@ -617,9 +790,10 @@ export async function getFinalPricesBulk(
     customerId: string | undefined,
     customerGroupId: string | undefined,
     dbPool?: Pool | PoolClient,
+    options?: PriceResolutionOptions,
 ): Promise<ResolvedPrice[]> {
     const pool = dbPool || globalPool;
-    const selling = await resolveSellingPricesBulk(items, customerId, customerGroupId, dbPool);
+    const selling = await resolveSellingPricesBulk(items, customerId, customerGroupId, dbPool, options);
     return Promise.all(
         items.map((item, i) =>
             attachAllocatedIssueCost(

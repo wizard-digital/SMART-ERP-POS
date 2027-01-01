@@ -36,6 +36,8 @@ import {
   type StockLevelProductRow,
   type StockProductUom,
 } from '../../utils/quotationStockProduct';
+import { useDocumentEnginePricing } from '../../hooks/useDocumentEnginePricing';
+import { documentEnginePricingKey } from '../../utils/documentEnginePricing';
 
 interface QuoteItem {
   id: string;
@@ -220,6 +222,31 @@ export default function EditQuotationPage() {
       return changed ? next : prev;
     });
   }, [allStockData, items.length]);
+
+  const [editPricingBaseline, setEditPricingBaseline] = useState<string | null>(null);
+  useEffect(() => {
+    if (!quotation || editPricingBaseline != null) return;
+    if (quotation.customerId && !selectedCustomer) return;
+    if ((quote?.items?.length ?? 0) > 0 && items.length === 0) return;
+    if (allStockData == null) return;
+    const waitingForUoms = items.some((item) => {
+      if (!item.productId || item.availableUoms?.length) return false;
+      return allStockData.some((stock) => stock.product_id === item.productId);
+    });
+    if (waitingForUoms) return;
+    setEditPricingBaseline(documentEnginePricingKey(items, selectedCustomer?.id));
+  }, [quotation, quote?.items?.length, items, selectedCustomer, editPricingBaseline, allStockData]);
+
+  const {
+    blocked: documentPricingBlocked,
+    message: documentPricingMessage,
+  } = useDocumentEnginePricing({
+    lines: items,
+    setLines: setItems,
+    customerId: selectedCustomer?.id,
+    enabled: editPricingBaseline != null,
+    baselineKey: editPricingBaseline,
+  });
 
   // Instant client-side filtering — no API call per keystroke
   const products = useMemo(() => {
@@ -492,6 +519,10 @@ export default function EditQuotationPage() {
       toast.error('Please add at least one item');
       return;
     }
+    if (documentPricingBlocked) {
+      toast.error(documentPricingMessage || 'Updating prices…');
+      return;
+    }
 
     if (items.some((item) => !item.description.trim())) {
       toast.error('All items must have a description');
@@ -602,10 +633,10 @@ export default function EditQuotationPage() {
             <button
               type="button"
               onClick={handleSubmit}
-              disabled={updateMutation.isPending}
+              disabled={updateMutation.isPending || documentPricingBlocked}
               className="px-6 py-2 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-semibold disabled:opacity-50"
             >
-              {updateMutation.isPending ? 'Updating...' : 'Update Quotation'}
+              {updateMutation.isPending ? 'Updating...' : documentPricingBlocked ? (documentPricingMessage || 'Updating prices…') : 'Update Quotation'}
             </button>
           </div>
         </div>
@@ -1019,10 +1050,10 @@ export default function EditQuotationPage() {
               <button
                 type="button"
                 onClick={handleSubmit}
-                disabled={updateMutation.isPending}
+                disabled={updateMutation.isPending || documentPricingBlocked}
                 className="px-8 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-bold text-base shadow disabled:opacity-50"
               >
-                {updateMutation.isPending ? 'Updating...' : 'Update Quotation'}
+                {updateMutation.isPending ? 'Updating...' : documentPricingBlocked ? (documentPricingMessage || 'Updating prices…') : 'Update Quotation'}
               </button>
             </div>
           </div>

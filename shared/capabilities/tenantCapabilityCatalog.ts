@@ -32,6 +32,7 @@ export type TenantCapabilitySettingsKey =
   | 'restaurantAllowOversell'
   | 'kitchenProductionEnabled'
   | 'salesTargetsEnabled'
+  | 'multiPriceEnabled'
   | 'treasuryDocumentEnabled'
   | 'badDebtWriteoffEnabled'
   | 'lossQuarantineDocumentEnabled';
@@ -186,6 +187,20 @@ export const TENANT_CAPABILITY_CATALOG: readonly TenantCapabilityDef[] = [
     requires: [],
     disablesWhenOff: [],
     toggleDataAttr: 'data-sales-targets-enabled-toggle',
+    settingsPanel: 'optional_modules',
+  },
+  {
+    id: 'multi_price',
+    kind: 'engine',
+    group: 'sales',
+    label: 'Multi-price lists',
+    description:
+      'Independent Wholesale, Distributor, and extra selling prices. Retail stays the catalog selling price. Leave off to keep current customer-group discounts.',
+    lifecycle: 'live',
+    settingsKey: 'multiPriceEnabled',
+    requires: [],
+    disablesWhenOff: [],
+    toggleDataAttr: 'data-multi-price-enabled-toggle',
     settingsPanel: 'optional_modules',
   },
   {

@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback, useMemo, type ReactNode } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { useNavigate, Link, useLocation } from 'react-router-dom';
 import Decimal from 'decimal.js';
 import { ResponsiveTableWrapper } from '../../components/ui/ResponsiveTableWrapper';
@@ -65,6 +66,15 @@ import {
 } from '../../utils/posCartLine';
 import { buildPosOrderLinePayload } from '../../utils/posOrderLinePayload';
 import {
+  catalogBaseSellingPriceForUomChange,
+  isAlternativePriceListSelected,
+  nextPosSelectedPriceListId,
+  posCartPricingBlocksCheckout,
+  posCartPricingRequestKey,
+  resolvePosUomChangeUnitPrice,
+} from '../../utils/posMultiPriceCart';
+import { requireBulkPriceResults } from '../../utils/documentEnginePricing';
+import {
   atCostCartGroupNeedsUpdate,
   applyAllocatedCarryingToCartLine,
   buildAtCostBlendedCartLine,
@@ -101,6 +111,7 @@ import {
 import apiClient from '../../utils/api';
 import { toast } from 'react-hot-toast';
 import { pricingApi } from '../../api/pricing';
+import { useMultiPriceEnabled } from '../../hooks/useMultiPriceEnabled';
 import DiscountDialog from '../../components/pos/DiscountDialog';
 import TaxOverrideDialog from '../../components/pos/TaxOverrideDialog';
 import ManagerApprovalDialog from '../../components/pos/ManagerApprovalDialog';
@@ -490,6 +501,23 @@ export default function POSPage() {
   const [showNavDrawer, setShowNavDrawer] = useState(false);
   const [items, setItems] = useState<LineItem[]>([]);
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
+  const { data: multiPrice } = useMultiPriceEnabled();
+  const multiPriceEnabled = multiPrice?.enabled === true;
+  const [selectedPriceListId, setSelectedPriceListId] = useState<string>('');
+  const [priceListWarning, setPriceListWarning] = useState<string | null>(null);
+  const [pricedPricingKey, setPricedPricingKey] = useState('');
+  const [cartPricingFailedKey, setCartPricingFailedKey] = useState<string | null>(null);
+  const lastPriceListCustomerKeyRef = useRef('');
+  const {
+    data: sellingPriceLists = [],
+    isLoading: sellingPriceListsLoading,
+    isError: sellingPriceListsError,
+  } = useQuery({
+    queryKey: ['pricing', 'price-lists', 'active'],
+    queryFn: () => pricingApi.listPriceLists(true),
+    enabled: multiPriceEnabled,
+    staleTime: 30_000,
+  });
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<
     'CASH' | 'CARD' | 'MOBILE_MONEY' | 'AIRTEL_MONEY' | 'CREDIT' | 'DEPOSIT' | 'GIFT'
@@ -1019,11 +1047,62 @@ export default function POSPage() {
     return [...groups.entries()].map(([k, q]) => `${k}:${q}`).join(',');
   }, [items]);
 
+  const pricingRequestKey = posCartPricingRequestKey({
+    customerId: selectedCustomer?.id,
+    itemsPricingKey,
+    selectedPriceListId,
+    multiPriceEnabled,
+  });
+  const hasEngineLines = items.some((item) => !item.id.startsWith('custom_'));
+  const alternativeListSelected = isAlternativePriceListSelected(
+    multiPriceEnabled,
+    selectedPriceListId,
+    sellingPriceLists,
+  );
+  const cartPricingGate = posCartPricingBlocksCheckout({
+    hasEngineLines,
+    requestKey: pricingRequestKey,
+    pricedKey: pricedPricingKey,
+    failedKey: cartPricingFailedKey,
+    alternativeListSelected,
+    waitingForPriceLists: multiPriceEnabled && sellingPriceListsLoading,
+  });
+
+  useEffect(() => {
+    const next = nextPosSelectedPriceListId({
+      multiPriceEnabled,
+      customerId: selectedCustomer?.id,
+      customerDefaultPriceListId: selectedCustomer?.defaultPriceListId,
+      lists: sellingPriceLists,
+      currentId: selectedPriceListId,
+      lastCustomerKey: lastPriceListCustomerKeyRef.current,
+    });
+    lastPriceListCustomerKeyRef.current = next.customerKey;
+    if (!multiPriceEnabled) {
+      setPriceListWarning(null);
+    }
+    if (next.nextId !== selectedPriceListId) {
+      setSelectedPriceListId(next.nextId);
+    }
+  }, [
+    multiPriceEnabled,
+    selectedCustomer?.id,
+    selectedCustomer?.defaultPriceListId,
+    sellingPriceLists,
+    selectedPriceListId,
+  ]);
+
   // ========== PRICING ENGINE: Reprice cart when customer or lines change ==========
   // Walk-in included: allocatedCostPerBase is the FEFO carrying floor after lot write-down.
   // Manual unit prices are kept; cost floor still syncs.
   useEffect(() => {
-    if (items.length === 0) return;
+    if (!hasEngineLines) {
+      setPricedPricingKey(pricingRequestKey);
+      setCartPricingFailedKey(null);
+      setPriceListWarning(null);
+      return;
+    }
+    if (multiPriceEnabled && sellingPriceListsLoading) return;
 
     let cancelled = false;
     const repriceCart = async () => {
@@ -1072,11 +1151,19 @@ export default function POSPage() {
           uomId: getPosPricingUomId(g.selectedUomId),
         }));
 
-        const resolved = await pricingApi.calculateBulkPrices(
-          bulkInput,
-          isPersistedCustomerId(selectedCustomer?.id) ? selectedCustomer?.id : undefined,
+        const resolved = requireBulkPriceResults(
+          groups.size,
+          await pricingApi.calculateBulkPrices(
+            bulkInput,
+            isPersistedCustomerId(selectedCustomer?.id) ? selectedCustomer?.id : undefined,
+            undefined,
+            multiPriceEnabled && selectedPriceListId ? selectedPriceListId : undefined,
+          ),
         );
         if (cancelled) return;
+        const warnings = [...new Set(resolved.map((row) => row.priceWarning).filter(Boolean))] as string[];
+        setPriceListWarning(warnings[0] ?? null);
+        setCartPricingFailedKey(null);
 
         setItems((prev) => {
           if (cancelled) return prev;
@@ -1208,9 +1295,18 @@ export default function POSPage() {
           );
           return [...customOnly, ...repriced, ...addedLines];
         });
+        if (!cancelled) setPricedPricingKey(pricingRequestKey);
       } catch (err) {
         if (!cancelled) {
           console.warn('Pricing engine bulk resolution failed, keeping current prices', err);
+          const message = err instanceof Error ? err.message : '';
+          if (message.toLowerCase().includes('strict') || message.toLowerCase().includes('price list')) {
+            toast.error(message);
+          }
+          setCartPricingFailedKey(pricingRequestKey);
+          if (!alternativeListSelected) {
+            setPricedPricingKey(pricingRequestKey);
+          }
         }
       }
     };
@@ -1220,7 +1316,7 @@ export default function POSPage() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedCustomer?.id, itemsPricingKey]);
+  }, [selectedCustomer?.id, itemsPricingKey, selectedPriceListId, multiPriceEnabled, pricingRequestKey, hasEngineLines, sellingPriceLists.length, sellingPriceListsLoading, alternativeListSelected]);
 
   // ========== PRICING ENGINE: Revert prices when customer is cleared ==========
   // When the customer is deselected, revert any engine-adjusted prices back to base.
@@ -1394,6 +1490,10 @@ export default function POSPage() {
       if (e.shiftKey && e.key === 'Enter' && !e.ctrlKey && !e.altKey && !e.metaKey) {
         e.preventDefault();
         if (items.length > 0) {
+          if (cartPricingGate.blocked) {
+            toast.error(cartPricingGate.message || 'Updating prices…');
+            return;
+          }
           if (isOrderMode) {
             handleCreateOrder();
           } else if (!showPaymentModal && mayCreateSale) {
@@ -1434,6 +1534,10 @@ export default function POSPage() {
       // Ctrl+Enter: Finalize sale (when payment modal open)
       if (e.ctrlKey && e.key === 'Enter') {
         e.preventDefault();
+        if (cartPricingGate.blocked) {
+          toast.error(cartPricingGate.message || 'Updating prices…');
+          return;
+        }
         if (items.length > 0 && showPaymentModal) handleFinalizeSale();
         return;
       }
@@ -1514,7 +1618,7 @@ export default function POSPage() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [items, showPaymentModal, showUomModal, focusedCartIndex, uomModalItemIndex, isOrderMode, mayCreateSale, mayHoldCart, mayCreateOrder, mayCreateQuote, mayReadQuotes]);
+  }, [items, showPaymentModal, showUomModal, focusedCartIndex, uomModalItemIndex, isOrderMode, mayCreateSale, mayHoldCart, mayCreateOrder, mayCreateQuote, mayReadQuotes, cartPricingGate.blocked, cartPricingGate.message]);
 
   // Clear all data (cart + localStorage offline data)
   const handleClearAllData = () => {
@@ -1782,18 +1886,20 @@ export default function POSPage() {
 
       // Update item with new UoM pricing; derive values when the unit has no override.
       const newFactor = Number(newUom.conversionFactor) || 1;
-      const defaultUom = item.availableUoms.find((u) => u.isDefault);
-      const referenceUom = item.availableUoms.find((u) => normalizeUomOverride(u.computedPrice) !== null);
-      let baseSellingPrice = 0;
-      if (referenceUom) {
-        baseSellingPrice = Number(referenceUom.computedPrice) / (Number(referenceUom.conversionFactor) || 1);
-      } else if (defaultUom && normalizeUomOverride(defaultUom.price) !== null) {
-        baseSellingPrice = Number(defaultUom.price) / (Number(defaultUom.conversionFactor) || 1);
-      } else {
-        const currentUom = item.availableUoms.find((u) => u.uomId === item.selectedUomId);
-        baseSellingPrice = Number(item.unitPrice || 0) / (Number(currentUom?.conversionFactor) || 1);
-      }
-      const newUnitPrice = resolveUomValue(baseSellingPrice, newFactor, newUom.price);
+      const currentUom = item.availableUoms.find((u) => u.uomId === item.selectedUomId);
+      const baseSellingPrice = catalogBaseSellingPriceForUomChange({
+        availableUoms: item.availableUoms,
+        selectedUomId: item.selectedUomId,
+        currentUnitPrice: item.unitPrice,
+      });
+      const newUnitPrice = resolvePosUomChangeUnitPrice({
+        currentUnitPrice: item.unitPrice,
+        currentFactor: Number(currentUom?.conversionFactor) || 1,
+        newFactor,
+        newUomCatalogPrice: newUom.price,
+        catalogBaseSellingPrice: baseSellingPrice,
+        useAlternativeList: alternativeListSelected,
+      });
       const newCostPrice = canViewCost ? resolveUomValue(item.baseCost, newFactor, newUom.cost) : 0;
 
       const recalc = recalcPosCartLineFields({
@@ -2241,6 +2347,10 @@ export default function POSPage() {
     if (items.length > 0 ? !mayCreateQuote : !mayReadQuotes) return;
     // If cart has items, save as quote
     if (items.length > 0) {
+      if (cartPricingGate.blocked) {
+        toast.error(cartPricingGate.message || 'Updating prices…');
+        return;
+      }
       // Pre-fill customer info if selected
       if (selectedCustomer) {
         setQuoteCustomerName(selectedCustomer.name);
@@ -2259,6 +2369,10 @@ export default function POSPage() {
   const handleSaveAsQuote = async () => {
     if (items.length === 0) {
       toast.error('Cart is empty');
+      return;
+    }
+    if (cartPricingGate.blocked) {
+      toast.error(cartPricingGate.message || 'Updating prices…');
       return;
     }
 
@@ -3012,6 +3126,10 @@ export default function POSPage() {
       toast.error('Cart is empty. Add items before saving an order.');
       return;
     }
+    if (cartPricingGate.blocked) {
+      toast.error(cartPricingGate.message || 'Updating prices…');
+      return;
+    }
     if (grandTotal < 0) {
       toast.error('Total amount cannot be negative. Adjust your discounts.');
       return;
@@ -3227,6 +3345,11 @@ export default function POSPage() {
       return;
     }
     console.log('🔵 handleFinalizeSale called');
+
+    if (cartPricingGate.blocked) {
+      toast.error(cartPricingGate.message || 'Updating prices…');
+      return;
+    }
 
     // CRITICAL: Block sales if no cash register session, or if session could not be verified.
     // Only enforce when session policy is enabled (not DISABLED).
@@ -3547,6 +3670,7 @@ export default function POSPage() {
 
     const saleData = {
       customerId: resolvedCustomerId,
+      priceListId: multiPriceEnabled && selectedPriceListId ? selectedPriceListId : undefined,
       quoteId: loadedQuoteId || undefined, // Pass quote ID for auto-conversion
       cashRegisterSessionId: currentSession?.id, // Link to cash register for drawer tracking
       idempotencyKey: saleIdempotencyKey,
@@ -4579,6 +4703,37 @@ export default function POSPage() {
             saleTotal={grandTotal}
             retailAdaptive
           />
+          {(!multiPriceEnabled || sellingPriceLists.length === 0) && cartPricingGate.message && (
+            <p className="mb-2 text-xs text-slate-600">{cartPricingGate.message}</p>
+          )}
+          {multiPriceEnabled && sellingPriceListsError && (
+            <p className="mb-2 text-xs text-amber-700">Price lists could not be loaded. Customer default list still applies on the server.</p>
+          )}
+          {multiPriceEnabled && sellingPriceLists.length > 0 && (
+            <div className="mb-3">
+              <label htmlFor="posPriceList" className="block text-xs font-medium text-gray-600 mb-1">
+                Price list
+              </label>
+              <select
+                id="posPriceList"
+                value={selectedPriceListId}
+                onChange={(e) => setSelectedPriceListId(e.target.value)}
+                className="w-full px-2 py-1.5 text-sm border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500"
+              >
+                {sellingPriceLists.map((list) => (
+                  <option key={list.id} value={list.id}>
+                    {list.name}
+                  </option>
+                ))}
+              </select>
+              {priceListWarning && (
+                <p className="mt-1 text-xs text-amber-700">{priceListWarning}</p>
+              )}
+              {cartPricingGate.message && (
+                <p className="mt-1 text-xs text-slate-600">{cartPricingGate.message}</p>
+              )}
+            </div>
+          )}
           <div className="mb-4">
             <div className="font-semibold text-base sm:text-lg text-gray-900">Totals</div>
             <div className="flex flex-col gap-1 sm:gap-2 mt-2 text-sm sm:text-base">
@@ -4674,19 +4829,19 @@ export default function POSPage() {
           ) : isOrderMode ? (
             <button
               onClick={handleCreateOrder}
-              disabled={items.length === 0 || isCreatingOrder}
+              disabled={items.length === 0 || isCreatingOrder || cartPricingGate.blocked}
               className="w-full py-3 sm:py-3.5 mb-2 sm:mb-3 rounded-xl font-bold text-sm sm:text-base bg-gradient-to-r from-orange-500 to-orange-600 text-white hover:from-orange-600 hover:to-orange-700 active:scale-[0.98] disabled:opacity-40 disabled:cursor-not-allowed transition-all shadow-md shadow-orange-200 border border-orange-400"
             >
-              {isCreatingOrder ? '⏳ Saving...' : `📋 Save Order ${items.length > 0 ? formatCurrency(grandTotal) : ''}`}
+              {isCreatingOrder ? '⏳ Saving...' : cartPricingGate.pending ? 'Updating prices…' : `📋 Save Order ${items.length > 0 ? formatCurrency(grandTotal) : ''}`}
               <span className="hidden sm:block text-[10px] font-normal opacity-70 mt-0.5">Shift + Enter</span>
             </button>
           ) : (
             <button
-              onClick={() => items.length > 0 && setShowPaymentModal(true)}
-              disabled={items.length === 0}
+              onClick={() => items.length > 0 && !cartPricingGate.blocked && setShowPaymentModal(true)}
+              disabled={items.length === 0 || cartPricingGate.blocked}
               className="w-full py-3 sm:py-3.5 mb-2 sm:mb-3 rounded-xl font-bold text-sm sm:text-base bg-gradient-to-r from-emerald-500 to-emerald-600 text-white hover:from-emerald-600 hover:to-emerald-700 active:scale-[0.98] disabled:opacity-40 disabled:cursor-not-allowed transition-all shadow-md shadow-emerald-200 border border-emerald-400"
             >
-              💳 Charge {items.length > 0 && formatCurrency(grandTotal)}
+              {cartPricingGate.pending ? 'Updating prices…' : `💳 Charge ${items.length > 0 ? formatCurrency(grandTotal) : ''}`}
               <span className="hidden sm:block text-[10px] font-normal opacity-70 mt-0.5">Shift + Enter</span>
             </button>
           )}
@@ -4739,7 +4894,7 @@ export default function POSPage() {
             {(items.length > 0 ? mayCreateQuote : mayReadQuotes) && (
             <button
               onClick={handleQuoteToggle}
-              disabled={items.length === 0 && quotesCount === 0}
+              disabled={(items.length === 0 && quotesCount === 0) || (items.length > 0 && cartPricingGate.blocked)}
               className="relative flex flex-col items-center justify-center gap-0.5 sm:gap-1 px-1 sm:px-2 py-1.5 sm:py-3 rounded-lg sm:rounded-xl bg-gradient-to-b from-sky-50 to-sky-100 border border-sky-200 text-sky-800 text-[10px] sm:text-sm font-semibold hover:from-sky-100 hover:to-sky-200 active:scale-[0.97] disabled:opacity-40 disabled:cursor-not-allowed transition-all shadow-sm"
               title={items.length > 0 ? 'Save Quote (Ctrl+Q)' : 'Load Quote (Ctrl+Q)'}
             >
@@ -5855,7 +6010,7 @@ export default function POSPage() {
               <POSButton
                 variant="primary"
                 onClick={handleSaveAsQuote}
-                disabled={isSavingQuote || (!selectedCustomer && !quoteCustomerName.trim())}
+                disabled={isSavingQuote || cartPricingGate.blocked || (!selectedCustomer && !quoteCustomerName.trim())}
                 className="flex-1"
               >
                 {isSavingQuote ? 'Saving...' : 'Save Quote'}

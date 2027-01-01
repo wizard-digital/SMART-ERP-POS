@@ -60,6 +60,19 @@ jest.unstable_mockModule('../../utils/dateRange.js', () => ({
     getBusinessDate: () => '2026-05-21',
 }));
 
+jest.unstable_mockModule('./multiPriceSettings.js', () => ({
+    getMultiPriceSettings: jest.fn(async () => ({ enabled: false, missingPolicy: 'FALLBACK_RETAIL' })),
+    isMultiPriceEnabled: jest.fn(async () => false),
+}));
+
+jest.unstable_mockModule('./sellingPriceListRepository.js', () => ({
+    getRetailPriceList: jest.fn(async () => null),
+    getSellingPriceListById: jest.fn(async () => null),
+    getCustomerDefaultPriceListId: jest.fn(async () => null),
+    getListItemPricesForProducts: jest.fn(async () => new Map()),
+    normalisePriceList: jest.fn((row: unknown) => row),
+}));
+
 const { getFinalPrice } = await import('./pricingEngineService.js');
 
 const pool = {} as never;

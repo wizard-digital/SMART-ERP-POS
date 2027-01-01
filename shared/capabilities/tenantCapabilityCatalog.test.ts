@@ -62,6 +62,7 @@ describe('TENANT_CAPABILITY_CATALOG SSOT', () => {
     const panel = listTenantCapabilities({ settingsPanel: 'optional_modules' });
     expect(panel.some((c) => c.id === 'multistore')).toBe(false);
     expect(panel.some((c) => c.id === 'sales_targets')).toBe(true);
+    expect(panel.some((c) => c.id === 'multi_price')).toBe(true);
     expect(panel.some((c) => c.id === 'requisition')).toBe(true);
   });
 
@@ -69,6 +70,7 @@ describe('TENANT_CAPABILITY_CATALOG SSOT', () => {
     const keys = liveCapabilitySettingsKeys();
     expect(keys).toContain('isMultistoreEnabled');
     expect(keys).toContain('salesTargetsEnabled');
+    expect(keys).toContain('multiPriceEnabled');
     expect(keys).toContain('restaurantModeEnabled');
   });
 });

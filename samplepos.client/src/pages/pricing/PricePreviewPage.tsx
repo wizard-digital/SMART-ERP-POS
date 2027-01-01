@@ -29,6 +29,7 @@ function scopeExplanation(scope: string): string {
     case 'formula': return 'Product pricing formula';
     case 'base': return 'Base selling price (no rules applied)';
     case 'at_cost': return 'At cost — inventory cost price (price group)';
+    case 'price_list': return 'Commercial price list';
     default: return scope;
   }
 }
@@ -43,6 +44,7 @@ function scopeColor(scope: string): string {
     case 'formula': return 'bg-pink-100 text-pink-800 border-pink-200';
     case 'base': return 'bg-gray-100 text-gray-800 border-gray-200';
     case 'at_cost': return 'bg-amber-100 text-amber-800 border-amber-200';
+    case 'price_list': return 'bg-cyan-100 text-cyan-800 border-cyan-200';
     default: return 'bg-gray-100 text-gray-800 border-gray-200';
   }
 }

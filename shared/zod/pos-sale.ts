@@ -34,6 +34,7 @@ export const PaymentLineSchema = z.object({
 // POS Sale Schema
 export const POSSaleSchema = z.object({
   customerId: z.string().uuid().optional(),
+  priceListId: z.string().uuid().optional(),
   customerEmail: z.string().email().optional().or(z.literal('')).or(z.null()).transform(val => val === '' || val === null ? undefined : val), // Customer email (optional, handles empty/null)
   quoteId: z.string().uuid().optional(), // Link to quotation if sale originates from quote
   cashRegisterSessionId: z.string().uuid().optional(), // Link to cash register session for drawer tracking

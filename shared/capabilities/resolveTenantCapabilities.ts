@@ -146,6 +146,7 @@ export function snapshotFlagsFromSettings(settings: {
   restaurantAllowOversell?: boolean | null;
   kitchenProductionEnabled?: boolean | null;
   salesTargetsEnabled?: boolean | null;
+  multiPriceEnabled?: boolean | null;
   treasuryDocumentEnabled?: boolean | null;
   badDebtWriteoffEnabled?: boolean | null;
   lossQuarantineDocumentEnabled?: boolean | null;
@@ -158,6 +159,7 @@ export function snapshotFlagsFromSettings(settings: {
     restaurantAllowOversell: settings.restaurantAllowOversell,
     kitchenProductionEnabled: settings.kitchenProductionEnabled,
     salesTargetsEnabled: settings.salesTargetsEnabled,
+    multiPriceEnabled: settings.multiPriceEnabled,
     treasuryDocumentEnabled: settings.treasuryDocumentEnabled,
     badDebtWriteoffEnabled: settings.badDebtWriteoffEnabled,
     lossQuarantineDocumentEnabled: settings.lossQuarantineDocumentEnabled,

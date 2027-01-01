@@ -119,10 +119,19 @@ export interface SellingUomPrice {
   /** Automatic catalog price: base selling price × conversion factor. */
   computedPrice: number;
   priceIsOverridden: boolean;
+  priceSource?: 'retail' | 'explicit' | 'calculated' | 'list_rule' | 'fallback' | 'at_cost';
 }
 
 function roundSellingPrice(value: Decimal): number {
   return value.toDecimalPlaces(2, 4).toNumber();
+}
+
+function roundListRulePrice(
+  value: Decimal,
+  policy?: 'HALF_UP' | 'UP' | 'DOWN' | 'HALF_EVEN' | null,
+): number {
+  const mode = policy === 'UP' ? 0 : policy === 'DOWN' ? 1 : policy === 'HALF_EVEN' ? 6 : 4;
+  return value.toDecimalPlaces(2, mode).toNumber();
 }
 
 /**
@@ -142,7 +151,13 @@ export function resolveSellingUomPrice(input: {
       ruleType?: string | null;
       ruleValue?: number | null;
     };
+    priceSource?: 'retail' | 'explicit' | 'calculated' | 'list_rule' | 'fallback' | 'at_cost';
+    listRoundingPolicy?: 'HALF_UP' | 'UP' | 'DOWN' | 'HALF_EVEN' | null;
   };
+  /** Independent list price for the selected UoM. Wins over calculated conversion. */
+  listUomPrice?: number | null;
+  /** Independent list price for the reference/base UoM. */
+  listBasePrice?: number | null;
 }): SellingUomPrice {
   const factor = normalizeUomOverride(input.conversionFactor) ?? 1;
   const override = normalizeUomOverride(input.priceOverride);
@@ -154,9 +169,28 @@ export function resolveSellingUomPrice(input: {
   );
   const rule = input.engine.appliedRule;
   let price = new Decimal(input.engine.finalPrice).times(factor);
+  const listUomPrice = normalizeUomOverride(input.listUomPrice);
+  const listBasePrice = input.listBasePrice != null && Number.isFinite(Number(input.listBasePrice))
+    ? Number(input.listBasePrice)
+    : null;
 
   if (rule.scope === 'at_cost') {
     // At-cost customers always pay the inventory issue cost.
+  } else if (listUomPrice !== null) {
+    price = new Decimal(listUomPrice);
+  } else if (input.engine.priceSource === 'list_rule') {
+    const percent = Number(rule.ruleValue);
+    const unitRetail = new Decimal(catalogPrice);
+    price = Number.isFinite(percent)
+      ? new Decimal(roundListRulePrice(
+        unitRetail.times(new Decimal(1).minus(new Decimal(percent).dividedBy(100))),
+        input.engine.listRoundingPolicy,
+      ))
+      : unitRetail;
+  } else if (listBasePrice !== null && input.engine.priceSource !== 'fallback') {
+    price = new Decimal(listBasePrice).times(factor);
+  } else if (rule.scope === 'price_list') {
+    price = new Decimal(input.engine.finalPrice).times(factor);
   } else if (rule.scope === 'base') {
     price = new Decimal(catalogPrice);
   } else if (override !== null) {
@@ -181,13 +215,28 @@ export function resolveSellingUomPrice(input: {
     }
   }
 
+  const priceSource = listUomPrice !== null
+    ? 'explicit'
+    : input.engine.priceSource === 'list_rule'
+      ? 'list_rule'
+      : listBasePrice !== null && input.engine.priceSource !== 'fallback'
+        ? (factor === 1 ? 'explicit' : 'calculated')
+        : input.engine.priceSource;
+
   return {
     uomId: input.uomId ?? null,
     conversionFactor: factor,
     price: roundSellingPrice(price),
-    catalogPrice,
+    catalogPrice: listUomPrice !== null
+      ? roundSellingPrice(new Decimal(listUomPrice))
+      : input.engine.priceSource === 'list_rule'
+        ? catalogPrice
+        : listBasePrice !== null && input.engine.priceSource !== 'fallback'
+          ? roundSellingPrice(new Decimal(listBasePrice).times(factor))
+          : catalogPrice,
     computedPrice,
-    priceIsOverridden: override !== null,
+    priceIsOverridden: listUomPrice !== null || override !== null,
+    ...(priceSource ? { priceSource } : {}),
   };
 }
 

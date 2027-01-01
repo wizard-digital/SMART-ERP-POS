@@ -6,6 +6,7 @@ import {
     type SellingUomPrice,
 } from '../../../../shared/utils/uom-pricing.js';
 import { mergeCanonicalConversions, resolveFactorToBase, type ItemUomConversion } from '../products/uomGraphService.js';
+import { ValidationError } from '../../middleware/errorHandler.js';
 import type { ResolvedPrice } from './pricingEngineService.js';
 
 interface ProductRow {
@@ -167,6 +168,7 @@ export function priceSellingUnit(
     unit: ResolvedSellingUnit,
     engine: ResolvedPrice,
     requestedUomId?: string | null,
+    listPrices?: { uomPrice?: number | null; basePrice?: number | null },
 ): SellingUomPrice {
     return resolveSellingUomPrice({
         uomId: requestedUomId !== undefined ? requestedUomId : unit.uomId,
@@ -174,7 +176,49 @@ export function priceSellingUnit(
         priceOverride: unit.priceOverride,
         catalogBasePrice: unit.catalogBasePrice ?? engine.basePrice,
         engine,
+        listUomPrice: listPrices?.uomPrice ?? null,
+        listBasePrice: listPrices?.basePrice ?? null,
     });
+}
+
+export function listPricesForSellingUnit(
+    engine: ResolvedPrice,
+    listItems: { basePrice: number | null; uomPrices: Map<string, number> } | undefined,
+    uomId: string | null | undefined,
+): { uomPrice: number | null; basePrice: number | null } {
+    if (engine.appliedRule.scope === 'at_cost') {
+        return { uomPrice: null, basePrice: null };
+    }
+    const uomPrice = uomId && listItems ? (listItems.uomPrices.get(uomId) ?? null) : null;
+    if (engine.priceSource === 'list_rule') {
+        return { uomPrice, basePrice: engine.finalPrice };
+    }
+    if (!listItems) {
+        return { uomPrice: null, basePrice: null };
+    }
+    const useListBase = engine.priceSource === 'explicit' || engine.priceSource === 'calculated';
+    return {
+        uomPrice,
+        basePrice: useListBase ? listItems.basePrice : null,
+    };
+}
+
+export function assertAlternativeListUnitPrice(input: {
+    missingPolicy: 'FALLBACK_RETAIL' | 'STRICT';
+    listName: string;
+    engine: ResolvedPrice;
+    listItems: { basePrice: number | null; uomPrices: Map<string, number> } | undefined;
+    uomId: string | null | undefined;
+}): void {
+    if (input.missingPolicy !== 'STRICT') return;
+    if (input.engine.appliedRule.scope === 'at_cost') return;
+    if (!input.engine.priceListId) return;
+    if (input.engine.priceSource === 'list_rule') return;
+    const uomPrice = input.uomId ? input.listItems?.uomPrices.get(input.uomId) : undefined;
+    if (uomPrice != null || input.listItems?.basePrice != null) return;
+    throw new ValidationError(
+        `No ${input.listName} price is maintained for this product. Strict missing-price policy is on.`,
+    );
 }
 
 export function sellingUnitBaseQuantity(quantity: number, factor: number): number {

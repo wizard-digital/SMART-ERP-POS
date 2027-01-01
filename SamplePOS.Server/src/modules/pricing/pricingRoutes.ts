@@ -32,6 +32,16 @@ import {
     createPriceGroup,
     updatePriceGroup,
     deletePriceGroup,
+    getMultiPriceEnabled,
+    listSellingPriceLists,
+    createSellingPriceList,
+    updateSellingPriceList,
+    listSellingPriceListItems,
+    upsertSellingPriceListItem,
+    deleteSellingPriceListItem,
+    listSellingPriceListExclusions,
+    addSellingPriceListExclusion,
+    deleteSellingPriceListExclusion,
 } from './pricingController.js';
 
 const requirePricingRead = requireAnyPermission([...PRICING_READ_PERMISSIONS]);
@@ -46,6 +56,18 @@ const router = Router();
 // ── Price Calculation ──
 router.get('/price', authenticate, requirePriceCalculation, getPrice);
 router.post('/price/bulk', authenticate, requirePriceCalculation, getBulkPrices);
+
+// Cashier-safe flag + active lists for POS. Flag-off returns enabled:false / [].
+router.get('/multi-price/enabled', authenticate, requirePriceCalculation, getMultiPriceEnabled);
+router.get('/price-lists', authenticate, requirePriceCalculation, listSellingPriceLists);
+router.post('/price-lists', authenticate, requirePricingManage, createSellingPriceList);
+router.put('/price-lists/:id', authenticate, requirePricingManage, updateSellingPriceList);
+router.get('/price-lists/:id/items', authenticate, requirePricingRead, listSellingPriceListItems);
+router.put('/price-lists/:id/items', authenticate, requirePricingManage, upsertSellingPriceListItem);
+router.delete('/price-list-items/:id', authenticate, requirePricingManage, deleteSellingPriceListItem);
+router.get('/price-lists/:id/exclusions', authenticate, requirePricingRead, listSellingPriceListExclusions);
+router.put('/price-lists/:id/exclusions', authenticate, requirePricingManage, addSellingPriceListExclusion);
+router.delete('/price-list-exclusions/:id', authenticate, requirePricingManage, deleteSellingPriceListExclusion);
 
 // ── Customer Groups (read-only for dropdowns) ──
 router.get('/customer-groups', authenticate, requirePricingRead, listCustomerGroups);

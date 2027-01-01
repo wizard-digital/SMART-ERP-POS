@@ -198,6 +198,14 @@ export const systemSettingsRepository = {
             setClauses.push(`sales_targets_enabled = $${paramIndex++}`);
             values.push(updates.salesTargetsEnabled);
         }
+        if (updates.multiPriceEnabled !== undefined) {
+            setClauses.push(`multi_price_enabled = $${paramIndex++}`);
+            values.push(updates.multiPriceEnabled);
+        }
+        if (updates.multiPriceMissingPolicy !== undefined) {
+            setClauses.push(`multi_price_missing_policy = $${paramIndex++}`);
+            values.push(updates.multiPriceMissingPolicy === 'STRICT' ? 'STRICT' : 'FALLBACK_RETAIL');
+        }
         if (updates.requisitionEngineEnabled !== undefined) {
             setClauses.push(`requisition_engine_enabled = $${paramIndex++}`);
             values.push(updates.requisitionEngineEnabled);

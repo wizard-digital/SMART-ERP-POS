@@ -20,6 +20,8 @@ export type CapabilitySettingsSlice = {
   restaurantAllowOversell?: boolean;
   kitchenProductionEnabled?: boolean;
   salesTargetsEnabled?: boolean;
+  multiPriceEnabled?: boolean;
+  multiPriceMissingPolicy?: 'FALLBACK_RETAIL' | 'STRICT';
   treasuryDocumentEnabled?: boolean;
   badDebtWriteoffEnabled?: boolean;
   lossQuarantineDocumentEnabled?: boolean;
@@ -158,6 +160,31 @@ export default function TenantCapabilitiesSettingsPanel({
                   <p className="mt-1 text-xs text-amber-700">
                     Turn on Multistore in Warehouse settings first.
                   </p>
+                ) : null}
+                {def.id === 'multi_price' && checked ? (
+                  <div className="mt-3">
+                    <label
+                      htmlFor="multiPriceMissingPolicy"
+                      className="block text-xs font-medium text-gray-700"
+                    >
+                      Missing alternative-list price
+                    </label>
+                    <select
+                      id="multiPriceMissingPolicy"
+                      value={settings.multiPriceMissingPolicy === 'STRICT' ? 'STRICT' : 'FALLBACK_RETAIL'}
+                      disabled={isSaving}
+                      onChange={(e) => {
+                        onSave({
+                          multiPriceMissingPolicy:
+                            e.target.value === 'STRICT' ? 'STRICT' : 'FALLBACK_RETAIL',
+                        });
+                      }}
+                      className="mt-1 w-full max-w-md px-2 py-1.5 text-sm border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500"
+                    >
+                      <option value="FALLBACK_RETAIL">Fall back to Retail and warn</option>
+                      <option value="STRICT">Block the sale until a list price exists</option>
+                    </select>
+                  </div>
                 ) : null}
               </div>
             </div>

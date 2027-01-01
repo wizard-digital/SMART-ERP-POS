@@ -82,6 +82,7 @@ export function mapApiCustomer(item: ApiRow): OfflineCustomer {
     unlimitedCredit: item.unlimited_credit === true || item.unlimitedCredit === true,
     customerGroupId: item.customer_group_id || item.customerGroupId || undefined,
     priceGroupId: item.price_group_id || item.priceGroupId || undefined,
+    defaultPriceListId: item.default_price_list_id || item.defaultPriceListId || undefined,
     pricingMode: item.pricing_mode || item.pricingMode || undefined,
     customerNumber: item.customer_number || item.customerNumber || undefined,
     whtLiable: item.wht_liable === true || item.whtLiable === true,

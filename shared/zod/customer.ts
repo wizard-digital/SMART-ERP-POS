@@ -19,6 +19,7 @@ export const CustomerSchema = z.object({
   address: z.string().optional().nullable(),
   customerGroupId: z.string().uuid().optional().nullable(),
   priceGroupId: z.string().uuid().optional().nullable(),
+  defaultPriceListId: z.string().uuid().optional().nullable(),
   pricingMode: z.enum(['STANDARD', 'AT_COST']).optional().nullable(), // Resolved from price_groups join
   balance: z.number().default(0),
   creditLimit: z.number().nonnegative().default(0),
@@ -53,6 +54,7 @@ export const CreateCustomerSchema = z.object({
   address: z.string().optional(),
   customerGroupId: z.string().uuid().optional().nullable(),
   priceGroupId: z.string().uuid().optional().nullable(),
+  defaultPriceListId: z.string().uuid().optional().nullable(),
   creditLimit: z.number().nonnegative().default(0),
   unlimitedCredit: z.boolean().optional(),
   whtLiable: z.boolean().optional(),

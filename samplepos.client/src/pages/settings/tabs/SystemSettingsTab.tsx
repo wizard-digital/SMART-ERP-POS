@@ -102,6 +102,8 @@ interface SystemSettings {
     restaurantAllowOversell?: boolean;
     /** Sales Targets (per-tenant opt-in) */
     salesTargetsEnabled?: boolean;
+    multiPriceEnabled?: boolean;
+    multiPriceMissingPolicy?: 'FALLBACK_RETAIL' | 'STRICT';
     /** ADR-005 Kitchen Production cook-to-stock batches */
     kitchenProductionEnabled?: boolean;
     /** ADR-006 Bad debt write-off (default off) */
@@ -208,6 +210,12 @@ export default function SystemSettingsTab() {
             }
             if (variables.salesTargetsEnabled !== undefined) {
                 void queryClient.invalidateQueries({ queryKey: ['sales-targets', 'enabled'] });
+            }
+            if (
+                variables.multiPriceEnabled !== undefined ||
+                variables.multiPriceMissingPolicy !== undefined
+            ) {
+                void queryClient.invalidateQueries({ queryKey: ['multi-price', 'enabled'] });
             }
             if (
                 variables.requisitionEngineEnabled !== undefined ||

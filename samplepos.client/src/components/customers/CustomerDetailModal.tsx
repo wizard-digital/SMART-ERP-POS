@@ -19,13 +19,19 @@ import { CustomerQuotationsTab } from './CustomerQuotationsTab';
 import { AxiosError } from 'axios';
 import { getBusinessDate, formatTimestampDate } from '../../utils/businessDate';
 import { pricingApi } from '../../api/pricing';
-import type { PriceGroup } from '../../types/pricing';
+import type { PriceGroup, SellingPriceList } from '../../types/pricing';
+import { useMultiPriceEnabled } from '../../hooks/useMultiPriceEnabled';
 import {
     buildCustomerUpdatePayload,
     priceGroupIdForEffectDeps,
     syncEditPriceGroupState,
     customerIsActive,
 } from '../../utils/customerPriceGroupEdit';
+import {
+    customerDefaultPriceListListsReady,
+    customerDefaultPriceListSavePatch,
+    customerDefaultPriceListViewLabel,
+} from '../../utils/customerDefaultPriceListEdit';
 import { AdjustCustomerInvoiceModal } from '../shared/AdjustCustomerInvoiceModal';
 import { InvoiceSourceQuotationPanel } from '../invoices/InvoiceSourceQuotationPanel';
 import { useHasAnyPermission } from '../../hooks/useRbac';
@@ -63,6 +69,7 @@ interface CustomerData {
     customerNumber?: string;
     customerGroupId?: string | null;
     priceGroupId?: string | null;
+    defaultPriceListId?: string | null;
     pricingMode?: 'STANDARD' | 'AT_COST' | null;
     whtLiable?: boolean;
     defaultWhtTypeId?: string | null;
@@ -263,6 +270,14 @@ export default function CustomerDetailModal({
 
     const [priceGroups, setPriceGroups] = useState<PriceGroup[]>([]);
     const [editPriceGroupId, setEditPriceGroupId] = useState('');
+    const [editDefaultPriceListId, setEditDefaultPriceListId] = useState('');
+    const [sellingPriceLists, setSellingPriceLists] = useState<SellingPriceList[]>([]);
+    const [sellingPriceListsLoaded, setSellingPriceListsLoaded] = useState(false);
+    const { data: multiPrice } = useMultiPriceEnabled();
+    const priceListsReady = customerDefaultPriceListListsReady(
+        multiPrice?.enabled === true,
+        sellingPriceListsLoaded,
+    );
     const initialPriceGroupIdRef = useRef<string | null>(null);
     const [editWhtLiable, setEditWhtLiable] = useState(false);
     const [editDefaultWhtTypeId, setEditDefaultWhtTypeId] = useState('');
@@ -296,6 +311,22 @@ export default function CustomerDetailModal({
         }
     }, [tab]);
 
+    useEffect(() => {
+        if (multiPrice?.enabled) {
+            setSellingPriceListsLoaded(false);
+            pricingApi.listPriceLists(true)
+                .then((lists) => {
+                    setSellingPriceLists(lists);
+                    setSellingPriceListsLoaded(true);
+                })
+                .catch(() => {
+                    setSellingPriceListsLoaded(true);
+                });
+        } else {
+            setSellingPriceListsLoaded(true);
+        }
+    }, [multiPrice?.enabled]);
+
     const sum = summary as SummaryData;
 
     useEffect(() => {
@@ -310,6 +341,7 @@ export default function CustomerDetailModal({
             setEditTaxExempt(c.taxExempt === true || c.taxProfile === 'EXEMPT');
             setEditAllowTaxOverride(c.allowTaxOverride === true);
             setEditUnlimitedCredit(c.unlimitedCredit === true);
+            setEditDefaultPriceListId(c.defaultPriceListId ?? '');
             setEditTin(c.tin || '');
             setEditDefaultVatRate(
                 c.defaultVatRate != null && c.defaultVatRate !== undefined
@@ -391,6 +423,11 @@ export default function CustomerDetailModal({
                 unlimitedCredit: editUnlimitedCredit,
                 whtLiable: editWhtLiable,
                 defaultWhtTypeId: editWhtLiable ? editDefaultWhtTypeId || null : null,
+                ...customerDefaultPriceListSavePatch({
+                    multiPriceEnabled: multiPrice?.enabled === true,
+                    listsReady: priceListsReady,
+                    editDefaultPriceListId,
+                }),
                 vatRegistered: editVatRegistered,
                 taxExempt: editTaxExempt,
                 allowTaxOverride: editAllowTaxOverride,
@@ -698,6 +735,18 @@ export default function CustomerDetailModal({
                                                         {(customer as CustomerData).createdAt ? formatTimestampDate((customer as CustomerData).createdAt) : '-'}
                                                     </span>
                                                 </div>
+                                                {multiPrice?.enabled && (
+                                                    <div>
+                                                        <span className="text-gray-500">Default price list:</span>
+                                                        <span className="ml-2 text-gray-900 font-medium">
+                                                            {customerDefaultPriceListViewLabel({
+                                                                defaultPriceListId: (customer as CustomerData).defaultPriceListId,
+                                                                lists: sellingPriceLists,
+                                                                listsFetched: priceListsReady,
+                                                            })}
+                                                        </span>
+                                                    </div>
+                                                )}
                                             </div>
                                         </div>
 
@@ -1656,6 +1705,33 @@ export default function CustomerDetailModal({
                                                 Set to <strong>At Cost</strong> to always sell to this customer at inventory cost price (zero margin).
                                             </p>
                                         </div>
+                                        {multiPrice?.enabled && (
+                                            <div>
+                                                <label htmlFor="customerDefaultPriceListModal" className="block text-sm font-medium text-gray-700 mb-1">Default price list</label>
+                                                <select
+                                                    id="customerDefaultPriceListModal"
+                                                    value={priceListsReady ? editDefaultPriceListId : ''}
+                                                    onChange={(e) => setEditDefaultPriceListId(e.target.value)}
+                                                    disabled={!priceListsReady}
+                                                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 disabled:bg-gray-50"
+                                                >
+                                                    {!priceListsReady ? (
+                                                        <option value="">Loading price lists…</option>
+                                                    ) : (
+                                                        <>
+                                                            <option value="">Retail</option>
+                                                            {editDefaultPriceListId &&
+                                                                !sellingPriceLists.some((list) => list.id === editDefaultPriceListId) && (
+                                                                <option value={editDefaultPriceListId}>Current list</option>
+                                                            )}
+                                                            {sellingPriceLists.filter((list) => !list.isRetail).map((list) => (
+                                                                <option key={list.id} value={list.id}>{list.name}</option>
+                                                            ))}
+                                                        </>
+                                                    )}
+                                                </select>
+                                            </div>
+                                        )}
                                         <div className="rounded-lg border border-gray-200 bg-white p-4 space-y-4">
                                             <div>
                                                 <p className="text-sm font-semibold text-gray-900">Tax details</p>

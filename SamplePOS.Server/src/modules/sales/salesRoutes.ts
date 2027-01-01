@@ -185,6 +185,7 @@ export const salesController = {
       // Convert POS format to service format
       serviceInput = {
         customerId: posData.customerId || null,
+        priceListId: posData.priceListId || null,
         quoteId: posData.quoteId || null, // Link to quotation for auto-conversion
         cashRegisterSessionId: posData.cashRegisterSessionId || undefined, // Link to cash register for drawer tracking
         customerName: null, // Will be fetched from DB if needed

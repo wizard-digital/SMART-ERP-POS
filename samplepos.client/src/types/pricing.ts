@@ -147,8 +147,50 @@ export interface ResolvedPrice {
     ruleName: string | null;
     ruleType: PriceRuleType | null;
     ruleValue: number | null;
-    scope: 'tier' | 'product' | 'category' | 'global' | 'group_discount' | 'formula' | 'base' | 'at_cost';
+    scope: 'tier' | 'product' | 'category' | 'global' | 'group_discount' | 'formula' | 'base' | 'at_cost' | 'price_list';
   };
+  priceListId?: string | null;
+  priceSource?: 'retail' | 'explicit' | 'calculated' | 'list_rule' | 'fallback' | 'at_cost';
+  priceWarning?: string | null;
+  listRoundingPolicy?: 'HALF_UP' | 'UP' | 'DOWN' | 'HALF_EVEN' | null;
+}
+
+export interface SellingPriceList {
+  id: string;
+  code: string;
+  name: string;
+  description: string | null;
+  isRetail: boolean;
+  isSystem: boolean;
+  isActive: boolean;
+  defaultMethod: 'NONE' | 'DISCOUNT_PERCENT';
+  adjustmentValue: number | null;
+  roundingPolicy: 'HALF_UP' | 'UP' | 'DOWN' | 'HALF_EVEN';
+  missingPricePolicy: 'FALLBACK_RETAIL' | 'STRICT' | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SellingPriceListExclusion {
+  id: string;
+  priceListId: string;
+  productId: string;
+  productName: string | null;
+  productSku: string | null;
+  createdAt: string;
+}
+
+export interface SellingPriceListItem {
+  id: string;
+  priceListId: string;
+  productId: string;
+  productName: string | null;
+  productSku: string | null;
+  uomId: string | null;
+  uomName: string | null;
+  unitPrice: number;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface PriceCalculationRequest {

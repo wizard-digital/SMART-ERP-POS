@@ -210,6 +210,7 @@ export const GetPriceRequestSchema = z.object({
     customerId: z.string().uuid('Invalid customer ID').optional(),
     customerGroupId: z.string().uuid('Invalid customer group ID').optional(),
     quantity: z.coerce.number().positive('Quantity must be positive').default(1),
+    priceListId: z.string().uuid('Invalid price list ID').optional(),
 }).strict();
 
 export const BulkPriceRequestSchema = z.object({
@@ -223,6 +224,7 @@ export const BulkPriceRequestSchema = z.object({
     })).min(1, 'At least one item required').max(500, 'Maximum 500 items per request'),
     customerId: z.string().uuid().optional(),
     customerGroupId: z.string().uuid().optional(),
+    priceListId: z.string().uuid().optional(),
 }).strict();
 
 export type GetPriceRequest = z.infer<typeof GetPriceRequestSchema>;

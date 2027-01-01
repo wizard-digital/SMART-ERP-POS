@@ -13,6 +13,8 @@ import { DatePicker } from '../../components/ui/date-picker';
 import distributionApi, { type SalesOrderLine } from '../../api/distribution';
 import { api } from '../../utils/api';
 import { formatCurrency } from '../../utils/currency';
+import { useDocumentEnginePricing } from '../../hooks/useDocumentEnginePricing';
+import { documentEnginePricingKey } from '../../utils/documentEnginePricing';
 
 interface StockLevelItem {
   product_id: string;
@@ -84,6 +86,50 @@ export default function DistSalesOrderEditPage() {
     })));
     setLoaded(true);
   }, [orderData, loaded]);
+
+  const [editPricingBaseline, setEditPricingBaseline] = useState<string | null>(null);
+  useEffect(() => {
+    if (!loaded || !orderData?.order || editPricingBaseline != null) return;
+    setEditPricingBaseline(
+      documentEnginePricingKey(
+        lines.map((line) => ({ productId: line.productId, quantity: line.orderedQty })),
+        orderData.order.customerId,
+      ),
+    );
+  }, [loaded, orderData, lines, editPricingBaseline]);
+
+  const pricingLines = useMemo(
+    () => lines.map((line) => ({ ...line, quantity: line.orderedQty })),
+    [lines],
+  );
+  const {
+    blocked: documentPricingBlocked,
+    message: documentPricingMessage,
+  } = useDocumentEnginePricing({
+    lines: pricingLines,
+    setLines: (updater) => {
+      setLines((prev) => {
+        const current = prev.map((line) => ({ ...line, quantity: line.orderedQty }));
+        const next = typeof updater === 'function' ? updater(current) : updater;
+        return next.map((line) => {
+          const original = prev.find((row) => row.key === line.key);
+          return {
+            key: line.key,
+            lineId: original?.lineId,
+            productId: line.productId,
+            productName: line.productName,
+            orderedQty: line.orderedQty,
+            unitPrice: line.unitPrice,
+            deliveredQty: original?.deliveredQty ?? 0,
+            confirmedQty: original?.confirmedQty ?? 0,
+          };
+        });
+      });
+    },
+    customerId: orderData?.order.customerId,
+    enabled: editPricingBaseline != null,
+    baselineKey: editPricingBaseline,
+  });
 
   // Pre-fetch all stock data (for adding new lines)
   const { data: allStockData } = useQuery({
@@ -308,11 +354,17 @@ export default function DistSalesOrderEditPage() {
               Cancel
             </button>
             <button
-              onClick={() => mutation.mutate()}
-              disabled={lines.length === 0 || mutation.isPending}
+              onClick={() => {
+                if (documentPricingBlocked) {
+                  toast.error(documentPricingMessage || 'Updating prices…');
+                  return;
+                }
+                mutation.mutate();
+              }}
+              disabled={lines.length === 0 || mutation.isPending || documentPricingBlocked}
               className="px-6 py-2 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-semibold disabled:opacity-50"
             >
-              {mutation.isPending ? 'Saving…' : 'Save Changes'}
+              {mutation.isPending ? 'Saving…' : documentPricingBlocked ? (documentPricingMessage || 'Updating prices…') : 'Save Changes'}
             </button>
           </div>
         </div>

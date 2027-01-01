@@ -14,6 +14,7 @@ import distributionApi, { type AtpResult } from '../../api/distribution';
 import { api } from '../../utils/api';
 import apiClient from '../../utils/api';
 import { formatCurrency } from '../../utils/currency';
+import { useDocumentEnginePricing } from '../../hooks/useDocumentEnginePricing';
 
 interface StockLevelItem {
   product_id: string;
@@ -46,6 +47,32 @@ export default function DistSalesOrderCreatePage() {
   const [orderDate, setOrderDate] = useState('');
   const [notes, setNotes] = useState('');
   const [lines, setLines] = useState<OrderLine[]>([]);
+  const pricingLines = useMemo(
+    () => lines.map((line) => ({ ...line, quantity: line.orderedQty })),
+    [lines],
+  );
+  const {
+    blocked: documentPricingBlocked,
+    message: documentPricingMessage,
+  } = useDocumentEnginePricing({
+    lines: pricingLines,
+    setLines: (updater) => {
+      setLines((prev) => {
+        const current = prev.map((line) => ({ ...line, quantity: line.orderedQty }));
+        const next = typeof updater === 'function' ? updater(current) : updater;
+        return next.map((line) => ({
+          key: line.key,
+          productId: line.productId,
+          productName: line.productName,
+          orderedQty: line.orderedQty,
+          unitPrice: line.unitPrice,
+          atp: line.atp,
+        }));
+      });
+    },
+    customerId: customerId || undefined,
+    enabled: Boolean(customerId),
+  });
 
   // ── Product search (identical to Quotations page) ──
   const [productSearch, setProductSearch] = useState('');
@@ -255,11 +282,17 @@ export default function DistSalesOrderCreatePage() {
               Cancel
             </button>
             <button
-              onClick={() => mutation.mutate()}
-              disabled={!customerId || lines.length === 0 || mutation.isPending}
+              onClick={() => {
+                if (documentPricingBlocked) {
+                  toast.error(documentPricingMessage || 'Updating prices…');
+                  return;
+                }
+                mutation.mutate();
+              }}
+              disabled={!customerId || lines.length === 0 || mutation.isPending || documentPricingBlocked}
               className="px-6 py-2 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-semibold disabled:opacity-50"
             >
-              {mutation.isPending ? 'Saving…' : 'Create Order'}
+              {mutation.isPending ? 'Saving…' : documentPricingBlocked ? (documentPricingMessage || 'Updating prices…') : 'Create Order'}
             </button>
           </div>
         </div>
