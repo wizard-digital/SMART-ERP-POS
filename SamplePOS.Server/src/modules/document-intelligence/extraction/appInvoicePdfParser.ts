@@ -1,6 +1,8 @@
 /**
  * Invoices printed by this ERP (documents/bodies/invoiceBody.ts).
- * Each printed cell is a separate text row: # | Description | Qty | Unit Price | Total.
+ * Each printed cell is a separate text row:
+ *   # | Description | Qty | Batch | Expiry | Unit Price | Total
+ * Older invoices omit Batch and Expiry.
  */
 import type { DocIntelligenceExtractedLine } from '../../../../../shared/domain/documentIntelligenceSsot.js';
 
@@ -13,6 +15,7 @@ const CURRENCIES: Record<string, string> = {
 const MONEY = /^(-)?(UGX|USD|EUR|GBP|KES|KSh)\s+(-?\d[\d.,]*)$|^(-)?([$€£])\s*(-?\d[\d.,]*)$/;
 const FOOTER = /^INVOICE\s+(.+?)\s+[•·]\s+Page\s+\d+\s+of\s+\d+$/i;
 const COLUMNS = ['#', 'DESCRIPTION', 'QTY', 'UNIT PRICE', 'TOTAL'];
+const LOT_COLUMNS = ['#', 'DESCRIPTION', 'QTY', 'BATCH', 'EXPIRY', 'UNIT PRICE', 'TOTAL'];
 
 type MoneyValue = { value: number; currency: string };
 
@@ -29,13 +32,101 @@ function money(row: string | undefined): MoneyValue | null {
   return Number.isFinite(value) ? { value, currency: CURRENCIES[symbol]! } : null;
 }
 
-function headerLength(rows: string[], i: number): number {
+function headerMatch(rows: string[], i: number, columns: string[]): number {
   let joined = '';
-  for (let k = 0; k < COLUMNS.length && i + k < rows.length; k++) {
+  for (let k = 0; k < columns.length && i + k < rows.length; k++) {
     joined += (k ? ' ' : '') + rows[i + k]!.toUpperCase();
-    if (joined.replace(/\s+/g, ' ') === COLUMNS.join(' ')) return k + 1;
+    if (joined.replace(/\s+/g, ' ') === columns.join(' ')) return k + 1;
   }
   return 0;
+}
+
+function headerLength(rows: string[], i: number): { length: number; withLots: boolean } {
+  const withLots = headerMatch(rows, i, LOT_COLUMNS);
+  if (withLots) return { length: withLots, withLots: true };
+  const legacy = headerMatch(rows, i, COLUMNS);
+  return { length: legacy, withLots: false };
+}
+
+function isPrintedDash(raw: string): boolean {
+  const value = raw.trim();
+  return value === '—' || value === '-';
+}
+
+function isPrintedDateStart(raw: string): boolean {
+  const value = raw.trim();
+  return /^\d{1,2}\/\d{1,2}\/\d{2,4}/.test(value) || /^\d{4}-\d{2}-\d{2}/.test(value);
+}
+
+function isPrintedDateWrap(raw: string): boolean {
+  const value = raw.trim();
+  return /^\d{1,2}\/\d{1,2}\/?$/.test(value) || /^\d{1,2}\/$/.test(value);
+}
+
+function isLotColumnSkip(cellText: string, previous: string | undefined): boolean {
+  if (isPrintedDash(cellText) || isPrintedDateStart(cellText) || isPrintedDateWrap(cellText)) return true;
+  if (!/^\d{4};?$/.test(cellText.trim()) || !previous) return false;
+  return isPrintedDateStart(previous) || isPrintedDateWrap(previous) || /[\/;]\s*$/.test(previous.trim());
+}
+
+function splitPrintedLotCells(lotCells: string[]): { batch?: string; expiry?: string } {
+  const dateStart = lotCells.findIndex((cell) => isPrintedDateStart(cell) || isPrintedDateWrap(cell));
+  if (dateStart >= 0) {
+    return {
+      batch: lotCells.slice(0, dateStart).join('') || undefined,
+      expiry: lotCells.slice(dateStart).join(' ') || undefined,
+    };
+  }
+  let batchEnd = lotCells.length;
+  while (batchEnd > 0 && isPrintedDash(lotCells[batchEnd - 1]!)) batchEnd -= 1;
+  if (batchEnd < lotCells.length) {
+    return {
+      batch: lotCells.slice(0, batchEnd).join('') || undefined,
+      expiry: lotCells.slice(batchEnd).join(' ') || undefined,
+    };
+  }
+  return { batch: lotCells.join('') || undefined, expiry: undefined };
+}
+
+function printedLotValue(raw: string | undefined): string | null {
+  const value = raw?.trim();
+  if (!value) return null;
+  const parts = value.split(/[;\s]+/).filter(Boolean);
+  if (parts.length > 0 && parts.every((part) => isPrintedDash(part))) return null;
+  return value;
+}
+
+function proposedLotsFromPrintedCells(
+  batchRaw: string | undefined,
+  expiryRaw: string | undefined,
+  quantity: number,
+  uom: string | null,
+): NonNullable<DocIntelligenceExtractedLine['proposedLots']> {
+  const batches = (printedLotValue(batchRaw) ?? '').split(';').map((part) => part.trim()).filter(Boolean);
+  const expiries = (printedLotValue(expiryRaw) ?? '')
+    .split(/;|\n/)
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+  const count = Math.max(batches.length, expiries.length);
+  if (count === 0) return [];
+  return Array.from({ length: count }, (_, index) => {
+    const originalExpiryText = expiries[index] ?? expiries[0] ?? null;
+    const parsed = appDate(originalExpiryText ?? undefined);
+    return {
+      batchNumber: batches[index] ?? batches[0] ?? null,
+      manufacturingDate: null,
+      expiryDate: parsed.iso,
+      expiryPrecision: parsed.iso ? 'DAY' as const : 'UNKNOWN' as const,
+      originalExpiryText,
+      originalMfgText: null,
+      quantity: count === 1 ? quantity : null,
+      uom,
+      sourcePage: null,
+      fieldConfidence: parsed.iso || batches[index] ? 0.95 : 0.4,
+      reviewStatus: 'EXTRACTED' as const,
+      flags: parsed.ambiguous ? ['AMBIGUOUS_DATE'] : [],
+    };
+  });
 }
 
 type DateValue = { iso: string | null; original: string | null; ambiguous: boolean };
@@ -80,7 +171,8 @@ export function parseAppInvoice(text: string): AppInvoice | null {
   const items = rows.findIndex((r) => r.toUpperCase() === 'ITEMS');
   if (items < 0) return null;
   const firstHeader = headerLength(rows, items + 1);
-  if (!firstHeader) return null;
+  if (!firstHeader.length) return null;
+  const withLots = firstHeader.withLots;
 
   const head = rows.slice(0, items);
   const bill = head.findIndex((r) => r.toUpperCase() === 'BILL TO');
@@ -115,7 +207,7 @@ export function parseAppInvoice(text: string): AppInvoice | null {
   const warnings: string[] = [];
   let cell: string[] = [];
   let currency: string | null = null;
-  let i = items + 1 + firstHeader;
+  let i = items + 1 + firstHeader.length;
 
   for (; i < rows.length; i++) {
     const row = rows[i]!;
@@ -126,10 +218,10 @@ export function parseAppInvoice(text: string): AppInvoice | null {
       continue;
     }
     const repeated = headerLength(rows, i);
-    if (repeated) {
+    if (repeated.length) {
       // A watermark is drawn when a continuation page is added, before its repeated header.
       if (cell.length === 1 && /^(?:DRAFT|VOID)$/.test(cell[0]!)) cell = [];
-      i += repeated - 1;
+      i += repeated.length - 1;
       continue;
     }
     if (cell.length === 0 && /^(?:Subtotal|Total)$/i.test(row) && money(rows[i + 1])) break;
@@ -137,29 +229,49 @@ export function parseAppInvoice(text: string): AppInvoice | null {
 
     cell.push(row);
     const n = cell.length;
-    if (n < 5) continue;
+    const minCells = withLots ? 7 : 5;
+    if (n < minCells) continue;
     const price = money(cell[n - 2]);
     const amount = money(cell[n - 1]);
     if (!price || !amount) continue;
-    const qty = cell[n - 3]!.match(/^(-?\d+(?:\.\d+)?(?:e[+-]?\d+)?)(?:\s+(.+))?$/i);
+    let qtyIndex = withLots ? -1 : n - 3;
+    if (withLots) {
+      for (let q = n - 4; q >= 1; q--) {
+        if (isLotColumnSkip(cell[q]!, cell[q - 1])) continue;
+        if (/^(-?\d+(?:\.\d+)?(?:e[+-]?\d+)?)(?:\s+(.+))?$/i.test(cell[q]!)) {
+          qtyIndex = q;
+          break;
+        }
+      }
+    }
+    if (qtyIndex < 1) continue;
+    const qty = cell[qtyIndex]!.match(/^(-?\d+(?:\.\d+)?(?:e[+-]?\d+)?)(?:\s+(.+))?$/i);
     if (!qty) continue;
 
     const code = cell[0]!;
-    const description = cell.slice(1, n - 3).join(' ').replace(/\s+/g, ' ').trim();
+    const description = cell.slice(1, qtyIndex).join(' ').replace(/\s+/g, ' ').trim();
     const lineNumber = lines.length + 1;
     const truncated = /(?:…|\.\.\.)$/.test(code);
     // Without a product code the first column prints the row number.
     const printedRowNumber = /^\d+$/.test(code) && Number(code) === lineNumber;
     const sku = !truncated && !printedRowNumber && code !== '—' ? code : null;
+    const quantity = Number(qty[1]);
+    const uom = qty[2]?.trim() || null;
+    const lotCells = withLots ? cell.slice(qtyIndex + 1, n - 2) : [];
+    const printedLots = withLots ? splitPrintedLotCells(lotCells) : { batch: undefined, expiry: undefined };
+    const proposedLots = withLots
+      ? proposedLotsFromPrintedCells(printedLots.batch, printedLots.expiry, quantity, uom)
+      : [];
     currency ??= price.currency;
     lines.push({
       sourceLineNumber: lineNumber,
       description,
       ...(sku ? { sku } : {}),
-      quantity: Number(qty[1]),
-      uom: qty[2]?.trim() || null,
+      quantity,
+      uom,
       unitPrice: price.value,
       lineTotal: amount.value,
+      ...(proposedLots.length > 0 ? { proposedLots } : {}),
       raw: {
         layout: APP_INVOICE_LAYOUT,
         source: cell.join(' | '),

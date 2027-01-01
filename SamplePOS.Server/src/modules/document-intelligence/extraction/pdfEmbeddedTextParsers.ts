@@ -1264,7 +1264,7 @@ export function parseEmbeddedPdfFields(text: string, filename?: string | null): 
   if (amountPaid != null && total != null && amountPaid === total) {
     parseWarnings.push('Amount paid equals invoice total — recorded as observed, not posted as a payment.');
   }
-  // The app's invoice table prints no batch or expiry cells; nearby codes are product identifiers.
+  // App invoices print Batch and Expiry on the item row. Nearby codes stay product identifiers.
   const loted = appInvoice
     ? { lines, warnings: [] as string[] }
     : applyProposedLotsToLines(text, lines, {

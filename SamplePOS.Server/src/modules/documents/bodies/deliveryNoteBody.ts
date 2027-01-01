@@ -30,14 +30,22 @@ export interface DeliveryNoteBodyData {
         uomName: string | null;
         unitPrice: number;
         lineTotal: number;
+        batchNumber?: string | null;
+        expiryDate?: string | null;
     }>;
 }
 
 export function renderDeliveryNoteBody(ctx: LayoutContext, data: DeliveryNoteBodyData): void {
     const { theme, doc, contentWidth, contentLeft } = ctx;
     const fmt = (n: number) => Money.formatCurrency(n);
-    const fmtDate = (d: string | null) =>
-        d ? new Date(d).toLocaleDateString('en-US', { timeZone: 'Africa/Kampala' }) : '—';
+    const fmtDate = (d: string | null) => {
+        const value = d?.trim();
+        if (!value || value === '—' || value === '-') return '—';
+        const parsed = new Date(value);
+        return Number.isNaN(parsed.getTime())
+            ? '—'
+            : parsed.toLocaleDateString('en-US', { timeZone: 'Africa/Kampala' });
+    };
     const showPrices = theme.flags.showPricesOnDeliveryNote;
 
     // ── Customer + meta panels ──
@@ -99,16 +107,26 @@ export function renderDeliveryNoteBody(ctx: LayoutContext, data: DeliveryNoteBod
     Layout.sectionTitle(ctx, 'Delivered Items');
     const baseColumns = [
         {
-            header: 'Product', key: 'productName' as const, width: showPrices ? 0.5 : 0.7, wrap: true, format: (_v: unknown, row: unknown) => {
+            header: 'Product', key: 'productName' as const, width: showPrices ? 0.28 : 0.42, wrap: true, format: (_v: unknown, row: unknown) => {
                 const r = row as DeliveryNoteBodyData['lines'][number];
                 return r.productName || r.description || '—';
             }
         },
         {
-            header: 'Qty Delivered', key: 'quantityDelivered' as const, width: showPrices ? 0.18 : 0.3, align: 'right' as const, format: (_v: unknown, row: unknown) => {
+            header: 'Qty Delivered', key: 'quantityDelivered' as const, width: showPrices ? 0.14 : 0.18, align: 'right' as const, format: (_v: unknown, row: unknown) => {
                 const r = row as DeliveryNoteBodyData['lines'][number];
                 return `${r.quantityDelivered}${r.uomName ? ' ' + r.uomName : ''}`;
             }
+        },
+        {
+            header: 'Batch', key: 'batchNumber' as const, width: showPrices ? 0.14 : 0.2, wrap: true, format: (v: unknown) => (v as string) || '—',
+        },
+        {
+            header: 'Expiry', key: 'expiryDate' as const, width: showPrices ? 0.12 : 0.2, wrap: true, format: (v: unknown) => {
+                const raw = (v as string | null)?.trim();
+                if (!raw) return '—';
+                return raw.split(';').map((part) => fmtDate(part.trim())).join('; ');
+            },
         },
     ];
     const priceColumns = showPrices

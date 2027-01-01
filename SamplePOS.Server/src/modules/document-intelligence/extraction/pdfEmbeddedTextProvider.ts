@@ -106,7 +106,7 @@ export const pdfEmbeddedTextProvider: DocumentExtractionProvider = {
       let separatedAppInvoice = false;
       if (
         !appInvoice &&
-        /#\s*DESCRIPTION\s*QTY\s*UNIT\s*PRICE\s*TOTAL/i.test(parsedText) &&
+        /#\s*DESCRIPTION\s*QTY(?:\s*BATCH\s*EXPIRY)?\s*UNIT\s*PRICE\s*TOTAL/i.test(parsedText) &&
         /BILL\s*TO/i.test(parsedText)
       ) {
         // Preserve each drawn cell when the stream recovery cannot read the PDF's fonts.
@@ -332,13 +332,13 @@ export const pdfEmbeddedTextProvider: DocumentExtractionProvider = {
       isAppInvoiceLines(fields.lines) &&
       (!pdfHasImages(input.buffer) ||
         // A company logo does not add lot data to this ERP's generated invoice template.
+        // Batch and expiry are printed as table cells, so page OCR is not needed.
         (pdfInfo?.Title === `INVOICE ${fields.externalDocumentNumber}` &&
           typeof pdfInfo?.Producer === 'string' &&
           /PDFKit/i.test(pdfInfo.Producer) &&
-          !/\b(?:batch|lot|mfg|expir\w*|exp)\b/i.test(text) &&
           (parseAppInvoice(text)?.warnings.length ?? 1) === 0))
     ) {
-      // This generated invoice is entirely text and its table has no lot columns.
+      // This generated invoice is entirely text; lots, when present, are already in the table.
       lotEnrichment = buildLotEnrichmentMeta('SKIPPED_COMPLETE', 0);
       for (const line of fields.lines) {
         line.raw = { ...line.raw, textOnlyAppInvoice: true };

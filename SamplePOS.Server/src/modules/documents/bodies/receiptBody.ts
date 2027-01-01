@@ -36,6 +36,8 @@ export interface ReceiptBodyData {
         taxAmount?: number;
         taxRate?: number;
         isTaxable?: boolean;
+        batchNumber?: string | null;
+        expiryDate?: string | null;
     }>;
     paymentLines: Array<{
         paymentMethod: string;
@@ -46,6 +48,28 @@ export interface ReceiptBodyData {
     showTaxBreakdown?: boolean;
     taxRows?: Array<{ label: string; amount: number }>;
     verificationPayload?: string | null;
+}
+
+function formatExpiry(raw: string | null | undefined): string {
+    const value = raw?.trim();
+    if (!value) return '—';
+    return value.split(';').map((part) => {
+        const trimmed = part.trim();
+        if (!trimmed || trimmed === '—' || trimmed === '-') return '—';
+        const iso = trimmed.match(/^(\d{4}-\d{2}-\d{2})/);
+        return iso
+            ? new Date(iso[1]).toLocaleDateString('en-US', { timeZone: 'Africa/Kampala' })
+            : trimmed;
+    }).join('; ');
+}
+
+function receiptLotLine(item: ReceiptBodyData['items'][number]): string | null {
+    const batch = item.batchNumber?.trim();
+    const expiry = item.expiryDate?.trim();
+    if (!batch && !expiry) return null;
+    return [batch ? `Batch ${batch}` : null, expiry ? `Exp ${formatExpiry(expiry)}` : null]
+        .filter((part): part is string => Boolean(part))
+        .join('  ');
 }
 
 function customerMetaRows(sale: ReceiptBodyData['sale']): Array<[string, string]> {
@@ -90,6 +114,14 @@ export function renderReceiptBody(ctx: LayoutContext, data: ReceiptBodyData): vo
                 .fillColor(theme.colors.muted)
                 .text(`  ${it.quantity} × ${fmt(it.unitPrice)}`, { continued: true })
                 .text(`  ${fmt(it.lineTotal)}`, { width: contentWidth, align: 'right' });
+            const lotLine = receiptLotLine(it);
+            if (lotLine) {
+                doc
+                    .font(theme.fonts.family)
+                    .fontSize(theme.fonts.size.xs)
+                    .fillColor(theme.colors.muted)
+                    .text(`  ${lotLine}`, { width: contentWidth });
+            }
             doc.moveDown(0.2);
         });
 
@@ -113,10 +145,12 @@ export function renderReceiptBody(ctx: LayoutContext, data: ReceiptBodyData): vo
             ctx,
             data.items,
             [
-                { header: 'Description', key: 'productName' as const, width: 0.55, wrap: true },
-                { header: 'Qty', key: 'quantity' as const, width: 0.1, align: 'right' as const, format: v => String(v) },
-                { header: 'Unit Price', key: 'unitPrice' as const, width: 0.15, align: 'right' as const, format: v => fmt(v as number) },
-                { header: 'Total', key: 'lineTotal' as const, width: 0.2, align: 'right' as const, format: v => fmt(v as number) },
+                { header: 'Description', key: 'productName' as const, width: 0.32, wrap: true },
+                { header: 'Qty', key: 'quantity' as const, width: 0.08, align: 'right' as const, format: v => String(v) },
+                { header: 'Batch', key: 'batchNumber' as const, width: 0.16, wrap: true, format: v => (v as string) || '—' },
+                { header: 'Expiry', key: 'expiryDate' as const, width: 0.14, wrap: true, format: v => formatExpiry(v as string | null) },
+                { header: 'Unit Price', key: 'unitPrice' as const, width: 0.14, align: 'right' as const, format: v => fmt(v as number) },
+                { header: 'Total', key: 'lineTotal' as const, width: 0.16, align: 'right' as const, format: v => fmt(v as number) },
             ],
         );
 

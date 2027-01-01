@@ -51,6 +51,8 @@ export interface InvoiceBodyData {
         uomName?: string | null;
         unitPrice: number;
         lineTotal: number;
+        batchNumber?: string | null;
+        expiryDate?: string | null;
     }>;
     payments: Array<{
         paymentDate: string;
@@ -63,8 +65,14 @@ export interface InvoiceBodyData {
 export function renderInvoiceBody(ctx: LayoutContext, data: InvoiceBodyData): void {
     const { theme, doc, contentLeft, contentWidth } = ctx;
     const fmt = (n: number) => Money.formatCurrency(n);
-    const fmtDate = (d: string | null) =>
-        d ? new Date(d).toLocaleDateString('en-US', { timeZone: 'Africa/Kampala' }) : '—';
+    const fmtDate = (d: string | null) => {
+        const value = d?.trim();
+        if (!value || value === '—' || value === '-') return '—';
+        const parsed = new Date(value);
+        return Number.isNaN(parsed.getTime())
+            ? '—'
+            : parsed.toLocaleDateString('en-US', { timeZone: 'Africa/Kampala' });
+    };
 
     const colW = (contentWidth - theme.spacing.lg) / 2;
     const startY = doc.y;
@@ -164,19 +172,25 @@ export function renderInvoiceBody(ctx: LayoutContext, data: InvoiceBodyData): vo
         tableItems,
         [
             {
-                header: '#', key: 'lineNumber' as const, width: 0.08, align: 'left' as const, format: (_v, row) => {
+                header: '#', key: 'lineNumber' as const, width: 0.07, align: 'left' as const, format: (_v, row) => {
                     const r = row as InvoiceBodyData['items'][number];
                     const code = r.productCode?.trim();
                     return code || String(r.lineNumber);
                 }
             },
-            { header: 'Description', key: 'productName' as const, width: 0.47, wrap: true, format: (v) => (v as string) || '—' },
-            { header: 'Qty', key: 'quantity' as const, width: 0.1, align: 'right' as const, format: (v, row) => {
+            { header: 'Description', key: 'productName' as const, width: 0.22, wrap: true, format: (v) => (v as string) || '—' },
+            { header: 'Qty', key: 'quantity' as const, width: 0.09, align: 'right' as const, format: (v, row) => {
                 const r = row as InvoiceBodyData['items'][number];
                 return r.uomName ? `${v} ${r.uomName}` : String(v);
             } },
+            { header: 'Batch', key: 'batchNumber' as const, width: 0.16, wrap: true, format: (v) => (v as string) || '—' },
+            { header: 'Expiry', key: 'expiryDate' as const, width: 0.16, wrap: true, format: (v) => {
+                const raw = (v as string | null)?.trim();
+                if (!raw) return '—';
+                return raw.split(';').map((part) => fmtDate(part.trim())).join('; ');
+            } },
             { header: 'Unit Price', key: 'unitPrice' as const, width: 0.15, align: 'right' as const, format: (v) => fmt(v as number) },
-            { header: 'Total', key: 'lineTotal' as const, width: 0.2, align: 'right' as const, format: (v) => fmt(v as number) },
+            { header: 'Total', key: 'lineTotal' as const, width: 0.15, align: 'right' as const, format: (v) => fmt(v as number) },
         ],
     );
 

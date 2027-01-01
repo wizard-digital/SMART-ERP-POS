@@ -19,6 +19,10 @@ import {
 import { loadDocumentTheme, type DocumentTheme } from './documentTheme.js';
 import type { PaperSize } from './documentTheme.js';
 import { invoiceService } from '../invoices/invoiceService.js';
+import {
+    loadDeliveryNoteDocumentLots,
+    loadSaleDocumentLots,
+} from './issuedDocumentLots.js';
 import { salesService } from '../sales/salesService.js';
 import { quotationService } from '../quotations/quotationService.js';
 import { purchaseOrderService } from '../purchase-orders/purchaseOrderService.js';
@@ -331,15 +335,31 @@ async function renderInvoice(
         sourceQuotation,
         invoiceAuthorisedByName,
         customer,
-        items: (result.items ?? []).map((it, index) => ({
-            lineNumber: index + 1,
-            productName: it.productName ?? null,
-            productCode: it.productCode ?? it.sku ?? null,
-            quantity: it.quantity,
-            uomName: it.uomName ?? null,
-            unitPrice: it.unitPrice,
-            lineTotal: it.lineTotal,
-        })),
+        items: await (async () => {
+            const invoiceItems = result.items ?? [];
+            const lots = inv.sale_id
+                ? await loadSaleDocumentLots(
+                    pool,
+                    inv.sale_id,
+                    invoiceItems.map((it) => ({
+                        productId: it.productId ?? null,
+                        quantity: it.quantity,
+                        baseQty: it.baseQty ?? null,
+                    })),
+                )
+                : invoiceItems.map(() => ({ batchNumber: null, expiryDate: null }));
+            return invoiceItems.map((it, index) => ({
+                lineNumber: index + 1,
+                productName: it.productName ?? null,
+                productCode: it.productCode ?? it.sku ?? null,
+                quantity: it.quantity,
+                uomName: it.uomName ?? null,
+                unitPrice: it.unitPrice,
+                lineTotal: it.lineTotal,
+                batchNumber: lots[index]?.batchNumber ?? null,
+                expiryDate: lots[index]?.expiryDate ?? null,
+            }));
+        })(),
         payments: (result.payments ?? []).map(p => ({
             paymentDate: p.payment_date ? new Date(p.payment_date).toISOString() : '',
             paymentMethod: p.payment_method ?? '—',
@@ -410,7 +430,16 @@ async function renderReceipt(
     const receiptPrint = await systemSettingsService.getReceiptPrintConfig(pool);
     const taxName =
         (await systemSettingsService.getTaxConfig(pool).catch(() => null))?.taxName || 'Tax';
-    const lineItems = items.map(it => ({
+    const lots = await loadSaleDocumentLots(
+        pool,
+        req.id,
+        items.map((it) => ({
+            productId: (it.product_id as string | undefined) ?? (it.productId as string | undefined) ?? null,
+            quantity: num(it.quantity),
+            baseQty: it.base_qty != null ? num(it.base_qty) : it.baseQty != null ? num(it.baseQty) : null,
+        })),
+    );
+    const lineItems = items.map((it, index) => ({
         productName: (it.product_name as string) ?? '—',
         quantity: num(it.quantity),
         unitPrice: num(it.unit_price),
@@ -418,6 +447,8 @@ async function renderReceipt(
         taxAmount: num(it.tax_amount),
         taxRate: num(it.tax_rate),
         isTaxable: it.is_taxable === true || num(it.tax_amount) > 0,
+        batchNumber: lots[index]?.batchNumber ?? null,
+        expiryDate: lots[index]?.expiryDate ?? null,
     }));
     const taxLines = aggregateReceiptTaxLines(
         lineItems.map((it) => ({
@@ -897,14 +928,29 @@ async function renderDeliveryNote(
             warehouseNotes: dn.warehouseNotes,
             totalAmount: dn.totalAmount,
         },
-        lines: dn.lines.map(l => ({
-            productName: productNameMap.get(l.productId) ?? null,
-            description: l.description,
-            quantityDelivered: l.quantityDelivered,
-            uomName: l.uomName,
-            unitPrice: l.unitPrice,
-            lineTotal: l.lineTotal,
-        })),
+        lines: await (async () => {
+            const lots = await loadDeliveryNoteDocumentLots(
+                pool,
+                req.id,
+                dn.lines.map((l) => ({
+                    productId: l.productId,
+                    quantity: l.quantityDelivered,
+                    baseQty: l.conversionFactor
+                        ? l.quantityDelivered * l.conversionFactor
+                        : l.quantityDelivered,
+                })),
+            );
+            return dn.lines.map((l, index) => ({
+                productName: productNameMap.get(l.productId) ?? null,
+                description: l.description,
+                quantityDelivered: l.quantityDelivered,
+                uomName: l.uomName,
+                unitPrice: l.unitPrice,
+                lineTotal: l.lineTotal,
+                batchNumber: lots[index]?.batchNumber ?? null,
+                expiryDate: lots[index]?.expiryDate ?? null,
+            }));
+        })(),
     };
 
     renderDeliveryNoteBody(ctx, body);

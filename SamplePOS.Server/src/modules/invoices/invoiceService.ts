@@ -72,6 +72,8 @@ interface RawSaleItemRow {
   barcode?: string | null;
   uom_name?: string | null;
   uomName?: string | null;
+  base_qty?: string | number | null;
+  baseQty?: string | number | null;
 }
 
 /** Mapped invoice line item for UI display */
@@ -87,6 +89,7 @@ interface InvoiceLineItem {
   uomName: string | null;
   sku: string | null;
   barcode: string | null;
+  baseQty: number | null;
 }
 
 /** Row shape from sale_items query for delivery integration */
@@ -816,6 +819,9 @@ export const invoiceService = {
           uomName: (it.uom_name ?? it.uomName ?? null) as string | null,
           sku: it.sku ?? null,
           barcode: it.barcode ?? null,
+          baseQty: it.base_qty != null || it.baseQty != null
+            ? Money.parseDb(it.base_qty ?? it.baseQty).toNumber()
+            : null,
         }));
       }
     }

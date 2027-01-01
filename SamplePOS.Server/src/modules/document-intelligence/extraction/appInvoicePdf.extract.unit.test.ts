@@ -137,8 +137,79 @@ describe('ERP invoice PDF import', () => {
     expect(r.lines[2]!.sku).toBe('13');
     expect(r.lines[3]!.sku).toBe('ABC');
     expect(r.lines.every((l) => !(l.proposedLots ?? []).length)).toBe(true);
+    expect(r.lotEnrichment?.ocrPageCount).toBe(0);
+    expect(extractionNeedsLotHeal(r)).toBe(false);
     expect(r.lines.reduce((s, l) => s + Number(l.quantity), 0)).toBe(items.reduce((s, i) => s + i.quantity, 0));
     expect(r.lines.reduce((s, l) => s + Number(l.lineTotal), 0)).toBe(r.header.total);
     expect(parseEmbeddedPdfFields(salvagePdfText(buffer).text).lines).toHaveLength(45);
+  });
+
+  it('reads printed batch and expiry from the ERP invoice item row', async () => {
+    const items: Item[] = [{
+      lineNumber: 1,
+      productName: 'Abchlor eye droped',
+      productCode: 'ABC-1',
+      quantity: 2,
+      uomName: 'PIECE',
+      unitPrice: 4200,
+      lineTotal: 8400,
+      batchNumber: 'LOT-77; LOT-88',
+      expiryDate: '2028-07-31; 2028-09-30',
+    }];
+    const buffer = await render(items);
+    const r = await extract(buffer);
+    expect(r.lines).toHaveLength(1);
+    expect(r.lines[0]).toMatchObject({
+      description: 'Abchlor eye droped',
+      quantity: 2,
+      unitPrice: 4200,
+      lineTotal: 8400,
+    });
+    expect(r.lines[0]!.proposedLots).toEqual(expect.arrayContaining([
+      expect.objectContaining({ batchNumber: 'LOT-77', expiryDate: '2028-07-31' }),
+      expect.objectContaining({ batchNumber: 'LOT-88', expiryDate: '2028-09-30' }),
+    ]));
+    expect(r.lotEnrichment?.ocrPageCount).toBe(0);
+    expect(extractionNeedsLotHeal(r)).toBe(false);
+  });
+
+  it('reads a wrapped batch when the printed expiry is blank', async () => {
+    const items: Item[] = [{
+      lineNumber: 1,
+      productName: 'Abchlor eye droped',
+      productCode: 'ABC-1',
+      quantity: 1,
+      uomName: 'PIECE',
+      unitPrice: 4200,
+      lineTotal: 4200,
+      batchNumber: 'ADJ-40dd702b-d20',
+      expiryDate: null,
+    }];
+    const buffer = await render(items);
+    const r = await extract(buffer);
+    expect(r.lines).toHaveLength(1);
+    expect(r.lines[0]!.proposedLots).toEqual([
+      expect.objectContaining({ batchNumber: 'ADJ-40dd702b-d20', expiryDate: null }),
+    ]);
+  });
+
+  it('keeps a blank second expiry aligned with the second printed batch', async () => {
+    const items: Item[] = [{
+      lineNumber: 1,
+      productName: 'Abchlor eye droped',
+      productCode: 'ABC-1',
+      quantity: 2,
+      uomName: 'PIECE',
+      unitPrice: 4200,
+      lineTotal: 8400,
+      batchNumber: 'LOT-77; LOT-88',
+      expiryDate: '2028-07-31; —',
+    }];
+    const buffer = await render(items);
+    const r = await extract(buffer);
+    expect(r.lines[0]!.proposedLots).toEqual([
+      expect.objectContaining({ batchNumber: 'LOT-77', expiryDate: '2028-07-31' }),
+      expect.objectContaining({ batchNumber: 'LOT-88', expiryDate: null }),
+    ]);
   });
 });

@@ -14,6 +14,7 @@ import {
   quotationReferenceDetailLines,
   referenceSnapshotLines,
 } from '@shared/utils/quotationReferenceDetails.js';
+import { salvagePdfText } from '../document-intelligence/extraction/salvagePdfText.js';
 
 function testTheme(footerText: string | null): DocumentTheme {
   return {
@@ -371,6 +372,55 @@ describe('Invoice PDF integration proof', () => {
     expect(text.includes('QUOTATION AUTHORISED BY')).toBe(true);
     expect(text.includes('Invoice Maker')).toBe(true);
     expect(text.includes('Quote Approver')).toBe(true);
+  });
+
+  it('prints batch and expiry for each invoice product', async () => {
+    const buf = await renderPdf(
+      { title: 'INVOICE', number: 'INV-LOTS', subtitle: 'Proof PDF Customer' },
+      null,
+      (ctx) =>
+        renderInvoiceBody(ctx, {
+          ...invoiceBody,
+          items: [
+            {
+              ...invoiceBody.items[0]!,
+              batchNumber: 'LOT-A; LOT-B',
+              expiryDate: '2027-05-20; 2027-08-01',
+            },
+          ],
+        }),
+    );
+    const text = salvagePdfText(buf).text;
+    expect(text.includes('BATCH')).toBe(true);
+    expect(text.includes('EXPIRY')).toBe(true);
+    expect(text.includes('LOT-A')).toBe(true);
+    expect(text.includes('LOT-B')).toBe(true);
+    expect(text.includes('5/20/2027') || text.includes('2027-05-20')).toBe(true);
+    expect(text.includes('8/1/2027') || text.includes('2027-08-01')).toBe(true);
+    expect(text.includes('Invalid Date')).toBe(false);
+  });
+
+  it('prints a blank expiry beside the matching FEFO batch', async () => {
+    const buf = await renderPdf(
+      { title: 'INVOICE', number: 'INV-LOTS-BLANK', subtitle: 'Proof PDF Customer' },
+      null,
+      (ctx) =>
+        renderInvoiceBody(ctx, {
+          ...invoiceBody,
+          items: [
+            {
+              ...invoiceBody.items[0]!,
+              batchNumber: 'LOT-A; LOT-B',
+              expiryDate: '2027-05-20; —',
+            },
+          ],
+        }),
+    );
+    const text = salvagePdfText(buf).text;
+    expect(text.includes('LOT-A')).toBe(true);
+    expect(text.includes('LOT-B')).toBe(true);
+    expect(text.includes('5/20/2027') || text.includes('2027-05-20')).toBe(true);
+    expect(text.includes('Invalid Date')).toBe(false);
   });
 
   it('renders direct invoice without source quotation block', async () => {

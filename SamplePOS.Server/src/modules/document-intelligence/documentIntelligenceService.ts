@@ -1656,7 +1656,7 @@ export class DocumentIntelligenceService {
       const preview = (e.header?.rawTextPreview ?? '').split('--- visual lot OCR')[0]!;
       return /BILL\s*TO/i.test(preview) &&
         /Issue\s*Date/i.test(preview) &&
-        /#\s*DESCRIPTION\s*QTY\s*UNIT\s*PRICE\s*TOTAL/i.test(preview);
+        /#\s*DESCRIPTION\s*QTY(?:\s*BATCH\s*EXPIRY)?\s*UNIT\s*PRICE\s*TOTAL/i.test(preview);
     };
     if (!eligible(state)) return state;
 
