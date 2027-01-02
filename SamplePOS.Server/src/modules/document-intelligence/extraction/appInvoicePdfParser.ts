@@ -63,8 +63,23 @@ function isPrintedDateWrap(raw: string): boolean {
   return /^\d{1,2}\/\d{1,2}\/?$/.test(value) || /^\d{1,2}\/$/.test(value);
 }
 
+function isPrintedQtyCell(raw: string): boolean {
+  return /^(-?\d+(?:\.\d+)?(?:e[+-]?\d+)?)(?:\s+(.+))?$/i.test(raw.trim());
+}
+
+/** Wrapped ERP batch tails such as "-011" after "BATCH-20270101". */
+function isBatchWrapContinuation(cellText: string, previous: string | undefined): boolean {
+  if (!previous) return false;
+  const value = cellText.trim();
+  const prev = previous.trim();
+  if (!/^-[A-Za-z0-9]+$/.test(value)) return false;
+  if (isPrintedQtyCell(prev) && /\s+\S+/.test(prev)) return false;
+  return /[A-Za-z]/.test(prev) && /[-_/]/.test(prev);
+}
+
 function isLotColumnSkip(cellText: string, previous: string | undefined): boolean {
   if (isPrintedDash(cellText) || isPrintedDateStart(cellText) || isPrintedDateWrap(cellText)) return true;
+  if (isBatchWrapContinuation(cellText, previous)) return true;
   if (!/^\d{4};?$/.test(cellText.trim()) || !previous) return false;
   return isPrintedDateStart(previous) || isPrintedDateWrap(previous) || /[\/;]\s*$/.test(previous.trim());
 }
@@ -238,7 +253,7 @@ export function parseAppInvoice(text: string): AppInvoice | null {
     if (withLots) {
       for (let q = n - 4; q >= 1; q--) {
         if (isLotColumnSkip(cell[q]!, cell[q - 1])) continue;
-        if (/^(-?\d+(?:\.\d+)?(?:e[+-]?\d+)?)(?:\s+(.+))?$/i.test(cell[q]!)) {
+        if (isPrintedQtyCell(cell[q]!)) {
           qtyIndex = q;
           break;
         }

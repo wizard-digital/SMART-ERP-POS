@@ -15,6 +15,7 @@ import { renderInvoiceBody, type InvoiceBodyData } from '../../documents/bodies/
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixture = join(here, '__fixtures__', 'app-invoice-INV-2026-0002.pdf');
+const wrappedBatchFixture = join(here, '__fixtures__', 'app-invoice-INV-2027-0001.pdf');
 const extract = (buffer: Buffer) =>
   pdfEmbeddedTextProvider.extract({
     buffer, detectedMimeType: 'application/pdf', originalFilename: 'invoice.pdf', kind: 'pdf',
@@ -171,6 +172,69 @@ describe('ERP invoice PDF import', () => {
     ]));
     expect(r.lotEnrichment?.ocrPageCount).toBe(0);
     expect(extractionNeedsLotHeal(r)).toBe(false);
+  });
+
+  it('reads INV-2027-0001 quantities, units, batches and totals from the ERP invoice', async () => {
+    const expected = [
+      { description: 'metronidazole 200mg tabs', quantity: 25, uom: 'PACK', unitPrice: 1900, lineTotal: 47500, batch: 'BATCH-20270101-011', expiry: '2028-10-31' },
+      { description: 'MCG cream 15gm', quantity: 20, uom: 'PIECE', unitPrice: 2350, lineTotal: 47000, batch: 'BATCH-20270101-014', expiry: '2028-10-31' },
+      { description: 'Flucap caps', quantity: 10, uom: 'PACK', unitPrice: 10900, lineTotal: 109000, batch: 'BATCH-20270101-009', expiry: '2029-11-30' },
+      { description: 'Actizine 10mg tabs', quantity: 10, uom: 'PACK', unitPrice: 1100, lineTotal: 11000, batch: 'BATCH-20270101-008', expiry: '2029-04-30' },
+      { description: 'kamadol 500mg tabs', quantity: 25, uom: 'PACK', unitPrice: 2000, lineTotal: 50000, batch: 'BATCH-20270101-010', expiry: '2029-10-31' },
+    ];
+    for (let i = 0; i < 2; i++) {
+      const r = await extract(readFileSync(wrappedBatchFixture));
+      expect(r.header).toMatchObject({
+        documentTypeHint: 'SUPPLIER_TAX_INVOICE',
+        externalDocumentNumber: 'INV-2027-0001',
+        supplierName: 'MEDSELECT PHARMACY LTD',
+        customerName: 'KAZANA PHARMACY',
+        documentDate: '2027-01-01',
+        dueDate: '2027-01-31',
+        currency: 'UGX',
+        subtotal: 264500,
+        total: 264500,
+      });
+      expect(r.lines).toHaveLength(5);
+      expect(r.lines.map((line) => ({
+        description: line.description,
+        quantity: line.quantity,
+        uom: line.uom,
+        unitPrice: line.unitPrice,
+        lineTotal: line.lineTotal,
+        batch: line.proposedLots?.[0]?.batchNumber ?? null,
+        expiry: line.proposedLots?.[0]?.expiryDate ?? null,
+      }))).toEqual(expected);
+      expect(r.lines.every((line) => Number(line.quantity) > 0)).toBe(true);
+      expect(r.lines.every((line) => Number(line.quantity) * Number(line.unitPrice) === Number(line.lineTotal))).toBe(true);
+      expect(r.lines.reduce((sum, line) => sum + Number(line.lineTotal), 0)).toBe(r.header.total);
+    }
+  });
+
+  it('does not treat a wrapped batch tail as a negative quantity', async () => {
+    const items: Item[] = [{
+      lineNumber: 1,
+      productName: 'metronidazole 200mg tabs',
+      productCode: 'SKU-MET-25',
+      quantity: 25,
+      uomName: 'PACK',
+      unitPrice: 1900,
+      lineTotal: 47500,
+      batchNumber: 'BATCH-20270101-011',
+      expiryDate: '2028-10-31',
+    }];
+    const r = await extract(await render(items));
+    expect(r.lines).toHaveLength(1);
+    expect(r.lines[0]).toMatchObject({
+      description: 'metronidazole 200mg tabs',
+      quantity: 25,
+      uom: 'PACK',
+      unitPrice: 1900,
+      lineTotal: 47500,
+    });
+    expect(r.lines[0]!.proposedLots).toEqual([
+      expect.objectContaining({ batchNumber: 'BATCH-20270101-011', expiryDate: '2028-10-31', quantity: 25, uom: 'PACK' }),
+    ]);
   });
 
   it('reads a wrapped batch when the printed expiry is blank', async () => {

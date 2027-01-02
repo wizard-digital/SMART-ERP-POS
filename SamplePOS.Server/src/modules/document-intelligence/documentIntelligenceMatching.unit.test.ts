@@ -1,3 +1,4 @@
+import type { Pool } from 'pg';
 import {
   descriptionSimilarityScore,
   isAutoResolvedLineMatch,
@@ -5,6 +6,7 @@ import {
   matchDocIntelligenceSupplier,
   needsMatchingReview,
 } from '../../../../shared/domain/documentIntelligenceMatchingSsot.js';
+import { runDocumentMatching, truncatedPrintedCodePrefix } from './documentIntelligenceMatchingService.js';
 
 const cand = (
   id: string,
@@ -134,5 +136,49 @@ describe('documentIntelligenceMatchingSsot', () => {
         ],
       }),
     ).toBe(true);
+  });
+
+  it('ignores truncated ERP family labels that cannot identify a SKU', () => {
+    expect(truncatedPrintedCodePrefix('SKU…', true)).toBe('');
+    expect(truncatedPrintedCodePrefix('PRD…', true)).toBe('');
+    expect(truncatedPrintedCodePrefix('SKU...', true)).toBe('');
+    expect(truncatedPrintedCodePrefix('270…', true)).toBe('270');
+    expect(truncatedPrintedCodePrefix('PRD-MR…', true)).toBe('prd-mr');
+    expect(truncatedPrintedCodePrefix('2702', false)).toBe('');
+  });
+
+  it('auto-selects a unique exact ERP invoice name when the printed code is only SKU…', async () => {
+    const flucap = {
+      product_id: '3b50427c-5ab7-4944-8ef0-d9830bc3fa3e',
+      sku: '2702',
+      barcode: null,
+      name: 'Flucap caps',
+      is_active: true,
+      track_expiry: true,
+      base_uom_name: 'EA',
+      purchase_uom_name: null,
+    };
+    const pool = {
+      query: async (sql: string, params: unknown[] = []) => {
+        if (sql.includes('FROM suppliers')) return { rows: [] };
+        if (sql.includes('regexp_replace') && String(params[0]).toLowerCase() === 'flucap caps') return { rows: [flucap] };
+        if (sql.includes('FROM products p') && sql.includes('ORDER BY p.id') && !params.length) return { rows: [flucap] };
+        return { rows: [] };
+      },
+    } as unknown as Pool;
+    const result = await runDocumentMatching(pool, { supplierName: 'MEDSELECT PHARMACY LTD' } as never, [
+      {
+        sourceLineNumber: 1,
+        description: 'Flucap caps',
+        quantity: 10,
+        uom: 'PIECE',
+        raw: { layout: 'app-invoice', printedCode: 'SKU…', printedCodeTruncated: true },
+      },
+    ] as never);
+    expect(result.lines[0]).toMatchObject({
+      status: 'MATCHED_DESCRIPTION',
+      localProductId: flucap.product_id,
+      matchedOn: 'DESCRIPTION',
+    });
   });
 });

@@ -27,6 +27,17 @@ import {
 } from '../../../../shared/domain/documentIntelligenceProductSuggestions.js';
 import { supplierProductMappingRepository } from './supplierProductMappingRepository.js';
 
+/**
+ * Truncated ERP invoice codes such as "SKU…" / "PRD…" keep only a generic
+ * family label after PDF ellipsis. They do not identify a catalogue SKU.
+ */
+export function truncatedPrintedCodePrefix(printedCode: string, truncated: boolean): string {
+  if (!truncated) return '';
+  const prefix = printedCode.trim().replace(/(?:…|\.\.\.)$/, '').trim();
+  if (!prefix || /^(sku|prd)$/i.test(prefix)) return '';
+  return prefix.toLowerCase();
+}
+
 async function loadSupplierCandidates(
   pool: Pool,
   header: DocIntelligenceExtractedHeader,
@@ -232,7 +243,7 @@ async function matchOneLine(
     if (exact.length === 1) {
       const hit = exact[0]!;
       const printed = typeof line.raw.printedCode === 'string' ? line.raw.printedCode.trim() : '';
-      const prefix = line.raw.printedCodeTruncated === true ? printed.replace(/(?:…|\.\.\.)$/, '').toLowerCase() : '';
+      const prefix = truncatedPrintedCodePrefix(printed, line.raw.printedCodeTruncated === true);
       const prefixMatches = !prefix || [hit.sku, hit.barcode ?? ''].some((v) => v.toLowerCase().startsWith(prefix));
       if (prefixMatches) {
         const compatible =
